@@ -15,8 +15,9 @@ cd "$(dirname "$0")"
 if command -v andoc >/dev/null 2>&1; then
     ANDOC="${ANDOC:-andoc}"
     SYSROOT="${ANDOC_SYSROOT:-}"
-    if [ -z "$SYSROOT" ] && [ -d "$PWD/.sysroot/usr" ]; then
-        SYSROOT="$PWD/.sysroot"
+    if [ -z "$SYSROOT" ]; then
+        if [ -d "$PWD/.sysroot/usr" ]; then SYSROOT="$PWD/.sysroot"
+        elif [ -d "$PWD/../.sysroot/usr" ]; then SYSROOT="$(cd "$PWD/.." && pwd)/.sysroot"; fi
     fi
     mkdir -p build
     sysroot_flag=()

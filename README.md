@@ -1,171 +1,78 @@
-# mdpretty
+# prettysuite
 
-**A calm, typographic Markdown viewer written in pure C.** No GUI toolkit, no browser engine, no runtime dependencies — just a small software renderer, a hand-written Markdown parser, and the X11 wire protocol, compiled with [AndoC](https://github.com/balrogbob/AndoC).
+**Tiny, toolkit-free desktop apps for Markdown and code.** Two pure-C programs that draw every pixel themselves and link only against `libc`/`libm` — plus a pinned compiler so they can build C projects without a terminal full of setup.
 
-![mdpretty, light theme](docs/screenshot-light.png)
-
-<p align="center"><em>Light theme — warm paper, serif display headings, a table of contents on wide windows.</em></p>
-
-![mdpretty, dark theme](docs/screenshot-dark.png)
-
-<p align="center"><em>Dark theme — the same layout in deep slate, switched live with <code>T</code>.</em></p>
-
-## Highlights
-
-- **Feels like a real app.** Native-resizable window, smooth eased scrolling, draggable scrollbar with a percentage pill, reading-progress bar, hover states, toast messages, and a built-in file picker.
-- **Typography first.** A measured reading column with generous spacing, DejaVu Serif display headings, Ubuntu text, real bold and italics, inline code pills, and optical punctuation tucking around code spans.
-- **Rich Markdown.** Headings, paragraphs, emphasis, strikethrough, code spans, fenced and indented code blocks, blockquotes (nested), bullet / ordered / task lists (nested, loose and tight), GFM tables with alignment, thematic breaks, local images, links, autolinks, reference links and image syntax, front matter, and HTML entities.
-- **Syntax-highlighted code blocks.** A dark terminal-style panel with a language label and highlighting for C-like languages, Python, shell, JSON, HTML, CSS, Markdown, YAML and SQL.
-- **Local images really render.** PNG, JPEG, GIF, BMP and friends are decoded with `stb_image` and drawn with rounded corners and bilinear scaling. Remote images gracefully fall back to a labelled placeholder.
-- **Light and dark themes**, live zoom (`85%`–`145%`), and a responsive layout: the sidebar folds away and margins tighten as the window narrows.
-- **Tiny stack.** The viewer links only `libc` and `libm`; there is no `libX11`, SDL, GTK, Cairo or browser underneath. `third_party/` holds three vendored public-domain/MIT `stb` headers.
-
-| Code | File picker |
+| [mdpretty](mdpretty/) | [editpretty](editpretty/) |
 | :---: | :---: |
-| ![Highlighted code block](docs/screenshot-code.png) | ![File picker overlay](docs/screenshot-picker.png) |
+| ![mdpretty in the light theme](mdpretty/docs/screenshot-light.png) | ![editpretty editing and compiling a C file](editpretty/docs/screenshot-editor.png) |
+| A calm, typographic Markdown viewer: serif headings, syntax-highlighted code, local images, TOC, themes, picker, zoom. | A small code editor: syntax highlighting for 16 languages, undo/redo, auto-indent, a file picker, a built-in AndoC **Compile** button, and the mdpretty Markdown preview. |
 
-## How to build and run
+Both apps run as 64-bit Linux ELFs under WSLg and speak the X11 wire protocol directly (no `libX11`, no GTK/Qt/SDL, no browser engine).
 
-The project is set up for **Windows + Ubuntu WSL**. AndoC is a Windows executable that produces 64-bit x86_64 **Linux ELF** binaries, so the viewer runs inside WSL and its window is shown by WSLg.
-
-### Requirements
-
-- Windows 10/11 with WSLg (Ubuntu 22.04+ or similar, x86_64).
-- **AndoC** — download it from [github.com/balrogbob/AndoC](https://github.com/balrogbob/AndoC). Put the extracted Windows build in `andoc-windows-x86_64/` next to `build.ps1` (keep `andoc.exe`, `include/` and `lib/` together), put `andoc.exe` on `PATH`, or pass `-Andoc <path-to-andoc.exe>`. It is not stored in this repository.
-- **A Linux sysroot** — the Windows AndoC needs your Ubuntu headers, CRT objects, `libc.so.6` and `libm.so.6` to link the ELF. The first build creates `.sysroot/` automatically by running [`scripts/make-sysroot.sh`](scripts/make-sysroot.sh) through WSL. To do it by hand or for another distro: `wsl -d Ubuntu -- bash scripts/make-sysroot.sh`, or pass `-Sysroot <dir>` / `-Distro <name>`.
-- Fonts: Ubuntu and DejaVu families under `/usr/share/fonts/truetype/`. If Ubuntu is missing, DejaVu is used automatically. (On the Ubuntu package in this environment, the `Ubuntu-*.ttf` names are variable-font symlinks; see *Fonts & bold* below.)
-
-### Build
-
-```powershell
-# From PowerShell in this folder (AndoC found in andoc-windows-x86_64\andoc.exe)
-./build.ps1
-
-# Or point at AndoC wherever you keep it
-./build.ps1 -Andoc C:\tools\andoc\andoc.exe
-
-# Other options: -Clean, -Sysroot <dir>, -Distro <wsl-distro>
-```
-
-This runs AndoC over `src/md.c`, `src/font.c`, `src/gfx.c`, `src/layout.c`, `src/x11.c` and `src/app.c`, then links `./mdpretty` with AndoC's built-in linker. Inside WSL you can also run `./build.sh`: it uses a native `andoc` on `PATH` if there is one (no Windows AndoC or sysroot needed on a Linux host), otherwise it calls `build.ps1` through `powershell.exe`. `scripts/make-sysroot.sh` is the only setup step needed beyond having AndoC and Ubuntu WSL.
-
-`./mdpretty`, `build/`, `.sysroot/` and `andoc-windows-x86_64/` are build artifacts/local dependencies and are listed in [`.gitignore`](.gitignore).
-
-### Run
-
-```powershell
-./run.ps1                              # built-in welcome document
-./run.ps1 -File docs/demo.md           # the showcase document
-./run.ps1 -File C:\notes\todo.md -Theme dark
-```
-
-Or from inside WSL:
-
-```bash
-./run.sh docs/demo.md
-./mdpretty --help
-```
-
-`run.ps1` converts your Windows file path for WSL and starts the viewer in a new process; WSLg displays the window on your desktop.
-
-### Offscreen rendering
-
-No display is needed to produce a PNG — the exact same renderer paints into a memory canvas first:
-
-```bash
-./mdpretty --render shot.png --width 1180 --height 820 docs/demo.md
-./mdpretty --render dark.png --theme dark docs/demo.md
-./mdpretty --render picker.png --picker docs docs/demo.md
-```
-
-Options: `--theme light|dark`, `--zoom PERCENT`, `--width N`, `--height N`, `--scroll N`, `--picker DIR`, `--render OUT.png`, `--version`, `--help`.
-
-## Using it
-
-| Input | Action |
-| :--- | :--- |
-| `Ctrl+O` or **Open** button / file chip | Open the built-in file picker |
-| `Ctrl+R`, `F5`, `R` or reload button | Reload the current file from disk |
-| `T` or the theme button | Toggle light / dark theme |
-| `Ctrl +` / `Ctrl -` | Zoom in / out (`Ctrl 0` resets to 100%) |
-| Mouse wheel, `↑` `↓`, `J` `K` | Scroll (wheel scrolling eases smoothly) |
-| `Space`, `Page Down`, `Shift+Space`, `Page Up` | Move by roughly one screen |
-| `Home` / `End`, `g` / `G` | Jump to top / bottom |
-| Click a TOC entry or an `#anchor` link | Glide to that heading |
-| Drag the scrollbar thumb, or click its track | Scrub through the document |
-| `Q` or `Ctrl+Q` | Quit (closing the window works too) |
-
-**File picker:** `↑`/`↓` or hover to select, `Enter` or click to open, `Backspace` to go up a folder, `Esc` or click outside to close. It lists folders and Markdown-ish files (`.md`, `.markdown`, `.mdown`, `.mkd`, `.mdx`, `.txt`, `README`).
-
-**Links:** `#fragment` links scroll to the matching heading. Relative links to other Markdown files open them in the viewer. Everything else is handed to `xdg-open`.
-
-## Markdown support
-
-Tested against the bundled `docs/demo.md` and the parser's 165-check suite:
-
-- **Blocks:** ATX and Setext headings, paragraphs, fenced code (backtick or tilde, info string), indented code, blockquotes (nested, blank `>` lines), thematic breaks, bullet / ordered lists (with start numbers), task lists, nested lists, loose/tight lists, GFM tables with `:---` alignment, YAML-ish front matter (`title`, `author`, `date`).
-- **Inline:** emphasis, strong, nested emphasis, strikethrough, code spans, inline links (balanced-paren and `<...>` destinations with optional titles), reference / collapsed / shortcut links, images, `<https://…>` and `<email>` autolinks, hard breaks (two spaces or `\`), soft breaks, backslash escapes, numeric entities and the full HTML4 named-entity set (253 names), inline HTML tags / comments stripped (`<br>` becomes a break).
-- **Anchors:** GitHub-style heading slugs with `-1`, `-2` de-duplication; consumed by the table of contents and internal links.
-
-**Not implemented:** HTML blocks (they are parsed as paragraph content with tags stripped), lazy continuation lines in blockquotes/lists, bare-URL autolinking, footnotes, math, task-list checkboxes that can be toggled, and remote image fetching. Only local images are decoded; `http(s)` images show a labelled placeholder card.
-
-## Project layout
+## Repository layout
 
 ```text
-mdpretty/
-├── build.ps1 / build.sh      compile + link with AndoC
-├── run.ps1 / run.sh          launch helpers
-├── scripts/make-sysroot.sh   create .sysroot from the running Ubuntu/WSL system
-├── LICENSE                   Apache License 2.0
-├── NOTICE                    third-party attribution (stb)
-├── src/
-│   ├── md.h / md.c           arena-allocated Markdown parser → AST
-│   ├── font.h / font.c       stb_truetype wrapper, fallback chain, synthetic bold, glyph cache
-│   ├── gfx.h / gfx.c         RGBA canvas: SDF rounded rects, shadows, gradients, images, text
-│   ├── layout.h / layout.c   AST → display list (wrapping, tables, code highlighting, TOC, links)
-│   ├── x11.h / x11.c         raw X11 wire-protocol client (no libX11)
-│   ├── theme.h               light / dark palettes
-│   └── app.c                 window chrome, sidebar, picker, scrolling, event loop, CLI
-├── third_party/              vendored stb headers + LICENSE (public domain / MIT)
-├── docs/                     demo document, illustrations, screenshots
-└── tools/make_cover.py       dev helper that drew docs/cover.png (needs Python + Pillow)
-
-Generated or fetched locally (ignored by git):
-  mdpretty, build/, .sysroot/, andoc-windows-x86_64/
+prettysuite/
+├── mdpretty/          Markdown viewer (see mdpretty/README.md)
+├── editpretty/        code editor + compiler front end (see editpretty/README.md)
+├── vendor/
+│   └── andoc/         pinned AndoC 0.1.0 Windows x86_64 build + include/ + lib/
+├── README.md          this overview
+├── LICENSE            Apache License 2.0 (both apps)
+└── NOTICE             attribution, including the vendored AndoC
 ```
 
-### How a frame gets made
+`mdpretty/` and `editpretty/` are standalone projects; each has its own `src/`, `build.ps1`, `build.sh`, `run.ps1`, `run.sh`, `third_party/`, `docs/`, `LICENSE` and `NOTICE`. The shared bits live at the top level:
 
-1. **Parse** — `md_parse()` builds a compact AST in an arena.
-2. **Lay out** — `layout_build()` turns it into a flat list of drawing operations (`OP_RECT`, `OP_TEXT`, `OP_IMAGE`) in card coordinates: wrapped inline runs, highlighted code lines, table cells sized from measured content, TOC entries, and link hit regions. Layout is rebuilt only on resize, zoom or theme change.
-3. **Paint** — `app.c` composites the background, document card, sidebar and chrome into an RGBA canvas using signed-distance-field primitives and cached glyph bitmaps. The background gradient is cached as a separate canvas.
-4. **Present** — `x11.c` converts the canvas to 32-bpp BGRX and streams it to the X server with chunked `PutImage` requests, then serves events from the socket.
+- `vendor/andoc/` — a **pinned** AndoC Windows build. See [`vendor/andoc/PIN`](vendor/andoc/PIN) for the upstream commit, version (`andoc (AndoC) 0.1.0`), artifact description and the reason it is bundled. `SHA256SUMS` pins every file; verify with `cd vendor/andoc && sha256sum -c SHA256SUMS`.
+- `.sysroot/` — *not tracked*. The first Windows-AndoC build creates it from your Ubuntu WSL's headers, CRT objects, glibc and libm. Both projects automatically reuse `../.sysroot/` when it exists. Building from WSL with a native `andoc` on `PATH` does not need a sysroot.
 
-### Fonts & bold
+## Quick start
 
-`stb_truetype` does not apply variable-font axes. On current Ubuntu packages `Ubuntu-R.ttf`, `Ubuntu-B.ttf`, `Ubuntu-RI.ttf` and `UbuntuMono-R.ttf` are symlinks to variable fonts whose default instance is Regular, so loading `Ubuntu-B.ttf` would silently give regular text. `font.c` therefore loads the Regular/Italic Ubuntu files for every weight and **synthesizes bold** with a subpixel horizontal dilation (which is why headings and `<strong>` look properly heavy). DejaVu Serif Bold and the DejaVu fallback fonts are real static bold files and are not emboldened. Missing glyphs fall back to DejaVu Sans / DejaVu Sans Mono, then to a drawn replacement box.
+Requirements: Windows 10/11 with WSLg and an x86_64 Ubuntu (or similar) WSL distro; Ubuntu/DejaVu fonts under `/usr/share/fonts/truetype/` at runtime. No separate AndoC download is needed — it is vendored.
 
-### X11 notes
+From PowerShell:
 
-`x11.c` implements just the protocol it needs: setup/handshake (with an `~/.Xauthority` cookie retry), `CreateWindow`, `MapWindow`, atoms and properties, `WM_DELETE_WINDOW`, `WM_NORMAL_HINTS`, `PutImage`, keyboard-mapping lookup, cursor glyphs, and event decoding for keys, buttons, motion, leave, resize and client messages. Transport is the local Unix socket (`/tmp/.X11-unix/XN`); TCP and non-TrueColor visuals are not supported. Keysyms are looked up from the server's keyboard map using the Shift state, so the shortcuts work on remapped layouts.
+```powershell
+cd prettysuite\mdpretty
+.\build.ps1 -Clean              # uses ..\vendor\andoc\andoc.exe
+.\run.ps1                       # optional: .\run.ps1 -File docs\demo.md
 
-## Verification notes
+cd ..\editpretty
+.\build.ps1 -Clean
+.\run.ps1                       # opens examples\hello.c; press F9 to compile
+```
 
-- Built and linked with AndoC (Windows build driving WSL's toolchain); the resulting ELF runs under Ubuntu WSL.
-- Offscreen renders at multiple widths (560, 600, 1180 px), scroll positions, themes, zoom levels, error pages and picker overlays were inspected.
-- The live window was exercised through synthetic X11 events from a second client: theme toggle, page scrolling, `Ctrl+O` picker, `T`/`Space`/arrow input, clicking a TOC entry and an in-document anchor, resizing to 860×700 and 560×720 (frames captured with `GetImage`), quitting with `Q`, and closing via `WM_DELETE_WINDOW`.
-- Parser suite: 165 checks, ASan/UBSan clean, ~9 ms for a 230 KB document. Font wrapper: 6,303 checks including fallback and allocation-failure paths. Full-app offscreen runs passed under AddressSanitizer/UBSan.
+From WSL:
 
-Known limitations: x86_64 Linux ELF only (that is what AndoC emits), local X11 socket only, no remote image fetching, and no live editing of the document.
+```bash
+cd /mnt/f/prettysuite/mdpretty && ./run.sh docs/demo.md
+cd /mnt/f/prettysuite/editpretty && ./run.sh examples/hello.c
+```
 
-## Third-party
+`build.sh` inside WSL uses a native `andoc` on `PATH` if present, otherwise delegates to `build.ps1` via `powershell.exe`. Each project's README covers its controls, architecture, tests and limitations in detail; `editpretty` also has a [feature tour](editpretty/docs/tour.md).
 
-- [`stb_truetype.h`](third_party/stb_truetype.h), [`stb_image.h`](third_party/stb_image.h), [`stb_image_write.h`](third_party/stb_image_write.h) — Sean Barrett / stb contributors, dual public domain / MIT (see [`third_party/LICENSE`](third_party/LICENSE)). These stay under their own permissive license and are not relicensed under Apache 2.0.
-- **AndoC** is the compiler, assembler and linker used to build this project: [github.com/balrogbob/AndoC](https://github.com/balrogbob/AndoC). It is fetched separately and is not part of this repository.
-- Fonts are loaded at runtime from the system's Ubuntu and DejaVu packages; no font files are redistributed.
+## AndoC, pinned
 
-## License
+- **Vendored:** `vendor/andoc/andoc.exe` (Windows x86_64) plus AndoC's `include/`, `lib/` and `README.md`.
+- **Version:** `andoc (AndoC) 0.1.0`.
+- **Source pin:** upstream [`balrogbob/AndoC`](https://github.com/balrogbob/AndoC) commit `226742547c4f192949806aaef70dd83902b9ae8f` (*"CI: build the compiler for Linux, macOS and Windows on x86_64 and arm64"*). The README shipped in this package matches that commit's README (git blob `a926efc57e2a20d7d5da2c11ba357e8d79fac220`).
+- **Verify:** `cd vendor/andoc && sha256sum -c SHA256SUMS` — the main binary is `D5CAB16882C74079742BFA091FB6FE1981DC572872B7149F703A0A4942C9873D`.
+- **Override:** `-Andoc <path>` or the `ANDOC` / `EDITPRETTY_ANDOC` environment variables. `mdpretty/build.ps1` and `editpretty/build.ps1` find `../vendor/andoc/andoc.exe` automatically; `editpretty` also finds it at runtime for its F9 compiles and falls back to other placements or `PATH`.
 
-Copyright 2026 balrogbob.
+**License note:** upstream AndoC has no `LICENSE` file at the pinned commit. It is included here by the prettysuite author (the upstream owner) as the build tool for these projects and is not relicensed under prettysuite's Apache-2.0 license. See [`vendor/andoc/PIN`](vendor/andoc/PIN). If you distribute AndoC by itself, add a license upstream first.
 
-The source code, documentation and bundled assets in this repository are licensed under the **Apache License, Version 2.0** — see [`LICENSE`](LICENSE) and [`NOTICE`](NOTICE). The vendored `third_party/stb_*.h` headers remain under their own public-domain / MIT terms (see [`third_party/LICENSE`](third_party/LICENSE)).
+## Testing
+
+The projects were developed and exercised on Windows 11 + WSLg:
+
+- **mdpretty:** rendering at many window sizes and both themes, scrolling, table of contents, picker, zoom, links, image loading, and live WSLg sessions; parser/font/layout unit and leak checks.
+- **editpretty:** editor unit tests (editing, movement, indentation, undo/redo, save/load), offscreen render checks for success/error/picker/preview, live WSLg sessions driven by synthetic X11 input (compile + run, Save As flow, unsaved-changes dialog, resizing), ASan/UBSan offscreen runs, and clipboard copy/paste verified both ways against the Windows clipboard, including Unicode.
+- Automated live sessions use `EDITPRETTY_TEST_SYNTHETIC_ONLY=1`, which ignores real keyboard/mouse input so stray keypresses cannot contaminate a test.
+
+## License and credits
+
+- `mdpretty` and `editpretty` — Copyright 2026 balrogbob, **Apache License 2.0** ([LICENSE](LICENSE)).
+- `stb_truetype.h`, `stb_image.h`, `stb_image_write.h` in each project's `third_party/` — public domain / MIT (Sean Barrett and contributors); see the project `NOTICE` and `third_party/LICENSE`.
+- **AndoC** — Copyright 2026 balrogbob, vendored under [`vendor/andoc/`](vendor/andoc/); no separate license file upstream at the pinned commit (see [`vendor/andoc/PIN`](vendor/andoc/PIN)).
+- Fonts are loaded at runtime from the system's Ubuntu and DejaVu packages; none are redistributed.

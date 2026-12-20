@@ -1,12 +1,23 @@
-# Build outputs
+# Shared build artifacts
+/.sysroot/
 /build/
-/mdpretty
 *.o
 
-# Local build dependencies (not part of the source repository)
-/andoc-windows-x86_64/
-/andoc.exe
-/.sysroot/
+# Project binaries and build trees
+/mdpretty/mdpretty
+/mdpretty/build/
+/mdpretty/.sysroot/
+/editpretty/editpretty
+/editpretty/build/
+/editpretty/.sysroot/
+
+# Demo / test artifacts
+/editpretty/examples/hello
+/editpretty/examples/broken
+/editpretty/.testdrive/
+/editpretty/.clip/
+/editpretty/.shots/
+*.ppm
 
 # Editor / OS / Python clutter
 .vscode/

@@ -1,0 +1,39 @@
+prettysuite vendored dependency: AndoC
+======================================
+
+Package:     andoc-windows-x86_64 (Windows x86_64 host build)
+Version:     andoc (AndoC) 0.1.0
+Upstream:    https://github.com/balrogbob/AndoC
+Pinned at:   226742547c4f192949806aaef70dd83902b9ae8f
+             "CI: build the compiler for Linux, macOS and Windows on x86_64 and arm64"
+             2026-12-20 10:04:27 +0000
+Vendored:    2026-12-20
+
+Artifact contents:
+  andoc.exe            the compiler, assembler and linker (Windows x86_64)
+  include/             AndoC's bundled headers (freestanding C library headers)
+  lib/                 AndoC's bundled runtime libraries
+  README.md            upstream README from the package
+  SHA256SUMS           checksums of the package files (andoc.exe, include/,
+                       lib/ and README.md)
+
+Provenance:
+  This is the andoc-windows-x86_64 package produced by upstream's
+  "Build compiler" GitHub Actions workflow. The README.md in this package is
+  git blob a926efc57e2a20d7d5da2c11ba357e8d79fac220, which is the README.md
+  at the pinned commit above. andoc.exe reports version 0.1.0.
+
+Licensing:
+  Upstream AndoC has no LICENSE file at the pinned commit. It is vendored
+  here by the prettysuite author (the upstream owner) as a build tool and is
+  not relicensed by prettysuite's Apache-2.0 LICENSE. If you redistribute
+  AndoC separately, add a license upstream first.
+
+Verify:
+  cd vendor/andoc && sha256sum -c SHA256SUMS
+
+How it is found:
+  mdpretty/build.ps1 and editpretty/build.ps1 look for
+  ../vendor/andoc/andoc.exe automatically. editpretty also locates
+  ../vendor/andoc/andoc.exe relative to its executable at runtime for F9
+  compiles. Pass -Andoc <path> or set ANDOC / EDITPRETTY_ANDOC to override.

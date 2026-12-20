@@ -1,0 +1,17 @@
+# Build outputs
+/build/
+/mdpretty
+*.o
+
+# Local build dependencies (not part of the source repository)
+/andoc-windows-x86_64/
+/andoc.exe
+/.sysroot/
+
+# Editor / OS / Python clutter
+.vscode/
+.idea/
+Thumbs.db
+Desktop.ini
+__pycache__/
+*.pyc

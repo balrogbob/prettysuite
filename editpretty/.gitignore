@@ -1,0 +1,25 @@
+# Build outputs
+/build/
+/editpretty
+*.o
+
+# Local build dependencies (fetched or shared, not source)
+/andoc-windows-x86_64/
+/andoc.exe
+/.sysroot/
+
+# Demo / test artifacts
+/examples/hello
+/examples/broken
+.testdrive/
+.clip/
+.shots/
+*.ppm
+
+# Editor / OS / Python clutter
+.vscode/
+.idea/
+Thumbs.db
+Desktop.ini
+__pycache__/
+*.pyc
