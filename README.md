@@ -1,0 +1,171 @@
+# mdpretty
+
+**A calm, typographic Markdown viewer written in pure C.** No GUI toolkit, no browser engine, no runtime dependencies — just a small software renderer, a hand-written Markdown parser, and the X11 wire protocol, compiled with [AndoC](https://github.com/balrogbob/AndoC).
+
+![mdpretty, light theme](docs/screenshot-light.png)
+
+<p align="center"><em>Light theme — warm paper, serif display headings, a table of contents on wide windows.</em></p>
+
+![mdpretty, dark theme](docs/screenshot-dark.png)
+
+<p align="center"><em>Dark theme — the same layout in deep slate, switched live with <code>T</code>.</em></p>
+
+## Highlights
+
+- **Feels like a real app.** Native-resizable window, smooth eased scrolling, draggable scrollbar with a percentage pill, reading-progress bar, hover states, toast messages, and a built-in file picker.
+- **Typography first.** A measured reading column with generous spacing, DejaVu Serif display headings, Ubuntu text, real bold and italics, inline code pills, and optical punctuation tucking around code spans.
+- **Rich Markdown.** Headings, paragraphs, emphasis, strikethrough, code spans, fenced and indented code blocks, blockquotes (nested), bullet / ordered / task lists (nested, loose and tight), GFM tables with alignment, thematic breaks, local images, links, autolinks, reference links and image syntax, front matter, and HTML entities.
+- **Syntax-highlighted code blocks.** A dark terminal-style panel with a language label and highlighting for C-like languages, Python, shell, JSON, HTML, CSS, Markdown, YAML and SQL.
+- **Local images really render.** PNG, JPEG, GIF, BMP and friends are decoded with `stb_image` and drawn with rounded corners and bilinear scaling. Remote images gracefully fall back to a labelled placeholder.
+- **Light and dark themes**, live zoom (`85%`–`145%`), and a responsive layout: the sidebar folds away and margins tighten as the window narrows.
+- **Tiny stack.** The viewer links only `libc` and `libm`; there is no `libX11`, SDL, GTK, Cairo or browser underneath. `third_party/` holds three vendored public-domain/MIT `stb` headers.
+
+| Code | File picker |
+| :---: | :---: |
+| ![Highlighted code block](docs/screenshot-code.png) | ![File picker overlay](docs/screenshot-picker.png) |
+
+## How to build and run
+
+The project is set up for **Windows + Ubuntu WSL**. AndoC is a Windows executable that produces 64-bit x86_64 **Linux ELF** binaries, so the viewer runs inside WSL and its window is shown by WSLg.
+
+### Requirements
+
+- Windows 10/11 with WSLg (Ubuntu 22.04+ or similar, x86_64).
+- **AndoC** — download it from [github.com/balrogbob/AndoC](https://github.com/balrogbob/AndoC). Put the extracted Windows build in `andoc-windows-x86_64/` next to `build.ps1` (keep `andoc.exe`, `include/` and `lib/` together), put `andoc.exe` on `PATH`, or pass `-Andoc <path-to-andoc.exe>`. It is not stored in this repository.
+- **A Linux sysroot** — the Windows AndoC needs your Ubuntu headers, CRT objects, `libc.so.6` and `libm.so.6` to link the ELF. The first build creates `.sysroot/` automatically by running [`scripts/make-sysroot.sh`](scripts/make-sysroot.sh) through WSL. To do it by hand or for another distro: `wsl -d Ubuntu -- bash scripts/make-sysroot.sh`, or pass `-Sysroot <dir>` / `-Distro <name>`.
+- Fonts: Ubuntu and DejaVu families under `/usr/share/fonts/truetype/`. If Ubuntu is missing, DejaVu is used automatically. (On the Ubuntu package in this environment, the `Ubuntu-*.ttf` names are variable-font symlinks; see *Fonts & bold* below.)
+
+### Build
+
+```powershell
+# From PowerShell in this folder (AndoC found in andoc-windows-x86_64\andoc.exe)
+./build.ps1
+
+# Or point at AndoC wherever you keep it
+./build.ps1 -Andoc C:\tools\andoc\andoc.exe
+
+# Other options: -Clean, -Sysroot <dir>, -Distro <wsl-distro>
+```
+
+This runs AndoC over `src/md.c`, `src/font.c`, `src/gfx.c`, `src/layout.c`, `src/x11.c` and `src/app.c`, then links `./mdpretty` with AndoC's built-in linker. Inside WSL you can also run `./build.sh`: it uses a native `andoc` on `PATH` if there is one (no Windows AndoC or sysroot needed on a Linux host), otherwise it calls `build.ps1` through `powershell.exe`. `scripts/make-sysroot.sh` is the only setup step needed beyond having AndoC and Ubuntu WSL.
+
+`./mdpretty`, `build/`, `.sysroot/` and `andoc-windows-x86_64/` are build artifacts/local dependencies and are listed in [`.gitignore`](.gitignore).
+
+### Run
+
+```powershell
+./run.ps1                              # built-in welcome document
+./run.ps1 -File docs/demo.md           # the showcase document
+./run.ps1 -File C:\notes\todo.md -Theme dark
+```
+
+Or from inside WSL:
+
+```bash
+./run.sh docs/demo.md
+./mdpretty --help
+```
+
+`run.ps1` converts your Windows file path for WSL and starts the viewer in a new process; WSLg displays the window on your desktop.
+
+### Offscreen rendering
+
+No display is needed to produce a PNG — the exact same renderer paints into a memory canvas first:
+
+```bash
+./mdpretty --render shot.png --width 1180 --height 820 docs/demo.md
+./mdpretty --render dark.png --theme dark docs/demo.md
+./mdpretty --render picker.png --picker docs docs/demo.md
+```
+
+Options: `--theme light|dark`, `--zoom PERCENT`, `--width N`, `--height N`, `--scroll N`, `--picker DIR`, `--render OUT.png`, `--version`, `--help`.
+
+## Using it
+
+| Input | Action |
+| :--- | :--- |
+| `Ctrl+O` or **Open** button / file chip | Open the built-in file picker |
+| `Ctrl+R`, `F5`, `R` or reload button | Reload the current file from disk |
+| `T` or the theme button | Toggle light / dark theme |
+| `Ctrl +` / `Ctrl -` | Zoom in / out (`Ctrl 0` resets to 100%) |
+| Mouse wheel, `↑` `↓`, `J` `K` | Scroll (wheel scrolling eases smoothly) |
+| `Space`, `Page Down`, `Shift+Space`, `Page Up` | Move by roughly one screen |
+| `Home` / `End`, `g` / `G` | Jump to top / bottom |
+| Click a TOC entry or an `#anchor` link | Glide to that heading |
+| Drag the scrollbar thumb, or click its track | Scrub through the document |
+| `Q` or `Ctrl+Q` | Quit (closing the window works too) |
+
+**File picker:** `↑`/`↓` or hover to select, `Enter` or click to open, `Backspace` to go up a folder, `Esc` or click outside to close. It lists folders and Markdown-ish files (`.md`, `.markdown`, `.mdown`, `.mkd`, `.mdx`, `.txt`, `README`).
+
+**Links:** `#fragment` links scroll to the matching heading. Relative links to other Markdown files open them in the viewer. Everything else is handed to `xdg-open`.
+
+## Markdown support
+
+Tested against the bundled `docs/demo.md` and the parser's 165-check suite:
+
+- **Blocks:** ATX and Setext headings, paragraphs, fenced code (backtick or tilde, info string), indented code, blockquotes (nested, blank `>` lines), thematic breaks, bullet / ordered lists (with start numbers), task lists, nested lists, loose/tight lists, GFM tables with `:---` alignment, YAML-ish front matter (`title`, `author`, `date`).
+- **Inline:** emphasis, strong, nested emphasis, strikethrough, code spans, inline links (balanced-paren and `<...>` destinations with optional titles), reference / collapsed / shortcut links, images, `<https://…>` and `<email>` autolinks, hard breaks (two spaces or `\`), soft breaks, backslash escapes, numeric entities and the full HTML4 named-entity set (253 names), inline HTML tags / comments stripped (`<br>` becomes a break).
+- **Anchors:** GitHub-style heading slugs with `-1`, `-2` de-duplication; consumed by the table of contents and internal links.
+
+**Not implemented:** HTML blocks (they are parsed as paragraph content with tags stripped), lazy continuation lines in blockquotes/lists, bare-URL autolinking, footnotes, math, task-list checkboxes that can be toggled, and remote image fetching. Only local images are decoded; `http(s)` images show a labelled placeholder card.
+
+## Project layout
+
+```text
+mdpretty/
+├── build.ps1 / build.sh      compile + link with AndoC
+├── run.ps1 / run.sh          launch helpers
+├── scripts/make-sysroot.sh   create .sysroot from the running Ubuntu/WSL system
+├── LICENSE                   Apache License 2.0
+├── NOTICE                    third-party attribution (stb)
+├── src/
+│   ├── md.h / md.c           arena-allocated Markdown parser → AST
+│   ├── font.h / font.c       stb_truetype wrapper, fallback chain, synthetic bold, glyph cache
+│   ├── gfx.h / gfx.c         RGBA canvas: SDF rounded rects, shadows, gradients, images, text
+│   ├── layout.h / layout.c   AST → display list (wrapping, tables, code highlighting, TOC, links)
+│   ├── x11.h / x11.c         raw X11 wire-protocol client (no libX11)
+│   ├── theme.h               light / dark palettes
+│   └── app.c                 window chrome, sidebar, picker, scrolling, event loop, CLI
+├── third_party/              vendored stb headers + LICENSE (public domain / MIT)
+├── docs/                     demo document, illustrations, screenshots
+└── tools/make_cover.py       dev helper that drew docs/cover.png (needs Python + Pillow)
+
+Generated or fetched locally (ignored by git):
+  mdpretty, build/, .sysroot/, andoc-windows-x86_64/
+```
+
+### How a frame gets made
+
+1. **Parse** — `md_parse()` builds a compact AST in an arena.
+2. **Lay out** — `layout_build()` turns it into a flat list of drawing operations (`OP_RECT`, `OP_TEXT`, `OP_IMAGE`) in card coordinates: wrapped inline runs, highlighted code lines, table cells sized from measured content, TOC entries, and link hit regions. Layout is rebuilt only on resize, zoom or theme change.
+3. **Paint** — `app.c` composites the background, document card, sidebar and chrome into an RGBA canvas using signed-distance-field primitives and cached glyph bitmaps. The background gradient is cached as a separate canvas.
+4. **Present** — `x11.c` converts the canvas to 32-bpp BGRX and streams it to the X server with chunked `PutImage` requests, then serves events from the socket.
+
+### Fonts & bold
+
+`stb_truetype` does not apply variable-font axes. On current Ubuntu packages `Ubuntu-R.ttf`, `Ubuntu-B.ttf`, `Ubuntu-RI.ttf` and `UbuntuMono-R.ttf` are symlinks to variable fonts whose default instance is Regular, so loading `Ubuntu-B.ttf` would silently give regular text. `font.c` therefore loads the Regular/Italic Ubuntu files for every weight and **synthesizes bold** with a subpixel horizontal dilation (which is why headings and `<strong>` look properly heavy). DejaVu Serif Bold and the DejaVu fallback fonts are real static bold files and are not emboldened. Missing glyphs fall back to DejaVu Sans / DejaVu Sans Mono, then to a drawn replacement box.
+
+### X11 notes
+
+`x11.c` implements just the protocol it needs: setup/handshake (with an `~/.Xauthority` cookie retry), `CreateWindow`, `MapWindow`, atoms and properties, `WM_DELETE_WINDOW`, `WM_NORMAL_HINTS`, `PutImage`, keyboard-mapping lookup, cursor glyphs, and event decoding for keys, buttons, motion, leave, resize and client messages. Transport is the local Unix socket (`/tmp/.X11-unix/XN`); TCP and non-TrueColor visuals are not supported. Keysyms are looked up from the server's keyboard map using the Shift state, so the shortcuts work on remapped layouts.
+
+## Verification notes
+
+- Built and linked with AndoC (Windows build driving WSL's toolchain); the resulting ELF runs under Ubuntu WSL.
+- Offscreen renders at multiple widths (560, 600, 1180 px), scroll positions, themes, zoom levels, error pages and picker overlays were inspected.
+- The live window was exercised through synthetic X11 events from a second client: theme toggle, page scrolling, `Ctrl+O` picker, `T`/`Space`/arrow input, clicking a TOC entry and an in-document anchor, resizing to 860×700 and 560×720 (frames captured with `GetImage`), quitting with `Q`, and closing via `WM_DELETE_WINDOW`.
+- Parser suite: 165 checks, ASan/UBSan clean, ~9 ms for a 230 KB document. Font wrapper: 6,303 checks including fallback and allocation-failure paths. Full-app offscreen runs passed under AddressSanitizer/UBSan.
+
+Known limitations: x86_64 Linux ELF only (that is what AndoC emits), local X11 socket only, no remote image fetching, and no live editing of the document.
+
+## Third-party
+
+- [`stb_truetype.h`](third_party/stb_truetype.h), [`stb_image.h`](third_party/stb_image.h), [`stb_image_write.h`](third_party/stb_image_write.h) — Sean Barrett / stb contributors, dual public domain / MIT (see [`third_party/LICENSE`](third_party/LICENSE)). These stay under their own permissive license and are not relicensed under Apache 2.0.
+- **AndoC** is the compiler, assembler and linker used to build this project: [github.com/balrogbob/AndoC](https://github.com/balrogbob/AndoC). It is fetched separately and is not part of this repository.
+- Fonts are loaded at runtime from the system's Ubuntu and DejaVu packages; no font files are redistributed.
+
+## License
+
+Copyright 2026 balrogbob.
+
+The source code, documentation and bundled assets in this repository are licensed under the **Apache License, Version 2.0** — see [`LICENSE`](LICENSE) and [`NOTICE`](NOTICE). The vendored `third_party/stb_*.h` headers remain under their own public-domain / MIT terms (see [`third_party/LICENSE`](third_party/LICENSE)).
