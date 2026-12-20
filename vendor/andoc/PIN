@@ -33,7 +33,7 @@ Verify:
   cd vendor/andoc && sha256sum -c SHA256SUMS
 
 How it is found:
-  mdpretty/build.ps1 and editpretty/build.ps1 look for
+  mdpretty/build.ps1, editpretty/build.ps1 and shrinkpretty/build.ps1 look for
   ../vendor/andoc/andoc.exe automatically. editpretty also locates
   ../vendor/andoc/andoc.exe relative to its executable at runtime for F9
   compiles. Pass -Andoc <path> or set ANDOC / EDITPRETTY_ANDOC to override.

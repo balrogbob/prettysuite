@@ -1,0 +1,3 @@
+Hello from the source folder!
+
+Mark some files here and press Next to build a new archive.

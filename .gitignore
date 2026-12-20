@@ -10,6 +10,9 @@
 /editpretty/editpretty
 /editpretty/build/
 /editpretty/.sysroot/
+/shrinkpretty/shrinkpretty
+/shrinkpretty/build/
+/shrinkpretty/.sysroot/
 
 # Demo / test artifacts
 /editpretty/examples/hello
@@ -17,6 +20,8 @@
 /editpretty/.testdrive/
 /editpretty/.clip/
 /editpretty/.shots/
+/shrinkpretty/examples/sample
+/shrinkpretty/.test/
 *.ppm
 
 # Editor / OS / Python clutter

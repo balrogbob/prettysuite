@@ -1,0 +1,12 @@
+shrinkpretty
+Copyright 2026 balrogbob
+
+This product includes software developed by Sean Barrett and the stb
+contributors (third_party/stb_truetype.h, third_party/stb_image.h and
+third_party/stb_image_write.h). Those files are dual-licensed under the
+public domain or the MIT License (see third_party/LICENSE) and are not
+licensed under the Apache License, Version 2.0.
+
+The archive engine (ZIP, TAR, gzip, DEFLATE and CRC-32) is implemented in
+this project's src/archive.c and src/deflate.c and links no compression or
+archive library.

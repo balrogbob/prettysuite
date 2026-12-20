@@ -1,0 +1,26 @@
+# Build outputs
+/build/
+/shrinkpretty
+*.o
+
+# Local build dependencies (shared from prettysuite root, not source here)
+/.sysroot/
+/andoc-windows-x86_64/
+/andoc.exe
+
+# Demo / test artifacts
+/examples/hello
+/examples/sample
+.test/
+.testdrive/
+.shots/
+.clip/
+*.ppm
+
+# Editor / OS / Python clutter
+.vscode/
+.idea/
+Thumbs.db
+Desktop.ini
+__pycache__/
+*.pyc
