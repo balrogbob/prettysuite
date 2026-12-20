@@ -1,0 +1,327 @@
+# prettysuite roadmap
+
+> Small, fast, pure-C desktop tools for everyday file, text, media, office and
+> development work. The long-term goal is a suite whose installed set can cover
+> a normal desktop user's daily work without reaching for a separate GNU
+> utility GUI, a bulky office suite, or a non-free/paywalled tool.
+
+This is the durable todo list for prettysuite. It records the programs,
+cross-app infrastructure and conventions agreed for the suite. Existing shipped
+work is marked done; everything else is backlog.
+
+## Vision and guardrails
+
+- **Small and focused.** Each app does one job well. No app should become a
+  Photoshop, a video editor or a full IDE platform; features that need a large
+  team (video timelines, advanced image compositing, full office suites) stay
+  out of scope.
+- **Pure C, no GUI toolkit.** Apps use our own software renderer and raw X11,
+  built with the vendored AndoC. Runtime dependencies are limited to `libc`,
+  `libm`, system fonts, and WSLg for the window.
+- **Permissive dependencies only.** Original code is Apache-2.0. Third-party
+  code must be public domain, MIT, zlib or Apache-2.0 licensed. No GPL code.
+  `stb` remains the model for small vendored headers. No libarchive, zlib or
+  third-party GUI toolkit is linked by the existing apps; archive/DEFLATE is
+  our own code. New components (e.g. GIF LZW, hashes) are either written from
+  scratch or selected from a tiny permissively-licensed implementation after
+  review.
+- **A complete pretty-only install.** A user should be able to install only
+  pretty apps — GUI apps, `prettybox` for scripting, the launcher and start-menu
+  shortcuts — and not need additional utilities for routine work. The OS
+  shell, libc and Windows/WSLg plumbing remain platform dependencies.
+- **Same visual and interaction language.** Shared theme, icons, window chrome,
+  pickers, prompts, output drawer, keyboard habits and docs layout across every
+  app.
+
+## Shipped
+
+- [x] **mdpretty** — Markdown viewer: typography, TOC, syntax-highlighted
+  code, local images, picker, light/dark themes, zoom.
+- [x] **editpretty** — code editor: 16-language highlighting, undo/redo,
+  auto-indent, picker, Save As/unsaved prompts, and an AndoC compile button
+  with an error/line-jump output drawer. Shares the Markdown preview engine.
+- [x] **shrinkpretty** — archive manager: browse/preview/extract ZIP, TAR,
+  TAR.GZ/TGZ and GZIP; extract marked entries; create ZIP, TAR and TAR.GZ;
+  from-scratch DEFLATE, gzip, CRC-32, ZIP and TAR engines; CLI modes.
+- [x] **Vendored AndoC** — pinned 0.1.0 Windows build at `vendor/andoc/` with
+  `PIN` and `SHA256SUMS`; all build scripts find it automatically.
+
+## Settled architecture decisions
+
+### 1. Shared `prettyui` library
+
+Adopt a shared pure-C library so new apps do not copy the renderer and
+controls. Target contents:
+
+- `font`, `gfx`, raw `x11`, palettes/theme, icons, brand tiles
+- window chrome: top bar, status bar, cards, drawers, toasts
+- reusable widgets: buttons, checkboxes, marks, list/table rows, scrollbars
+- modals: file picker (including the archive-create marking mode), path
+  prompt, confirmation dialog
+- shared helpers: size/time formatting, UTF-8 helpers, config/recent handling
+- CLI option parsing and `--help`/`--version`/`--theme`/`--width`/`--height`/
+  `--render` conventions
+- test hooks: offscreen render and synthetic-input filtering
+
+Migration plan:
+
+- [ ] Extract existing shared modules into `shared/prettyui/` (or `libs/prettyui/`)
+  with a small public header and non-static symbols.
+- [ ] Migrate **shrinkpretty**, then **editpretty** and **mdpretty**, updating
+  their `build.ps1`/`build.sh` units and verifying visual and functional parity.
+- [ ] New apps (paintpretty onward) consume `prettyui` from day one.
+- [ ] Keep domain engines app-local (`md`/layout, editor/compiler, archive/deflate,
+  paint canvas/GIF) so they can also be reused headlessly.
+
+### 2. One testing pattern
+
+- [ ] A shared testing toolkit under `tests/` (Python for fixtures/drivers only;
+  no Python runtime dependency in shipped apps).
+- [ ] Unified synthetic-input hook: `PRETTY_TEST_SYNTHETIC_ONLY=1`, with the
+  existing `EDITPRETTY_TEST_SYNTHETIC_ONLY` and
+  `SHRINKPRETTY_TEST_SYNTHETIC_ONLY` names kept as compatibility aliases.
+- [ ] Reusable raw-X11 driver (synthetic keys/clicks, window discovery,
+  `GetImage`/PNG capture) and shared offscreen `--render` checks.
+- [ ] Each app ships: unit tests for its domain engine, format/interop tests
+  against reference tools where useful, synthetic GUI scenarios, ASan/UBSan
+  runs, and a fresh-clone build check.
+- [ ] A `scripts/test-all` or `tests/run-all` entry point used before releases.
+
+### 3. Cross-app "Open with…" and recent files
+
+- [ ] Shared recent-files store and settings in XDG-style locations under
+  `~/.config/prettysuite/` and `~/.local/share/prettysuite/` (no telemetry).
+- [ ] Extension→app associations (`.md` → mdpretty/editpretty, images →
+  paintpretty, archives → shrinkpretty, `.c` → editpretty, etc.) and an
+  "Open with…" submenu/dialog listing installed pretty apps.
+- [ ] A small launch helper so apps can hand a file (and optionally a line or
+  entry) to another pretty app.
+- [ ] Recent files and "Open with…" exposed consistently: file chip menus,
+  pickers, filepretty, `prettyhub`, and editpretty's IDE integration.
+- [ ] Keep hand-off local and dependency-free: no D-Bus requirement; a simple
+  subprocess/config protocol.
+
+### 4. Shared format, theme and behaviour conventions
+
+- [ ] One shared palette set and typography scale (light/dark), one icon and
+  brand-tile style, one window chrome layout (62px top bar, 28px status bar,
+  cards, accent primary action, F2 theme).
+- [ ] One CLI surface: `--help`, `--version`, `--theme light|dark`, `--width`,
+  `--height`, `--picker`, `--select`, `--render OUT.png`, headless modes where
+  meaningful; `PRETTY_*` environment variables, with legacy aliases.
+- [ ] One keyboard convention: `Ctrl+O/N/S/Q`, `F2` theme, `F8` output drawer,
+  `Esc` dismiss/clear, arrows/PageUp/PageDown/Home/End navigation, consistent
+  marks/checkbox behaviour.
+- [ ] One project layout per app (`src/`, `third_party/`, `docs/`, `examples/`,
+  `build.ps1`, `build.sh`, `run.ps1`, `run.sh`, README, LICENSE, NOTICE) and a
+  standard README/screenshot structure.
+- [ ] Shared file formats where apps overlap (text encoding/line endings, CSV/
+  TSV, archive use of ZIP for office formats, error/result logs as plain text).
+- [ ] Config and CLI docs centralized in `docs/`.
+
+### 5. Installer, start menu and shortcuts
+
+- [ ] `install.ps1` / `install.sh` to install built apps, `prettybox` aliases,
+  `prettyhub` and desktop/start-menu entries into a chosen WSL distro (and
+  Windows Start Menu shortcuts for WSLg-launched apps, optionally file
+  associations where Windows/WSLg allows).
+- [ ] Generated icons from the shared brand tiles (PNG/ICO) and a Start Menu
+  folder named "Pretty Suite".
+- [ ] A `pretty`/`prettyhub` launcher for all apps and recent files.
+- [ ] Uninstall/update scripts that do not delete user documents or settings.
+- [ ] A documented "pretty-only install" profile that prefers pretty apps on
+  `PATH` for the CLI utilities they replace.
+
+## Immediate next application
+
+### paintpretty (next up)
+
+A Windows-Paint-level paint program with RGBA transparency and animated GIF
+support, in the prettysuite style.
+
+- [ ] Shared `prettyui` shell; start new development against the library.
+- [ ] RGBA canvas: new/open/save, resize/crop (with optional aspect lock),
+  foreground/background colors, palette swatches, color picker/eyedropper.
+- [ ] Tools: pencil, brush with size choices, eraser, flood fill, line,
+  rectangle, ellipse, polygon maybe, text tool, selection rectangle with
+  move/copy/cut/delete, crop, flip/rotate, undo/redo stack, zoom/pan.
+- [ ] Transparency: checkerboard for alpha in the canvas, alpha-aware drawing
+  and erasing, PNG read/write via `stb_image`/`stb_image_write`, GIF
+  transparency (single-frame and animated), optional background-color
+  flattening for opaque exports.
+- [ ] Animated GIF: from-scratch (or permissively licensed) GIF LZW
+  decode/encode, frame model with duration, disposal method, loop count,
+  transparency index, timeline/frame strip with add/delete/reorder/duplicate,
+  play/pause preview, onion-skin perhaps, import/export.
+- [ ] File formats: PNG (RGBA/RGB/palette) and GIF/GIF89a (static + animated);
+  BMP/TGA/JPEG etc. via `stb_image` for import/preview where practical.
+- [ ] Tests: round-trip reference PNG/GIF (including animation, transparency,
+  disposal, loop counts), malformed-file handling, GUI painting scenarios via
+  synthetic input, ASan/UBSan runs.
+
+## Desktop utility apps
+
+Each item lists the GNU/Unix counterparts it replaces.
+
+- [ ] **filepretty** — dual-pane file manager: `ls`, `cp`, `mv`, `rm`,
+  `mkdir`, `touch`, `find`. Preview pane (images/text via shared engines),
+  copy/move progress, permissions dialog with confirmation, rename, new
+  folder, search box, recent locations, "Open with…". Highest priority after
+  paintpretty.
+- [ ] **diffpretty** — `diff`, `cmp`, `comm`: side-by-side and merged views,
+  word/line highlights, next/previous change, copy left↔right, file and
+  directory comparison, open files from editpretty/filepretty.
+- [ ] **hexpretty** — `xxd`, `od`, `hexdump`: hex + ASCII view, offset search,
+  goto, byte patch with undo, structure/annotation helpers, read-only mode by
+  default for safety.
+- [ ] **searchpretty** — `grep`, `find`, `locate`: regex/glob/substring search,
+  file-type/size/date filters, live results with context preview, open/act on
+  matches in editpretty, integrate as editpretty's project search.
+- [ ] **dupretty** — `du`, `df`, `ls -S`: treemap/sunburst of disk usage,
+  largest-file list, folder drill-down, refresh, rescan, optional safe delete
+  with confirmation (delegated to filepretty's file-op rules).
+- [ ] **tablepretty** (also the spreadsheet; see Office apps) — `sort`, `cut`,
+  `join`, `paste`, `uniq`, `wc`, `column`, and CSV/TSV table work.
+- [ ] **sedpretty** — `sed`, `tr`, bulk-rename/replace: regex find and replace
+  across a file or file set with dry-run preview, before/after list, undo
+  (for renames), and line-ending/encoding options.
+- [ ] **logpretty** — `tail`, `head`, follow/filter: live log viewer, severity
+  colors, filtered views, pause, search, timestamps, split pane for two logs.
+- [ ] **checksumpretty** — `md5sum`, `sha*sum`, `cmp`-style verification:
+  hash files/directories, save/load manifests, verify copies; hashes either
+  implemented in-project or from a small permissive library. May later merge
+  into filepretty as a pane/mode.
+- [ ] **toppretty** — `ps`, `top`, `kill`, `free`, `uptime`: process list with
+  sorting, filtering, tree view, signals with confirmation, system summary;
+  WSL-focused and clearly aware of its host boundary.
+- [ ] **jsonpretty** — practical data inspector (not a coreutil but useful):
+  format/validate JSON, tree view, path/query bar, compare; YAML/TOML later.
+- [ ] **bcpretty / unitspretty** — calculator (`bc`, `dc`, `expr`) with history,
+  variables and units conversion (`units`); may be one app with modes.
+- [ ] **datepretty / calpretty** — calendar and date/time-zone arithmetic
+  (`cal`, `date`, timers), possibly one app.
+- [ ] **netpretty** — network utilities (`ss`/`netstat` view, simple HTTP
+  fetch/header inspection, ping/DNS diagnostics if feasible). Lower priority;
+  permission/network-environment caveats apply.
+
+## `prettybox`: BusyBox-style CLI binary
+
+A single multi-call executable, compiled with AndoC, providing CLI-only GNU
+utility modes for scripting and "pretty-only" installs, with no GUI.
+
+- [ ] Multi-call dispatch: if `argv[0]` basename matches a known utility (or
+  the `pretty<name>` alias form), run that mode; otherwise select from the
+  first argument (`prettybox wc ...`) or `--mode`/`-m`; `--list` shows modes.
+- [ ] `--help`, `--version`, per-mode `--help`; exit codes and stdout/stderr
+  follow normal Unix conventions.
+- [ ] v1 modes (scripting primitives and small text/file helpers):
+  `echo`, `printf`, `true`, `false`, `yes`, `seq`, `sleep`, `tee`, `test`/`[`,
+  `expr`, `basename`, `dirname`, `realpath`, `readlink`, `pwd`, `env`,
+  `printenv`, `mktemp`, `uname`, `id`, `whoami`, `date`, `wc`, `head`, `tail`,
+  `cut`, `tr`, `sort`, `uniq`, `paste`, `join`, `comm`, `base64`, `base32`,
+  `md5sum`, `sha1sum`, `sha256sum`, `sha512sum`, `od`, `hexdump`/`xxd`-style
+  output, and `chmod`/`chown`/`mkdir`/`rm`/`cp`/`mv`/`ln` for scripting.
+- [ ] v2 modes for scripting-heavy filters not covered by a GUI app or needing
+  CLI equivalents: `grep`, `sed`, `awk` (practical subset first), `find`,
+  `xargs`, `diff`/`cmp`, `tar`/`gzip`/`zip` (the archive engine can be shared
+  with shrinkpretty), plus `stat`, `du`, `df` where useful. Prefer sharing
+  domain engines over reimplementing.
+- [ ] Installer can create alias symlinks in a private Pretty Suite `PATH` and
+  optionally wrapper names, so a pretty-only environment can use either
+  `prettybox <mode>` or direct utility names.
+- [ ] Tests: golden output against GNU tools for common flags, edge cases,
+  pipelines, binary data, large files, and strict no-GPL-dependency checks.
+- [ ] Not a shell: `prettybox` is a multi-call tool, not an interactive shell;
+  `/bin/sh` remains an OS/WSL dependency for now.
+
+## Office apps (small and focused)
+
+- [ ] **tablepretty + spreadsheet** — one app, two faces:
+  - Table mode: sort/filter/search, column selection, CSV/TSV/DSV import and
+    export, `cut`/`join`/`paste`/`uniq`/`column`-style transformations.
+  - Spreadsheet mode: editable cell grid, multiple sheets, undo/redo, copy/
+    paste ranges, row/column insert/delete/resize, number/text/date formats,
+    formulas and recalculation (arithmetic, comparisons, cell references and
+    ranges, common functions such as SUM/AVERAGE/MIN/MAX/COUNT/IF).
+  - Formats: own document format plus CSV/TSV first; then `.xlsx` (OOXML)
+    read/write using shrinkpretty's ZIP/DEFLATE + XML subset. ODS later if
+    worthwhile. No macros, pivot tables, cloud collaboration or internet.
+- [ ] **docpretty** — a small word processor: rich-text/Markdown-style
+  documents, headings, lists, tables, images, bold/italic, undo/redo, print/
+  export (HTML/Markdown first), simple `.docx` import/export later if the XML
+  subset is manageable. Reuse mdpretty's parser/layout and the shared
+  renderer.
+- [ ] **slidepretty** — a simple presentation editor/presenter: slides with
+  text, lists, images, basic shapes/theme, slide ordering, full-screen
+  presentation, Markdown-slide import and HTML export first; OOXML `.pptx`
+  only if it stays small. Not a PowerPoint clone.
+- [ ] **Documents with existing tools:** Markdown writing and preview stay in
+  editpretty + mdpretty; docpretty can reuse those engines rather than
+  duplicating Markdown parsing.
+- [ ] Out of scope: video editor, professional raster/vector image editor,
+  PDF editor/creator, full Microsoft Office compatibility, macros, cloud/real-
+  time collaboration.
+
+## editpretty as the IDE workbench
+
+Grow editpretty from a single-file editor into a light IDE that wires the
+other small pretty apps together (still small, still pure C):
+
+- [ ] Shared project sidebar/file tree (filepretty engine) with open/recent
+  files and "Open with…".
+- [ ] Multiple editor tabs and recent files; preserve single-buffer
+  simplicity underneath.
+- [ ] Project-wide search and replace (searchpretty/sedpretty engines) with
+  results and jump-to-match.
+- [ ] Diff view (diffpretty) for external changes or file comparisons; open
+  selected files from the file tree; binary files hand off to hexpretty.
+- [ ] Build/task panel already started with AndoC; extend to project builds,
+  run tasks, compiler presets and an output/log drawer. Integrate `prettybox`
+  for build helper commands where appropriate.
+- [ ] Markdown preview and image preview modes (mdpretty/layout and paintpretty
+  preview engines) alongside code.
+- [ ] Configuration/settings (recent files, associations, editor font, theme)
+  in shared XDG config.
+- [ ] Optional later: outline/symbol navigation, simple completion helpers,
+  integrated terminal view; avoid becoming a heavyweight language-platform.
+
+## Pretty-only install and suite finish
+
+- [ ] `prettyhub` launcher/dashboard: list every installed app with icon and
+  one-line purpose, recent files, "Open with…", launch `prettybox` modes, links
+  to docs, and install/update status.
+- [ ] One-click/fresh install script for WSL/Windows: builds or installs
+  binaries, start-menu/desktop shortcuts, icons, `prettybox` aliases, file
+  associations where reasonable, and a sample "only pretty" PATH profile.
+- [ ] Release packaging per app with the vendored AndoC and documented sysroot
+  setup; keep `.sysroot` and local binaries untracked.
+- [ ] Documentation site/index (root README + per-app READMEs + screenshots)
+  covering the whole suite and the pretty-only setup.
+- [ ] Security/release checklist: no network requirements, no telemetry,
+  permissive-license audit, path-traversal/zip-bomb/overwrite safeguards for
+  archive/office importers, and ASan/UBSan passes.
+
+## Suggested order
+
+1. **paintpretty** (with shared `prettyui` extraction beginning alongside it).
+2. Foundation in parallel: unified test harness, shared conventions/config,
+   recent files + "Open with…", start-menu/installer skeleton.
+3. **diffpretty**, **filepretty**, **hexpretty**, **searchpretty**, **dupretty**.
+4. **prettybox** v1 (scripting utilities) and `tablepretty` (table mode).
+5. **tablepretty** spreadsheet mode; **sedpretty**, **logpretty**,
+   **checksumpretty**, **toppretty**.
+6. **docpretty**, **slidepretty**, **editpretty** IDE integrations,
+   **prettyhub**, full pretty-only install profile.
+7. **jsonpretty**, **bcpretty/unitspretty**, **datepretty/calpretty**,
+   **netpretty** as fill-ins; reassess scope based on real usage.
+
+## Not in scope (for now)
+
+- Video editors, professional raster/vector compositing programs, 3D tools.
+- Web browsers, email clients, full Office replacements, cloud services.
+- Interactive shells: `/bin/sh` and the WSL/Windows platform remain platform
+  dependencies; `prettybox` covers utilities only.
+- Privileged system administration (`mount`, `passwd`, `su`, boot/OS tools).
+  Interactive permission edits belong in filepretty with confirmation; CLI
+  `chmod`/`chown` may exist in prettybox for scripting.
+- Any GPL or otherwise non-permissive dependency.

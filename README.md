@@ -19,6 +19,7 @@ prettysuite/
 ├── vendor/
 │   └── andoc/         pinned AndoC 0.1.0 Windows x86_64 build + include/ + lib/
 ├── README.md          this overview
+├── ROADMAP.md         suite plan, shared architecture and backlog
 ├── LICENSE            Apache License 2.0 (all three apps)
 └── NOTICE             attribution, including the vendored AndoC
 ```
@@ -57,6 +58,10 @@ cd /mnt/f/prettysuite/shrinkpretty && ./run.sh examples/sample.zip
 ```
 
 `build.sh` inside WSL uses a native `andoc` on `PATH` if present, otherwise delegates to `build.ps1` via `powershell.exe`. Each project's README covers its controls, architecture, tests and limitations in detail; `editpretty` also has a [feature tour](editpretty/docs/tour.md).
+
+## Roadmap
+
+**[ROADMAP.md](ROADMAP.md)** is the durable todo list and design plan for the suite. The next app is **paintpretty** (paint program with RGBA transparency and animated GIF support). The plan also covers a shared `prettyui` library, cross-app Open with/recent files, one testing pattern, start-menu shortcuts, a BusyBox-style `prettybox` CLI for scripting utilities, a `tablepretty` table/spreadsheet app, small office apps (`docpretty`, `slidepretty`), and growing editpretty into a light IDE workbench around the smaller pretty apps. The aim is a focused, pure-C set of tools that covers ordinary work without video/Photoshop-scale programs.
 
 ## AndoC, pinned
 
