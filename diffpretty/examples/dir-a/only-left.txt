@@ -1,0 +1,2 @@
+only in the left folder
+remove me by copying left to right or deleting in filepretty

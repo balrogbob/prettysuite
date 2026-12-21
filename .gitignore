@@ -24,6 +24,10 @@
 /filepretty/filepretty.exe
 /filepretty/build/
 /filepretty/.sysroot/
+/diffpretty/diffpretty
+/diffpretty/diffpretty.exe
+/diffpretty/build/
+/diffpretty/.sysroot/
 
 # Demo / test artifacts
 /editpretty/examples/hello

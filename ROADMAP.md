@@ -62,9 +62,18 @@ work is marked done; everything else is backlog.
   ASan/UBSan runs, native console harness/window/render checks are recorded in
   `filepretty/README.md`. Open with…, persistent recent lists and job cancel/
   resume remain backlog items below.
+- [x] **diffpretty** — side-by-side/unified diff on the shared `pui` shell:
+  from-scratch Myers line diff with word-level highlights, next/previous
+  change, ignore-whitespace, line-block copy left↔right into an in-memory draft
+  with dirty guards and atomic `Ctrl+S` save, binary summaries, recursive
+  folder comparison, folder-list detail open/back with list refresh, file/folder
+  pickers and CLI/`--render`. Unit diff/dircmp tests, synthetic-WSLg merge/guard/
+  folder sessions, ASan/UBSan runs, native console harness/window/renders and
+  Linux ELF build are recorded in `diffpretty/README.md`. Integration with
+  editpretty/filepretty "open diff" remains backlog.
 - [x] **Vendored AndoC** — pinned 0.1.0 Windows build at `vendor/andoc/` with
   `PIN`, `LICENSE` and `SHA256SUMS`; includes BP (Balrog POSIX) and BX (Balrog
-  X). All five apps build natively on Windows with `build.ps1` (no WSL or
+  X). All six apps build natively on Windows with `build.ps1` (no WSL or
   external X server) and editpretty's Compile button builds Windows `.exe`s.
 
 ## Settled architecture decisions
@@ -93,16 +102,17 @@ Migration status:
   modules (their duplicate `font/gfx/x11/theme` sources and app `third_party/`
   folders are removed) and updated both Windows and Linux build scripts;
   functional smoke tests pass.
-- [x] New apps consume `prettyui` from day one; **paintpretty** and
-  **filepretty** use `pui`, `pui_modal`, `prettycore` and the shared module set
-  (subsequent apps follow the same recipe).
+- [x] New apps consume `prettyui` from day one; **paintpretty**,
+  **filepretty** and **diffpretty** use `pui`, `pui_modal`, `prettycore` and the
+  shared module set (subsequent apps follow the same recipe).
 - [x] Duplicate `gfx.c`/`font.c` copies and diverging `x11.c` copies are gone;
   a CI/check step that rejects new duplicates is still open.
 - [x] Keep domain engines app-local (`md`/layout, editor/compiler, archive/deflate,
   paint canvas/GIF in `paintpretty/src/gif.c`, `paintdoc.c`, `paintops.c`;
   listing/file jobs in `filepretty/src/fileops.c`; preview loading in
-  `filepretty/src/preview.c`) so they can be reused headlessly or by future
-  apps.
+  `filepretty/src/preview.c`; Myers diff/merge in `diffpretty/src/diff.c`;
+  folder comparison in `diffpretty/src/dircmp.c`) so they can be reused
+  headlessly or by future apps.
 - [ ] High-DPI scaling and rectangle-based presentation (see *Cross-cutting UX,
   performance and accessibility*) still need to be added to `prettyui`.
 
@@ -172,8 +182,9 @@ Migration status:
 
 A Windows-Paint-level paint program with RGBA transparency and animated GIF
 support, in the prettysuite style. Implemented and verified; see
-[`paintpretty/README.md`](paintpretty/README.md). Next up is **diffpretty**
-(the remaining desktop utilities below); filepretty shipped after paintpretty.
+[`paintpretty/README.md`](paintpretty/README.md). Next up is **hexpretty**
+(the remaining desktop utilities below); filepretty and diffpretty shipped
+after paintpretty.
 
 - [x] Shared `prettyui` shell; paintpretty is the first app built on `pui`
   (plus `pui_modal` and `prettycore`).
@@ -228,6 +239,34 @@ verified; see [`filepretty/README.md`](filepretty/README.md).
   symlink copy and file-watcher auto-refresh remain backlog items (shared
   cross-app infrastructure is tracked under sections 2–3).
 
+### diffpretty (shipped)
+
+A side-by-side/unified text diff, line-level merge and folder comparison tool
+in the prettysuite style. Implemented and verified; see
+[`diffpretty/README.md`](diffpretty/README.md).
+
+- [x] From-scratch Myers line diff with prefix/suffix trimming, edit-distance
+  cap and middle-block fallback; paired change rows, deletions and insertions;
+  token-level Myers word highlights.
+- [x] Side-by-side and unified views with docked paths, change summary, line
+  numbers/signs, current-change markers, scrollbars and arrows/PgUp/PgDn/Home/
+  End navigation; `V` toggles the view.
+- [x] Next/previous change (`N`/`P`), ignore-whitespace toggle (`W`), side swap
+  (`X`), binary detection with first differing byte, CRLF normalisation, and
+  clear inline errors for oversized files.
+- [x] Line-block merge: `F5` left→right, `F6` right→left into an in-memory
+  draft; per-side dirty markers, discard confirmations on open/swap-away/
+  folder-list return/quit/close, and atomic `Ctrl+S` save (LF-normalised).
+- [x] Recursive folder comparison (`Dir` picker or two folder arguments):
+  changed/only-left/only-right/type-conflict rows with sizes and summary,
+  identical-file counts, selection/double-click/Enter detail, `Escape`/`List`
+  return with list refresh, and directory/detail swap.
+- [x] Tests: diff and dircmp unit suites, synthetic-WSLg merge both directions,
+  dirty guard, toggles, folder detail/merge/back sessions, native console
+  harness, native renders/window launch, Linux ELF build and ASan/UBSan runs.
+- [ ] Cross-app integration (open in editpretty/filepretty, use as editpretty's
+  diff view) and a file watcher remain backlog (sections 2 and IDE work).
+
 ## Desktop utility apps
 
 Each item lists the GNU/Unix counterparts it replaces.
@@ -239,9 +278,12 @@ Each item lists the GNU/Unix counterparts it replaces.
   locations and history. Shipped (see *Recently shipped applications*); the
   cross-app "Open with…" launcher and persistent recent/config store remain
   under sections 2–3.
-- [ ] **diffpretty** — `diff`, `cmp`, `comm`: side-by-side and merged views,
-  word/line highlights, next/previous change, copy left↔right, file and
-  directory comparison, open files from editpretty/filepretty.
+- [x] **diffpretty** — `diff`, `cmp`: side-by-side and unified views with
+  word/line highlights, next/previous change, copy change left↔right with
+  dirty guard + atomic save, binary summaries, recursive directory comparison,
+  file/folder pickers and CLI/render modes. Shipped (see *Recently shipped
+  applications*); opening files from editpretty/filepretty remains under
+  cross-app integration and IDE work.
 - [ ] **hexpretty** — `xxd`, `od`, `hexdump`: hex + ASCII view, offset search,
   goto, byte patch with undo, structure/annotation helpers, read-only mode by
   default for safety.
@@ -379,8 +421,9 @@ APIs should be part of `prettyui` so all apps get them consistently.
   so Xorg/Xephyr is needed for those tests.
 - [x] **Stop renderer/X11 copy drift.** `gfx.c`, `font.c`, the X11 client and
   the stb headers now live once in `shared/prettyui/`; the existing apps link
-  them, and paintpretty and filepretty also link `pui`/`pui_modal`/`prettycore`.
-  Still open: a CI/check step that rejects new duplicate copies.
+  them, and paintpretty, filepretty and diffpretty also link
+  `pui`/`pui_modal`/`prettycore`. Still open: a CI/check step that rejects new
+  duplicate copies.
 - [x] **Editpretty visual polish (first pass):**
   - [x] Give the Compile button more room so the F9 shortcut badge no longer
     crowds the label.
@@ -409,15 +452,15 @@ APIs should be part of `prettyui` so all apps get them consistently.
 
 ## Suggested order
 
-1. **Foundation + paintpretty + filepretty (done)**: shared
+1. **Foundation + paintpretty + filepretty + diffpretty (done)**: shared
    `prettyui`/`prettycore` (low-level modules, `pui` shell and modals),
-   existing-app migration, **paintpretty** and **filepretty** are complete.
-   Next: launch-grade test harness/config/recent helper and high-DPI/
-   damage-rectangle hooks in `prettyui`.
+   existing-app migration, **paintpretty**, **filepretty** and **diffpretty**
+   are complete. Next: launch-grade test harness/config/recent helper and
+   high-DPI/damage-rectangle hooks in `prettyui`.
 2. Unified conventions and test harness, shared config/recent files + "Open
    with…", start-menu/installer skeleton; finish high-DPI and partial redraws
    in `prettyui`.
-3. **diffpretty**, **hexpretty**, **searchpretty**, **dupretty**.
+3. **hexpretty**, **searchpretty**, **dupretty**.
 4. **prettybox** v1 (scripting utilities) and `tablepretty` (table mode).
 5. **tablepretty** spreadsheet mode; **sedpretty**, **logpretty**,
    **checksumpretty**, **toppretty**.
