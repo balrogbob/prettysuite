@@ -160,10 +160,15 @@ work is marked done; everything else is backlog.
   copy table, nonblocking HTTP GET/HEAD client, headless `--list-sockets`/
   `--headers`/`--fetch`; see *Recently shipped applications* and
   `netpretty/README.md`.
+- [x] **prettyhub** (v1) — launcher/dashboard catalog of all 18 desktop apps:
+  suite-root and ready/missing binary discovery, search, file picker for the 10
+  compatible apps, detached launching, command preview/copy, docs paths,
+  session recents, Inspector, headless `--list-apps`/`--launch`; see *Recently
+  shipped applications* and `prettyhub/README.md`.
 - [x] **Vendored AndoC** — pinned 0.1.0 Windows build at `vendor/andoc/` with
   `PIN`, `LICENSE` and `SHA256SUMS`; includes BP (Balrog POSIX) and BX (Balrog
-  X). All nineteen projects build natively on Windows with `build.ps1` (no WSL
-  or external X server; eighteen GUI apps with BP/BX and `prettybox.exe` as a
+  X). All twenty projects build natively on Windows with `build.ps1` (no WSL
+  or external X server; nineteen GUI apps with BP/BX and `prettybox.exe` as a
   console BP-only binary) and editpretty's Compile button builds Windows
   `.exe`s.
 
@@ -264,7 +269,9 @@ Migration status:
   associations where Windows/WSLg allows).
 - [ ] Generated icons from the shared brand tiles (PNG/ICO) and a Start Menu
   folder named "Pretty Suite".
-- [ ] A `pretty`/`prettyhub` launcher for all apps and recent files.
+- [ ] Advanced prettyhub features: persistent recent files/settings, OS
+  "Open with" integration, prettybox mode launcher, icon set, install/update
+  status, and clickable docs links (v1 hub is shipped).
 - [ ] Uninstall/update scripts that do not delete user documents or settings.
 - [ ] A documented "pretty-only install" profile that prefers pretty apps on
   `PATH` for the CLI utilities they replace.
@@ -282,12 +289,12 @@ complete; **prettybox v1** (multi-call CLI toolbox), both faces of
 (process/system overview), **sedpretty** (dry-run find/replace + bulk rename),
 **jsonpretty** (JSON viewer/formatter/query/diff), **datepretty** (calendar +
 date calculator + stopwatch, covering calpretty), **bcpretty** (expression
-calculator + unit converter, covering unitspretty) and **netpretty** (socket
-table + plain-HTTP inspector) have shipped since, and next are `.xlsx`, the
-remaining small apps and prettybox v2. filepretty, diffpretty, hexpretty,
-searchpretty, dupretty, prettybox, tablepretty, checksumpretty, logpretty,
-toppretty, sedpretty, jsonpretty, datepretty, bcpretty and netpretty shipped
-after paintpretty.
+calculator + unit converter, covering unitspretty), **netpretty** (socket
+table + plain-HTTP inspector) and **prettyhub** (v1 launcher/dashboard) have
+shipped since, and next are `.xlsx`, the remaining office apps and prettybox
+v2. filepretty, diffpretty, hexpretty, searchpretty, dupretty, prettybox,
+tablepretty, checksumpretty, logpretty, toppretty, sedpretty, jsonpretty,
+datepretty, bcpretty, netpretty and prettyhub shipped after paintpretty.
 
 - [x] Shared `prettyui` shell; paintpretty is the first app built on `pui`
   (plus `pui_modal` and `prettycore`).
@@ -929,6 +936,47 @@ Socket table viewer and plain-HTTP header/response inspector on the shared
   auto-refresh/live follow, richer process ownership, BSD/macOS proc tables,
   packet capture.
 
+### prettyhub (shipped v1)
+
+Launcher and dashboard for the prettysuite desktop apps. Implemented and
+verified; see [`prettyhub/README.md`](prettyhub/README.md). v2 items
+(persistent recents, OS file associations, prettybox modes, icons, docs
+opening, install/update status) remain in the roadmap.
+
+- [x] Catalog/launch engine (`src/hub.h/.c`): 18-app catalog with glyph,
+  category, one-line purpose and positional-file support (10 apps); suite-root
+  candidates (cwd, exe dir, parent of exe dir, parent of cwd) scored by known
+  app binaries; Windows/Linux binary lookup forms and expected missing paths;
+  case-insensitive catalog find/match; shell-quoted command preview; detached
+  `posix_spawn` launcher (SIGCHLD ignored on Linux, child stdin/stdout/stderr
+  redirected to `/dev/null` via file actions).
+- [x] GUI (`src/app.h/.c`, `src/draw.c`): topbar Open File / Launch / Copy;
+  live search field with Clear; list header/counts; app rows with glyph tiles,
+  names, purposes, ready/missing dots/labels; selection/hover/zebra, wheel,
+  scrollbar; empty/no-match states; Inspector with selected app,
+  binary/status/path, launch command preview, file argument details, docs path,
+  suite counts/root, session recent files and hints; shared file picker flow;
+  detach-safe launching; command copy; Ctrl+R rescan.
+- [x] CLI: `--list-apps` (tab-separated id/status/path/category/purpose with
+  filter), `--launch APP [--file PATH]`; GUI `--suite-root`, `--filter`,
+  `--select`, `--file`, `--theme`, `--width`/`--height`, `--render`,
+  `--version`, `--help` with documented conflicts and exit codes.
+- [x] Tests and builds: 23-check engine suite (gcc clean under `-Wall -Wextra`,
+  ASan/UBSan + LeakSanitizer clean), 23-check native AndoC engine harness,
+  14-check synthetic-WSLg GUI flow (command Copy with file, End/Home selection,
+  picker cancel, filter, Enter launch of jsonpretty with a file and datepretty
+  with child-window detection/cleanup, Clear preserving selection, second Esc
+  clearing file, no-match, Ctrl+R, Ctrl+Q) passing on dev gcc, built Linux ELF
+  and ASan/UBSan, and 44-check native CLI/render/window suite (list/status/
+  filters/auto discovery/conflicts; native launch of datepretty and mdpretty
+  with file + child-process verification; selected/file/missing/filtered/
+  no-match/dark/minimum renders; window). Native `prettyhub.exe` about 1.06 MB,
+  Linux ELF about 393 KB.
+- [ ] v2 backlog: persistent recent files/config, OS file associations and
+  desktop "Open with" registration, prettybox mode launcher, custom icons,
+  clickable docs opening, install/update status, multi-file/per-app arguments,
+  installer integration.
+
 ## Desktop utility apps
 
 Each item lists the GNU/Unix counterparts it replaces.
@@ -1191,9 +1239,17 @@ APIs should be part of `prettyui` so all apps get them consistently.
 
 ## Pretty-only install and suite finish
 
-- [ ] `prettyhub` launcher/dashboard: list every installed app with icon and
-  one-line purpose, recent files, "Open with…", launch `prettybox` modes, links
-  to docs, and install/update status.
+- [x] `prettyhub` v1 launcher/dashboard: catalog of all 18 desktop apps with
+  glyph tiles, categories and one-line purposes; suite-root and ready/missing
+  binary discovery; live search; selection/scrolling; shared file picker for
+  the 10 file-accepting apps; detached `posix_spawn` launching with no shell
+  and redirected child stdio; quoted command preview/Copy; docs paths; session
+  recent files; Inspector; and headless `--list-apps`/`--launch` (see *Recently
+  shipped applications* and `prettyhub/README.md`).
+- [ ] `prettyhub` v2: persistent recent files, OS file associations / "Open
+  with…" registration, launch of `prettybox` modes, custom per-app icons,
+  clickable docs links, install/update status, multi-file/per-app arguments,
+  and tighter installer/profile integration.
 - [ ] One-click/fresh install script for WSL/Windows: builds or installs
   binaries, start-menu/desktop shortcuts, icons, `prettybox` aliases, file
   associations where reasonable, and a sample "only pretty" PATH profile.
@@ -1222,12 +1278,13 @@ APIs should be part of `prettyui` so all apps get them consistently.
    table mode and spreadsheet face, shipped), **checksumpretty** (shipped),
    **logpretty** (shipped), **toppretty** (shipped), **sedpretty** (shipped),
    **jsonpretty** (shipped), **datepretty** (shipped; covers calpretty),
-   **bcpretty** (shipped; covers unitspretty) and **netpretty** (shipped) are
-   complete; next are `.xlsx` and prettybox v2.
+   **bcpretty** (shipped; covers unitspretty), **netpretty** (shipped) and
+   **prettyhub** (v1 shipped) are complete; next are `.xlsx`, prettybox v2 and
+   the office apps.
 5. **tablepretty `.xlsx`**; prettybox v2 CLI filter modes; logpretty
    split-pane view and other optional app backlogs.
 6. **docpretty**, **slidepretty**, **editpretty** IDE integrations,
-   **prettyhub**, full pretty-only install profile.
+   prettyhub v2, full pretty-only install profile.
 7. **All planned fill-in apps shipped** (`bcpretty/unitspretty`,
    `datepretty/calpretty`, `netpretty`); reassess scope based on real usage.
 

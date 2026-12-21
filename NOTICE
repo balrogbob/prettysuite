@@ -4,9 +4,9 @@ Copyright 2026 balrogbob
 This repository contains the mdpretty, editpretty, shrinkpretty,
 paintpretty, filepretty, diffpretty, hexpretty, searchpretty, dupretty,
 tablepretty, checksumpretty, logpretty, toppretty, sedpretty, jsonpretty,
-datepretty, bcpretty, netpretty and prettybox applications under the Apache
-License, Version 2.0 (see LICENSE), plus the following third-party and vendored
-components:
+datepretty, bcpretty, netpretty, prettyhub and prettybox applications under
+the Apache License, Version 2.0 (see LICENSE), plus the following third-party
+and vendored components:
 
 * shared/prettyui/third_party/stb_truetype.h, stb_image.h and
   stb_image_write.h: developed by Sean Barrett and the stb contributors,
@@ -109,6 +109,12 @@ components:
   Apache License, Version 2.0. No ss/netstat, curl/wget, libcurl, TLS, HTTP or
   GUI-toolkit library is linked. The checked-in examples/net-sample files are
   synthetic test data.
+
+* prettyhub/src/hub.c, app.c and draw.c implement the from-scratch app
+  catalog, suite-root/binary discovery, command preview, detached launcher,
+  file-picker flow, hub UI and CLI in this repository under the Apache License,
+  Version 2.0. No launcher, desktop-environment, shell or GUI-toolkit library
+  is linked, and no shell is invoked for launching.
 
 * prettybox/src/*.c implement the multi-call dispatcher, text/field filters,
   sort/join/relational engines, path canonicalizer, expression evaluator,

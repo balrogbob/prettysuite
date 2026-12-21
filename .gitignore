@@ -80,6 +80,10 @@
 /netpretty/netpretty.exe
 /netpretty/build/
 /netpretty/.sysroot/
+/prettyhub/prettyhub
+/prettyhub/prettyhub.exe
+/prettyhub/build/
+/prettyhub/.sysroot/
 
 # Demo / test artifacts
 /editpretty/examples/hello

@@ -1,0 +1,15 @@
+prettyhub
+Copyright 2026 balrogbob
+
+This product includes software developed by Sean Barrett and the stb
+contributors (../shared/prettyui/third_party/stb_truetype.h,
+../shared/prettyui/third_party/stb_image.h and
+../shared/prettyui/third_party/stb_image_write.h). Those files are dual-licensed under the
+public domain or the MIT License (see ../shared/prettyui/third_party/LICENSE) and are not
+licensed under the Apache License, Version 2.0.
+
+prettyhub's desktop-app catalog, suite-root/binary discovery, command preview
+quoting, detached spawning, filterable app list, Inspector, file-picker flow
+and CLI are original code released under the Apache License, Version 2.0. No
+launcher, desktop-environment, shell or GUI-toolkit library is linked, and no
+shell is invoked for launching.
