@@ -1329,7 +1329,7 @@ static void draw_sidebar(App *a) {
         float indent = (float)(e->level - 1) * 12.0f;
         int px = e->level == 1 ? 13 : (e->level == 2 ? 13 : 12);
         FontFace face = (active || e->level == 1) ? FONT_SANS_BOLD : FONT_SANS;
-        uint32_t col = active ? th->ink : (hover ? th->ink_soft : (e->level == 3 ? th->faint : th->muted));
+        uint32_t col = active ? th->ink : (hover ? th->ink_soft : th->muted);
         draw_text_fit(c, face, px, x + 2.0f + indent, floorf(ry + 19.0f + 0.5f), w - indent - 10.0f,
                       col, 1.0f, 0.0f, e->text);
     }

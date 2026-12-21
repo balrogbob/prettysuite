@@ -76,6 +76,10 @@ Migration plan:
 - [ ] New apps (paintpretty onward) consume `prettyui` from day one.
 - [ ] Keep domain engines app-local (`md`/layout, editor/compiler, archive/deflate,
   paint canvas/GIF) so they can also be reused headlessly.
+- [ ] Note the current drift this addresses: `gfx.c` and `font.c` are byte-identical
+  copies across apps, while the copies of `x11.c` have already diverged. High-DPI
+  scaling and rectangle-based presentation (see *Cross-cutting UX, performance
+  and accessibility*) should live in `prettyui` from the start.
 
 ### 2. One testing pattern
 
@@ -289,6 +293,40 @@ other small pretty apps together (still small, still pure C):
 - [ ] Optional later: outline/symbol navigation, simple completion helpers,
   integrated terminal view; avoid becoming a heavyweight language-platform.
 
+## Cross-cutting UX, performance and accessibility
+
+Follow-ups raised from prettysuite user feedback. The scale and damage/present
+APIs should be part of `prettyui` so all apps get them consistently.
+
+- [ ] **High-DPI scaling.** There is no UI scale factor today, and BX maps X
+  pixels to screen pixels, so 4K / 200% Windows displays will look tiny.
+  Detect a scale from the X server's pixel-vs-millimetre screen size and/or a
+  `PRETTY_SCALE` environment variable; scale layout, font sizes, icons,
+  hit-testing, window geometry and canvas presentation. Verify at 100%, 150%
+  and 200% on native Windows and X11.
+- [ ] **Partial redraws.** `x11_present` currently uploads the whole frame on
+  every change. Add a "present only this rectangle" call plus damage tracking;
+  use it for cursor blink, typing and other small UI changes, with the current
+  full-frame upload as a correctness fallback. Measure with typing/caret blink
+  on BX and Xorg.
+- [ ] **Clipboard INCR transfers.** Both editor apps reject X11 `INCR`
+  transfers, so pasting more than roughly 256 KB from a real X server (Xorg)
+  fails. Implement INCR receive (and, where practical, send) in the shared
+  X11/clipboard layer with protocol tests; BX currently has no INCR support,
+  so Xorg/Xephyr is needed for those tests.
+- [ ] **Stop renderer/X11 copy drift.** Fold `gfx.c`, `font.c` and the X11
+  client into `prettyui` (the shared-code item above) so the apps stop
+  diverging. Add a CI/check step that fails if duplicate copies differ.
+- [x] **Editpretty visual polish (first pass):**
+  - [x] Give the Compile button more room so the F9 shortcut badge no longer
+    crowds the label.
+  - [x] Guide the eye in an empty editor with a faint 80-column margin rule and
+    a clearer, generic grey "Start typing..." prompt.
+  - [x] Replace the red "AndoC not found" status with a neutral
+    "AndoC: not installed (F9 for help)" badge and muted dot.
+  - [x] Darken the light-theme `muted` text for WCAG AA contrast on cream and
+    table-header backgrounds; use it for mdpretty's level-3 TOC entries too.
+
 ## Pretty-only install and suite finish
 
 - [ ] `prettyhub` launcher/dashboard: list every installed app with icon and
@@ -307,9 +345,12 @@ other small pretty apps together (still small, still pure C):
 
 ## Suggested order
 
-1. **paintpretty** (with shared `prettyui` extraction beginning alongside it).
-2. Foundation in parallel: unified test harness, shared conventions/config,
-   recent files + "Open with…", start-menu/installer skeleton.
+1. **Foundation + paintpretty**: extract shared `prettyui` (including the
+   high-DPI scale and damage-rectangle present hooks) while starting
+   **paintpretty**.
+2. Unified test harness, shared conventions/config, recent files + "Open
+   with…", start-menu/installer skeleton; finish high-DPI and partial redraws
+   in `prettyui` as part of this foundation.
 3. **diffpretty**, **filepretty**, **hexpretty**, **searchpretty**, **dupretty**.
 4. **prettybox** v1 (scripting utilities) and `tablepretty` (table mode).
 5. **tablepretty** spreadsheet mode; **sedpretty**, **logpretty**,

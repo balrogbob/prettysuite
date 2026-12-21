@@ -32,7 +32,7 @@ static const Theme THEME_LIGHT = {
     .bg_top = 0xF7F3EC, .bg_bottom = 0xEDE7DD,
     .glow1 = 0xF2C9B4, .glow2 = 0xD9E2E0,
     .card = 0xFFFDF9, .card_border = 0xEBE4D8,
-    .ink = 0x24201C, .ink_soft = 0x3B3630, .muted = 0x786F63, .faint = 0xA69D90,
+    .ink = 0x24201C, .ink_soft = 0x3B3630, .muted = 0x675E53, .faint = 0xA69D90,
     .accent = 0xC7522B, .accent_bright = 0xE0683C, .accent_soft = 0xF8E6DC,
     .border = 0xE7DFD2, .hairline = 0xDCD3C5,
     .code_panel = 0x1B1F28, .code_header = 0x151920, .code_text = 0xDCE3EE,

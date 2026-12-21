@@ -355,7 +355,7 @@ static void app_update_geom(App *a) {
         right -= w + gap;
     }
     if (show_compile) {
-        float w = labels ? (W >= 1120.0f ? 132.0f : 106.0f) : 40.0f;
+        float w = labels ? (W >= 1120.0f ? 146.0f : 106.0f) : 40.0f;
         a->btn[BTN_COMPILE] = (RectF){ right - w, by, w, bh };
         right -= w + gap;
     }
@@ -925,8 +925,9 @@ static void draw_statusbar(App *a, double now) {
     }
     /* right side: AndoC status + output hint */
     float rx = W - 22.0f;
-    const char *badge = compiler_available() ? "AndoC ready" : "AndoC not found";
-    uint32_t dotc = compiler_available() ? success_color(th) : error_color(th);
+    int have_andoc = compiler_available();
+    const char *badge = have_andoc ? "AndoC ready" : "AndoC: not installed (F9 for help)";
+    uint32_t dotc = have_andoc ? success_color(th) : th->muted;
     float bw = gfx_text_width(FONT_SANS_BOLD, mpx, badge, strlen(badge), 0.25f);
     draw_text_right(c, FONT_SANS_BOLD, mpx, rx, centered_baseline(FONT_SANS_BOLD, mpx, cy),
                     th->muted, 1.0f, 0.25f, badge);
@@ -1066,6 +1067,16 @@ static void draw_editor_view(App *a) {
     float band_w = ew - a->gutter_w - 14.0f;
     if (band_w < 10.0f) band_w = 10.0f;
 
+    /* faint 80-column guide: gives an empty editor some structure without
+     * competing with the code or the caret */
+    {
+        float guide_x = a->ed_text_x - a->ed_scroll_x + 80.0f * cell;
+        if (guide_x > a->ed_clip_x0 + 4.0f && guide_x < ex + ew - 14.0f) {
+            gfx_fill_rect(c, guide_x, a->ed_body_y + 2.0f, 1.0f, a->ed_body_h - 4.0f,
+                          th->faint, th->dark ? 0.24f : 0.30f);
+        }
+    }
+
     for (int i = first; i <= last; i++) {
         EdLine *L = &ed->lines[i];
         float ly = a->ed_text_y + (float)i * lh - a->ed_scroll_y;
@@ -1167,10 +1178,10 @@ static void draw_editor_view(App *a) {
 
     /* ghost text for an empty buffer */
     if (ed->len == 0) {
-        const char *ghost = "Start typing C, or press Ctrl+O to open a file.";
+        const char *ghost = "Start typing, or press Ctrl+O to open a file.";
         float gy = a->ed_text_y + base_off + a->ed_ascent;
         gfx_draw_text(c, FONT_SANS_ITALIC, clampi(a->fpx, 13, 16), a->ed_text_x + 2.0f, gy + 1.0f,
-                      th->muted, 0.72f, ghost, strlen(ghost), 0.0f);
+                      th->muted, 0.9f, ghost, strlen(ghost), 0.0f);
     }
 
     /* caret */
