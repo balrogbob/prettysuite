@@ -53,9 +53,18 @@ work is marked done; everything else is backlog.
   delays, loop count, playback, onion skin and exact PNG/GIF import. Unit codec/
   document/pixel tests, synthetic-WSLg GUI runs, ASan/UBSan passes and native
   Windows builds/renders are recorded in `paintpretty/README.md`.
+- [x] **filepretty** — dual-pane file manager on the shared `pui` shell and
+  `prettycore`: independent pane listings/histories, marks, path/filter prompts,
+  recent-locations popup, image/text/binary preview, recursive copy/move/delete
+  planned as chunked jobs with a live progress panel, overwrite checks, new
+  folder/file, rename, permissions prompt + confirmation, and native/Linux
+  builds. Engine unit tests, preview tests, synthetic-WSLg GUI scenarios,
+  ASan/UBSan runs, native console harness/window/render checks are recorded in
+  `filepretty/README.md`. Open with…, persistent recent lists and job cancel/
+  resume remain backlog items below.
 - [x] **Vendored AndoC** — pinned 0.1.0 Windows build at `vendor/andoc/` with
   `PIN`, `LICENSE` and `SHA256SUMS`; includes BP (Balrog POSIX) and BX (Balrog
-  X). All four apps build natively on Windows with `build.ps1` (no WSL or
+  X). All five apps build natively on Windows with `build.ps1` (no WSL or
   external X server) and editpretty's Compile button builds Windows `.exe`s.
 
 ## Settled architecture decisions
@@ -84,14 +93,16 @@ Migration status:
   modules (their duplicate `font/gfx/x11/theme` sources and app `third_party/`
   folders are removed) and updated both Windows and Linux build scripts;
   functional smoke tests pass.
-- [x] New apps consume `prettyui` from day one; **paintpretty** uses `pui`,
-  `pui_modal`, `prettycore` and the shared module set (subsequent apps follow
-  the same recipe).
+- [x] New apps consume `prettyui` from day one; **paintpretty** and
+  **filepretty** use `pui`, `pui_modal`, `prettycore` and the shared module set
+  (subsequent apps follow the same recipe).
 - [x] Duplicate `gfx.c`/`font.c` copies and diverging `x11.c` copies are gone;
   a CI/check step that rejects new duplicates is still open.
 - [x] Keep domain engines app-local (`md`/layout, editor/compiler, archive/deflate,
-  paint canvas/GIF in `paintpretty/src/gif.c`, `paintdoc.c`, `paintops.c`) so
-  they can be reused headlessly or by future apps.
+  paint canvas/GIF in `paintpretty/src/gif.c`, `paintdoc.c`, `paintops.c`;
+  listing/file jobs in `filepretty/src/fileops.c`; preview loading in
+  `filepretty/src/preview.c`) so they can be reused headlessly or by future
+  apps.
 - [ ] High-DPI scaling and rectangle-based presentation (see *Cross-cutting UX,
   performance and accessibility*) still need to be added to `prettyui`.
 
@@ -155,14 +166,14 @@ Migration status:
 - [ ] A documented "pretty-only install" profile that prefers pretty apps on
   `PATH` for the CLI utilities they replace.
 
-## Immediate next application
+## Recently shipped applications
 
 ### paintpretty (shipped)
 
 A Windows-Paint-level paint program with RGBA transparency and animated GIF
 support, in the prettysuite style. Implemented and verified; see
-[`paintpretty/README.md`](paintpretty/README.md). Next up: **filepretty**
-(dual-pane file manager), then the remaining desktop utilities below.
+[`paintpretty/README.md`](paintpretty/README.md). Next up is **diffpretty**
+(the remaining desktop utilities below); filepretty shipped after paintpretty.
 
 - [x] Shared `prettyui` shell; paintpretty is the first app built on `pui`
   (plus `pui_modal` and `prettycore`).
@@ -188,15 +199,46 @@ support, in the prettysuite style. Implemented and verified; see
   synthetic-input GUI painting scenarios on WSLg, ASan/UBSan runs, native
   Windows build and offscreen renders.
 
+### filepretty (shipped)
+
+A small dual-pane file manager in the prettysuite style. Implemented and
+verified; see [`filepretty/README.md`](filepretty/README.md).
+
+- [x] Shared `pui` shell/topbar/modals with two panes: folders-first listing,
+  size/mtime/mode columns, active-pane accent, scrollbars, double-click folder
+  open, Enter/Backspace parent navigation, Up/Home buttons, Tab pane switch.
+- [x] Marks (`Space`, `Ctrl+A`, `Esc`), case-insensitive folder filter
+  (`Ctrl+F`), path prompt (`Ctrl+L`/`/`, `~` expansion), per-pane history
+  (`Alt+Left`/`Alt+Right`) and in-session recent-locations popup (`Ctrl+H`).
+- [x] Preview panel: image previews via vendored `stb_image.h` over a
+  checkerboard (PNG/JPEG/BMP/TGA/GIF first frame/PSD/HDR/PNM, capped), text
+  previews of the first 128 KB, binary detection, folder hint and metadata
+  (size/time/mode/image dimensions/path).
+- [x] File operations: new folder (`F7`), new file (`Shift+F7`), rename (`F4`),
+  chmod octal prompt + confirmation (`F8`), delete with danger confirmation,
+  selected-or-marked copy (`F5`) and move (`F6`) to the other pane. Recursive
+  folder plans, same-path skip, file-overwrite confirmation, directory-collision
+  refusal, and a chunked `FJob` stepper with live progress panel; symlink
+  copy/move refused safely.
+- [x] Tests: file-operation engine unit tests (including tiny-step copy plan),
+  preview loader tests, two synthetic-WSLg GUI scenarios, native Windows
+  fileops/preview console harness, native window launch/render checks, Linux
+  ELF build/render and ASan/UBSan runs.
+- [ ] Open with… launcher, persistent recent/config store, job cancel/resume,
+  symlink copy and file-watcher auto-refresh remain backlog items (shared
+  cross-app infrastructure is tracked under sections 2–3).
+
 ## Desktop utility apps
 
 Each item lists the GNU/Unix counterparts it replaces.
 
-- [ ] **filepretty** — dual-pane file manager: `ls`, `cp`, `mv`, `rm`,
-  `mkdir`, `touch`, `find`. Preview pane (images/text via shared engines),
-  copy/move progress, permissions dialog with confirmation, rename, new
-  folder, search box, recent locations, "Open with…". Highest priority after
-  paintpretty.
+- [x] **filepretty** — dual-pane file manager: `ls`, `cp`, `mv`, `rm`,
+  `mkdir`, `touch`, folder find/filter. Preview pane (images/text via shared
+  engines), chunked copy/move progress jobs, permissions dialog with
+  confirmation, rename, new folder/file, filename filter, in-session recent
+  locations and history. Shipped (see *Recently shipped applications*); the
+  cross-app "Open with…" launcher and persistent recent/config store remain
+  under sections 2–3.
 - [ ] **diffpretty** — `diff`, `cmp`, `comm`: side-by-side and merged views,
   word/line highlights, next/previous change, copy left↔right, file and
   directory comparison, open files from editpretty/filepretty.
@@ -337,8 +379,8 @@ APIs should be part of `prettyui` so all apps get them consistently.
   so Xorg/Xephyr is needed for those tests.
 - [x] **Stop renderer/X11 copy drift.** `gfx.c`, `font.c`, the X11 client and
   the stb headers now live once in `shared/prettyui/`; the existing apps link
-  them, and paintpretty also links `pui`/`pui_modal`/`prettycore`. Still open: a
-  CI/check step that rejects new duplicate copies.
+  them, and paintpretty and filepretty also link `pui`/`pui_modal`/`prettycore`.
+  Still open: a CI/check step that rejects new duplicate copies.
 - [x] **Editpretty visual polish (first pass):**
   - [x] Give the Compile button more room so the F9 shortcut badge no longer
     crowds the label.
@@ -367,14 +409,15 @@ APIs should be part of `prettyui` so all apps get them consistently.
 
 ## Suggested order
 
-1. **Foundation + paintpretty (done)**: shared `prettyui`/`prettycore`
-   (low-level modules, `pui` shell and modals), existing-app migration and
-   **paintpretty** are complete. Next: launch-grade test harness/config/recent
-   helper and high-DPI/damage-rectangle hooks in `prettyui`.
+1. **Foundation + paintpretty + filepretty (done)**: shared
+   `prettyui`/`prettycore` (low-level modules, `pui` shell and modals),
+   existing-app migration, **paintpretty** and **filepretty** are complete.
+   Next: launch-grade test harness/config/recent helper and high-DPI/
+   damage-rectangle hooks in `prettyui`.
 2. Unified conventions and test harness, shared config/recent files + "Open
    with…", start-menu/installer skeleton; finish high-DPI and partial redraws
    in `prettyui`.
-3. **filepretty**, **diffpretty**, **hexpretty**, **searchpretty**, **dupretty**.
+3. **diffpretty**, **hexpretty**, **searchpretty**, **dupretty**.
 4. **prettybox** v1 (scripting utilities) and `tablepretty` (table mode).
 5. **tablepretty** spreadsheet mode; **sedpretty**, **logpretty**,
    **checksumpretty**, **toppretty**.

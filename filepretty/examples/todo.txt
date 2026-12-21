@@ -1,0 +1,8 @@
+filepretty demo checklist
+- [ ] Browse the images in the other pane
+- [ ] Copy a folder to the other pane (F5)
+- [ ] Move a file (F6) and watch the progress panel
+- [ ] Rename a file (F4)
+- [ ] Filter the folder (Ctrl+F)
+- [ ] Mark several items (Space), then copy or delete them together
+- [ ] Change permissions (F8)

@@ -1,0 +1,16 @@
+filepretty sample notes
+=======================
+
+This is a plain text file.  Select it in the left pane to see a text
+preview in the panel at the bottom of the window.
+
+Things to try in filepretty:
+  * Tab switches the active pane.
+  * F5 copies the selected (or marked) item to the other pane.
+  * F6 moves it, F4 renames it, and Delete removes it after confirmation.
+  * F7 creates a new folder; Shift+F7 creates a new empty file.
+  * F8 opens the permissions prompt and its confirmation dialog.
+  * Ctrl+F filters the current folder by name.
+  * Ctrl+L opens the path prompt; Ctrl+H shows recent locations.
+  * Alt+Left / Alt+Right walk the active pane's location history.
+  * Space marks an item and advances; Ctrl+A marks all visible items.

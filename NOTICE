@@ -1,9 +1,9 @@
 prettysuite
 Copyright 2026 balrogbob
 
-This repository contains the mdpretty, editpretty, shrinkpretty and
-paintpretty applications under the Apache License, Version 2.0 (see LICENSE),
-plus the following third-party and vendored components:
+This repository contains the mdpretty, editpretty, shrinkpretty,
+paintpretty and filepretty applications under the Apache License, Version 2.0
+(see LICENSE), plus the following third-party and vendored components:
 
 * shared/prettyui/third_party/stb_truetype.h, stb_image.h and
   stb_image_write.h: developed by Sean Barrett and the stb contributors,
@@ -24,6 +24,11 @@ plus the following third-party and vendored components:
   under the Apache License, Version 2.0. No GIF, PNG or other image codec
   library is linked; stb_image/stb_image_write handle the other raster imports
   and PNG writing.
+
+* filepretty/src/fileops.c and preview.c implement the directory listing,
+  planned copy/move/delete job engine and preview loader in this repository
+  under the Apache License, Version 2.0. No file-manager, archive or GUI
+  library is linked; stb_image handles raster previews.
 
 * vendor/andoc/: a pinned, unmodified Windows x86_64 build of AndoC 0.1.0
   from https://github.com/balrogbob/AndoC at source commit

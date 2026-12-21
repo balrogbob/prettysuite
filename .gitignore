@@ -20,6 +20,10 @@
 /paintpretty/paintpretty.exe
 /paintpretty/build/
 /paintpretty/.sysroot/
+/filepretty/filepretty
+/filepretty/filepretty.exe
+/filepretty/build/
+/filepretty/.sysroot/
 
 # Demo / test artifacts
 /editpretty/examples/hello
