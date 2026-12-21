@@ -125,10 +125,16 @@ work is marked done; everything else is backlog.
   reload, pause/resume, heuristic severity/timestamp coloring, live text and
   level filters, clipboard copy, Inspector and single-pane viewer; see
   *Recently shipped applications* and `logpretty/README.md`.
+- [x] **toppretty** — from-scratch procfs reader, CPU/memory/load/uptime
+  summary, sortable/filterable process list, parent/child tree with
+  ancestor-preserving filters, confirmed TERM/KILL/HUP/INT with PID-1 refusal
+  and fixture/custom-root signal isolation, pause/resume refresh, Inspector,
+  clipboard copy, deterministic fixture root and native unavailable state; see
+  *Recently shipped applications* and `toppretty/README.md`.
 - [x] **Vendored AndoC** — pinned 0.1.0 Windows build at `vendor/andoc/` with
   `PIN`, `LICENSE` and `SHA256SUMS`; includes BP (Balrog POSIX) and BX (Balrog
-  X). All thirteen projects build natively on Windows with `build.ps1` (no WSL
-  or external X server; ten GUI apps with BP/BX and `prettybox.exe` as a
+  X). All fourteen projects build natively on Windows with `build.ps1` (no WSL
+  or external X server; thirteen GUI apps with BP/BX and `prettybox.exe` as a
   console BP-only binary) and editpretty's Compile button builds Windows
   `.exe`s.
 
@@ -243,10 +249,11 @@ support, in the prettysuite style. Implemented and verified; see
 [`paintpretty/README.md`](paintpretty/README.md). The desktop utility set is
 complete; **prettybox v1** (multi-call CLI toolbox), both faces of
 **tablepretty** (table mode and spreadsheet workbook), **checksumpretty**
-(hash/manifest verifier) and **logpretty** (live log viewer) have shipped
-since, and next are `.xlsx`, `sedpretty`, `toppretty` and the remaining small
-apps. filepretty, diffpretty, hexpretty, searchpretty, dupretty, prettybox,
-tablepretty, checksumpretty and logpretty shipped after paintpretty.
+(hash/manifest verifier), **logpretty** (live log viewer) and **toppretty**
+(process/system overview) have shipped since, and next are `.xlsx`,
+`sedpretty` and the remaining small apps. filepretty, diffpretty, hexpretty,
+searchpretty, dupretty, prettybox, tablepretty, checksumpretty, logpretty and
+toppretty shipped after paintpretty.
 
 - [x] Shared `prettyui` shell; paintpretty is the first app built on `pui`
   (plus `pui_modal` and `prettycore`).
@@ -621,6 +628,47 @@ clipboard copy and an Inspector. Implemented and verified; see
   persistent recent files/config, multi-select line copy and live search hit
   counts.
 
+### toppretty (shipped)
+
+A WSL/Linux procfs process and system overview on the shared `pui` shell, with
+a deterministic fixture root for native Windows demos and tests. Implemented
+and verified; see [`toppretty/README.md`](toppretty/README.md).
+
+- [x] Procfs engine (`src/top.h/.c`): reads `<root>/{stat,meminfo,uptime,
+  loadavg}` and `<root>/<pid>/{stat,status,cmdline}`; parses comm/state/ppid/
+  utime/stime/threads/vsize/rss, NUL cmdline fallback `[comm]`, `/etc/passwd`
+  names with numeric fallback, aggregate and per-process CPU deltas across
+  refreshes (first snapshot 0, per-process may exceed 100%), MemAvailable/
+  fallback memory accounting, swap, uptime/load, task state counts, pid hash
+  lookup, case-insensitive matching and stable PID tie-break sorting; refuses
+  PID 1 signals and signals only on real `/proc` POSIX hosts.
+- [x] GUI (`src/app.h/.c`, `src/draw.c`): topbar Refresh/Pause-Resume,
+  toolbar Tree + TERM/KILL/HUP/INT (red confirmation dialogs, cancel, failure
+  dialogs), filter field with Clear/edit cursor, sortable PID/USER/CPU%/MEM%/
+  RSS/COMMAND headers with active arrows, flat list and tree rows with
+  `|-` indentation, ancestor-preserving filters, cycle/unreachable fallback,
+  selection preserved by PID, pause/resume refresh at `--interval`, clipboard
+  copy of `<pid> <command>`, system summary with CPU/memory bars and selected
+  process Inspector, unavailable/empty/no-match states and themes.
+- [x] CLI: `--proc-root`, `--filter`, `--sort`, `--order`, `--tree`, `--pause`,
+  `--interval`, `--theme`, `--width`/`--height`, `--render`, `--help`,
+  `--version`; explicit unreadable roots exit 1, invalid options/values and
+  positional args exit 2; default `/proc` unavailable on native Windows shows
+  the unavailable state.
+- [x] Fixture and docs: `examples/proc-sample` nine-process snapshot with
+  meminfo/uptime/loadavg/stat; docs screenshots light and dark tree-filter.
+- [x] Tests and builds: 35-check engine suite (gcc clean, ASan/UBSan +
+  LeakSanitizer clean, includes real `/proc` self check), 26-check native
+  AndoC/BP engine harness on `F:` paths, 20-check synthetic-WSLg GUI flow
+  (fixture selection/sort/pause/resume/tree-filter; real `/proc` spawned-sleep
+  TERM cancel/confirm and KILL confirm; Ctrl+Q) passing on dev gcc, built
+  Linux ELF and ASan/UBSan, and 26-check native CLI/render/window suite; native
+  `toppretty.exe` about 1.11 MB and Linux ELF about 406 KB.
+- [ ] Optional backlog: thread-level rows, per-process IO/disk stats, disk/
+  network charts, kill-all/renice, configurable signal set, persisted sort/
+  filter presets, host-aware native Windows backend (e.g., toolhelp/WMI),
+  per-user aggregates and history sparklines.
+
 ## Desktop utility apps
 
 Each item lists the GNU/Unix counterparts it replaces.
@@ -684,9 +732,15 @@ Each item lists the GNU/Unix counterparts it replaces.
   (dev/ELF/ASan) and 25 native CLI/render/window checks. Shipped (see
   *Recently shipped applications* and `checksumpretty/README.md`); merging into
   filepretty as a pane/mode and extra compare/filter options remain backlog.
-- [ ] **toppretty** — `ps`, `top`, `kill`, `free`, `uptime`: process list with
-  sorting, filtering, tree view, signals with confirmation, system summary;
-  WSL-focused and clearly aware of its host boundary.
+- [x] **toppretty** — `ps`, `top`, `kill`, `free`, `uptime`: WSL/Linux procfs
+  process/system overview with from-scratch procfs reader, CPU delta and
+  memory/swap/load/uptime summary, sortable filterable process table,
+  parent/child tree with ancestor-preserving filters, pause/resume refresh,
+  TERM/KILL/HUP/INT with confirmation and PID-1 refusal, fixture/custom-root
+  signal isolation, clipboard copy, Inspector and a deterministic fixture root
+  (`examples/proc-sample`) for native mode; see *Recently shipped applications*
+  and `toppretty/README.md`. Optional backlog: threads, IO/disk/network charts,
+  renice/kill-all, native Windows backend, persisted presets.
 - [ ] **jsonpretty** — practical data inspector (not a coreutil but useful):
   format/validate JSON, tree view, path/query bar, compare; YAML/TOML later.
 - [ ] **bcpretty / unitspretty** — calculator (`bc`, `dc`, `expr`) with history,
@@ -854,11 +908,11 @@ APIs should be part of `prettyui` so all apps get them consistently.
 3. **Desktop utility set complete** (hexpretty, searchpretty, dupretty);
    remaining small-app phase starts with step 4.
 4. **prettybox v1** (scripting utilities, shipped), **tablepretty** (both
-   table mode and spreadsheet face, shipped), **checksumpretty** (shipped) and
-   **logpretty** (shipped) are complete; next are `.xlsx`, `sedpretty`,
-   `toppretty` and prettybox v2.
-5. **tablepretty `.xlsx`**, **sedpretty**, **toppretty**; prettybox v2 CLI
-   filter modes; logpretty split-pane view.
+   table mode and spreadsheet face, shipped), **checksumpretty** (shipped),
+   **logpretty** (shipped) and **toppretty** (shipped) are complete; next are
+   `.xlsx`, `sedpretty` and prettybox v2.
+5. **tablepretty `.xlsx`**, **sedpretty**; prettybox v2 CLI filter modes;
+   logpretty split-pane view.
 6. **docpretty**, **slidepretty**, **editpretty** IDE integrations,
    **prettyhub**, full pretty-only install profile.
 7. **jsonpretty**, **bcpretty/unitspretty**, **datepretty/calpretty**,

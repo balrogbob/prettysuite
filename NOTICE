@@ -3,9 +3,9 @@ Copyright 2026 balrogbob
 
 This repository contains the mdpretty, editpretty, shrinkpretty,
 paintpretty, filepretty, diffpretty, hexpretty, searchpretty, dupretty,
-tablepretty, checksumpretty, logpretty and prettybox applications under the
-Apache License, Version 2.0 (see LICENSE), plus the following third-party and
-vendored components:
+tablepretty, checksumpretty, logpretty, toppretty and prettybox applications
+under the Apache License, Version 2.0 (see LICENSE), plus the following
+third-party and vendored components:
 
 * shared/prettyui/third_party/stb_truetype.h, stb_image.h and
   stb_image_write.h: developed by Sean Barrett and the stb contributors,
@@ -69,6 +69,12 @@ vendored components:
   tail/follow polling, rotation reload, severity/timestamp heuristics, live
   filters, clipboard copy and viewer UI in this repository under the Apache
   License, Version 2.0. No log-viewer, tail or GUI-toolkit library is linked.
+
+* toppretty/src/top.c, app.c and draw.c implement the from-scratch procfs
+  reader, CPU delta accounting, user mapping, sorting/filtering, tree view,
+  signal confirmation/dispatch and viewer UI in this repository under the
+  Apache License, Version 2.0. No procps, libproc or system-monitor library is
+  linked. The checked-in examples/proc-sample tree is synthetic test data.
 
 * prettybox/src/*.c implement the multi-call dispatcher, text/field filters,
   sort/join/relational engines, path canonicalizer, expression evaluator,

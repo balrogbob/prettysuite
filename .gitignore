@@ -56,6 +56,10 @@
 /logpretty/logpretty.exe
 /logpretty/build/
 /logpretty/.sysroot/
+/toppretty/toppretty
+/toppretty/toppretty.exe
+/toppretty/build/
+/toppretty/.sysroot/
 
 # Demo / test artifacts
 /editpretty/examples/hello
