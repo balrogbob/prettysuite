@@ -4,7 +4,7 @@
 
 ![prettyhub showing the app list with mdpretty selected and a file argument in the Inspector](docs/screenshot-hub.png)
 
-<p align="center"><em>The hub with all 18 desktop apps detected under the suite root: glyph tiles, names, one-line purposes, ready status, search/filter bar, and an Inspector showing the selected app, binary, quoted launch command, file argument, docs path and session recent files.</em></p>
+<p align="center"><em>The hub with all 20 desktop apps detected under the suite root: glyph tiles, names, one-line purposes, ready status, search/filter bar, and an Inspector showing the selected app, binary, quoted launch command, file argument, docs path and session recent files.</em></p>
 
 ![prettyhub filtered to jsonpretty](docs/screenshot-hub-filter.png)
 
@@ -12,11 +12,11 @@
 
 ## Highlights
 
-- **Catalog of all 18 desktop apps.** Each entry carries a two-letter glyph, category, name, one-line purpose and whether it accepts one positional file: mdpretty, editpretty, shrinkpretty, paintpretty, filepretty, diffpretty, hexpretty, searchpretty, dupretty, tablepretty, checksumpretty, logpretty, toppretty, sedpretty, jsonpretty, datepretty, bcpretty and netpretty. `prettybox` (CLI) is intentionally not in the launch catalog in this version; run it from a terminal.
+- **Catalog of all 20 desktop apps.** Each entry carries a two-letter glyph, category, name, one-line purpose and whether it accepts one positional file: mdpretty, editpretty, shrinkpretty, paintpretty, filepretty, diffpretty, hexpretty, searchpretty, dupretty, tablepretty, checksumpretty, logpretty, toppretty, sedpretty, jsonpretty, datepretty, bcpretty, netpretty, docpretty and slidepretty. `prettybox` (CLI) is intentionally not in the launch catalog in this version; run it from a terminal.
 - **Suite-root and binary discovery.** `--suite-root DIR` overrides; otherwise the hub tries cwd, the executable's directory, the parent of the executable's directory and the parent of cwd, and picks the candidate with the most known app binaries. Within a root, Windows-native builds look for `<app>/<app>.exe`, `<app>.exe`, `<app>/<app>` and `<app>` in that order; Linux builds look for `<app>/<app>` then `<app>`. The hub works from the project layout (`<suite-root>/<app>/<app>[.exe]`) or a flat layout, and reports **ready** or **missing** per app. `Ctrl+R` rescans after building; missing binaries display their expected path.
 - **Filter and selection.** A search field filters case-insensitively over name, category and purpose as you type; `/` or a click focuses it; Enter in the field launches the selected result; Esc leaves the field, then clears the filter, then clears the chosen file. Up/Down/PageUp/PageDown/Home/End select apps, click selects a row, the wheel scrolls (selection follows the visible window), and a scrollbar shows position. Selection is preserved while filtering/refreshing when the app remains visible; with an empty filter the first app is selected initially.
 - **Launching.** Enter, the **Launch** topbar button or `Ctrl+Enter` starts the selected app when it is ready; missing binaries are refused with a status message. Launches are detached: on Linux/WSL the child is spawned with `posix_spawn` (SIGCHLD ignored) and stdin/stdout/stderr redirected to `/dev/null`; on native Windows AndoC BP's `posix_spawn` uses `CreateProcessW` and the same `/dev/null` redirection so a launched GUI app never keeps a script's stdout pipe open. No shell, command string or working-directory changes are involved; the child receives the absolute binary path and, when applicable, the chosen file path.
-- **File arguments ("Open with").** **Open File** (`Ctrl+O`) opens the shared file picker (starting at the chosen file's directory or the suite root); cancelling leaves the previous file untouched. Ten apps accept one positional file and receive it as their first argument: **mdpretty, editpretty, shrinkpretty, paintpretty, hexpretty, tablepretty, checksumpretty, logpretty, sedpretty, jsonpretty**. Folder-oriented/two-path apps (filepretty, diffpretty, searchpretty, dupretty), toppretty, datepretty, bcpretty and netpretty launch without a file; in the GUI a chosen file is ignored for them with a note in the Inspector/status, and headless `--launch APP --file PATH` rejects that combination with exit 2. A chosen file is global across selections until cleared.
+- **File arguments ("Open with").** **Open File** (`Ctrl+O`) opens the shared file picker (starting at the chosen file's directory or the suite root); cancelling leaves the previous file untouched. Twelve apps accept one positional file and receive it as their first argument: **mdpretty, editpretty, shrinkpretty, paintpretty, hexpretty, tablepretty, checksumpretty, logpretty, sedpretty, jsonpretty, docpretty, slidepretty**. Folder-oriented/two-path apps (filepretty, diffpretty, searchpretty, dupretty), toppretty, datepretty, bcpretty and netpretty launch without a file; in the GUI a chosen file is ignored for them with a note in the Inspector/status, and headless `--launch APP --file PATH` rejects that combination with exit 2. A chosen file is global across selections until cleared.
 - **Inspector.** Selected app glyph/name/category/purpose; **BINARY** ready/missing state, path and build hint when missing; **LAUNCH COMMAND** preview with shell-safe quoting; **FILE ARGUMENT** path and whether it will be passed; **DOCS** path (`<suite-root>/<app>/README.md`); **SUITE** root and ready/shown counts; **RECENT FILES (SESSION)** (up to 8 recorded, up to 4 shown); contextual hints. Long text wraps/truncates safely within the side panel.
 - **Copy command.** `Ctrl+C` / **Copy** copies the quoted launch command for the selected app (including the file only when the app accepts it), even if the binary is missing (status notes that). Useful for scripts, terminals or checking the resolved path.
 - **Headless modes.** `--list-apps` prints `id<TAB>ready|missing<TAB>binary path<TAB>category<TAB>purpose` for matching apps; `--launch APP [--file PATH]` starts one app with the same detached spawn path and prints the command; `--suite-root`/`--filter`/`--select`/`--file` configure discovery/GUI. Exit codes 0/1/2 are documented below.
@@ -87,12 +87,13 @@ prettyhub --launch APP [--file PATH]  launch one app and exit
 
 ### Catalog, discovery and launch details
 
-- **Entries (18 desktop apps):**
+- **Entries (20 desktop apps):**
   - Documents/Code/Archives/Graphics: mdpretty, editpretty, shrinkpretty, paintpretty
   - Files/Diffs/Hex/Search/Disk: filepretty, diffpretty, hexpretty, searchpretty, dupretty
   - Tables/Checksums/Logs/Processes: tablepretty, checksumpretty, logpretty, toppretty
   - Find-Replace/JSON/Dates/Calculators/Network: sedpretty, jsonpretty, datepretty, bcpretty, netpretty
-  - File-accepting entries (10): mdpretty, editpretty, shrinkpretty, paintpretty, hexpretty, tablepretty, checksumpretty, logpretty, sedpretty, jsonpretty. All others launch with no positional arguments.
+  - Documents/Presentations: docpretty, slidepretty
+  - File-accepting entries (12): mdpretty, editpretty, shrinkpretty, paintpretty, hexpretty, tablepretty, checksumpretty, logpretty, sedpretty, jsonpretty, docpretty, slidepretty. All others launch with no positional arguments.
 - **Lookup forms:** Windows-native (`__ANDOC_WINDOWS__`): `<root>/<app>/<app>.exe`, `<root>/<app>.exe`, `<root>/<app>/<app>`, `<root>/<app>`; Linux: `<root>/<app>/<app>`, `<root>/<app>`. A found file must be a regular file; executable permission is not checked (spawn failure is reported). Missing binaries report the expected path `<root>/<app>/<app>.exe` or `<root>/<app>/<app>`.
 - **Launch argv:** `argv = { binary, file?, NULL }`. No extra flags, environment changes, shell expansion or quoting are applied to argv; the file path is passed as-is (absolute after GUI/picker resolution). The command preview and Copy apply display quoting only.
 - **Detachment:** `posix_spawn` with no wait; on Linux `SIGCHLD` is ignored; stdin/stdout/stderr of the child are opened to `/dev/null` with file actions when supported. The hub exits independently of launched apps. On native Windows, BP maps `posix_spawn` to `CreateProcessW` and supports file actions; the `/dev/null` redirection prevents children from holding caller pipes.
@@ -142,7 +143,7 @@ prettyhub --launch APP [--file PATH]  launch one app and exit
 ```text
 prettyhub/
 ├── src/
-│   ├── hub.h/.c     built-in catalog (18 apps with glyph/category/purpose and
+│   ├── hub.h/.c     built-in catalog (20 apps with glyph/category/purpose and
 │   │                file-argument flag), suite-root candidate scoring,
 │   │                platform-aware binary lookup, expected binary path,
 │   │                quoted launch-command preview and detached posix_spawn
@@ -174,13 +175,13 @@ The test sources live outside the repo (in the suite's `paint-test/` scratch dir
 
 | Suite | Checks | Result |
 | :--- | :---: | :--- |
-| Engine C test (gcc, `-Wall -Wextra`) | 23 | Pass |
-| Engine under ASan/UBSan + LeakSanitizer | 23 | Pass, no findings/leaks |
-| Native Windows engine harness (AndoC, same suite + fixture) | 23 | Pass |
+| Engine C test (gcc, `-Wall -Wextra`) | 27 | Pass |
+| Engine under ASan/UBSan + LeakSanitizer | 27 | Pass, no findings/leaks |
+| Native Windows engine harness (AndoC, same suite + fixture) | 27 | Pass |
 | Synthetic X11 GUI flow (initial command+file, End/Home selection, file picker cancel, live filter, Enter launch of jsonpretty with file, Clear preserving selection, second Esc clearing file, filter/launch datepretty, no-match state, Ctrl+R rescan, Ctrl+Q; child windows detected and killed) | 14 | Pass on dev gcc, built Linux ELF and ASan/UBSan |
 | Native CLI/render/window suite (version/help; fixture list counts/status/path/filter by id, purpose, category and no-match; empty root; auto suite-root discovery; root/usage conflicts; unknown app/filter-hidden select; launch missing binary/file; file for no-file app; native launch of datepretty and mdpretty with file + process existence; renders selected/file/missing/filtered/no-match/dark/minimum; window launch) | 44 | Pass |
 
-The engine suite covers catalog count/fields/bounds, file-accept count (10), find/match helpers, fixture binary lookup with platform preference (found for datepretty/mdpretty, expected path for missing bcpretty, count=4), command quoting (spaces, file skipping, shell metacharacters) and explicit/auto suite-root discovery. Headless and GUI launch tests verify real process creation on both Linux/WSL and native Windows; the driver detects launched child windows and kills them. GUI Copy checks read real X11 clipboard contents; renders are pixel-readable and in `docs/`.
+The engine suite covers catalog count/fields/bounds, file-accept count (12), find/match helpers, fixture binary lookup with platform preference (found for datepretty/mdpretty, expected path for missing bcpretty, count=4), command quoting (spaces, file skipping, shell metacharacters) and explicit/auto suite-root discovery. Headless and GUI launch tests verify real process creation on both Linux/WSL and native Windows; the driver detects launched child windows and kills them. GUI Copy checks read real X11 clipboard contents; renders are pixel-readable and in `docs/`.
 
 ### License
 

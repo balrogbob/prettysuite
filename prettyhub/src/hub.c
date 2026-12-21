@@ -56,7 +56,11 @@ static const HubApp APPS[] = {
     { "bcpretty", "bcpretty", "bc", "Calculators",
       "Expression calculator with units conversion, variables and history.", 0 },
     { "netpretty", "netpretty", "np", "Network",
-      "Socket table viewer and plain-HTTP header/response inspector.", 0 }
+      "Socket table viewer and plain-HTTP header/response inspector.", 0 },
+    { "docpretty", "docpretty", "dp", "Documents",
+      "Split Markdown document editor, rendered preview and HTML export.", 1 },
+    { "slidepretty", "slidepretty", "sp", "Presentations",
+      "Markdown-slide editor, 16:9 presenter and HTML deck export.", 1 }
 };
 
 int hub_app_count(void)

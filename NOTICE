@@ -4,9 +4,9 @@ Copyright 2026 balrogbob
 This repository contains the mdpretty, editpretty, shrinkpretty,
 paintpretty, filepretty, diffpretty, hexpretty, searchpretty, dupretty,
 tablepretty, checksumpretty, logpretty, toppretty, sedpretty, jsonpretty,
-datepretty, bcpretty, netpretty, prettyhub, docpretty and prettybox applications
-under the Apache License, Version 2.0 (see LICENSE), plus the following
-third-party and vendored components:
+datepretty, bcpretty, netpretty, prettyhub, docpretty, slidepretty and prettybox
+applications under the Apache License, Version 2.0 (see LICENSE), plus the
+following third-party and vendored components:
 
 * shared/prettyui/third_party/stb_truetype.h, stb_image.h and
   stb_image_write.h: developed by Sean Barrett and the stb contributors,
@@ -122,6 +122,15 @@ third-party and vendored components:
   in this repository under the Apache License, Version 2.0. docpretty reuses
   mdpretty/src/md.c and mdpretty/src/layout.c (also Apache-2.0, original code
   in this repository) for Markdown parsing and preview layout. No office suite,
+  GUI toolkit, Markdown library or HTML library is linked.
+
+* slidepretty/src/deck.c, app.c and draw.c implement the Markdown-slide
+  splitter/joiner, slide add/delete/move/title logic, standalone presentation
+  HTML/CSS/JS export, 16:9 slide canvas, presentation view, slide list and
+  current-slide editor UI in this repository under the Apache License, Version
+  2.0. slidepretty reuses mdpretty/src/md.c and mdpretty/src/layout.c plus
+  docpretty/src/doc.c (reusable Markdown-to-HTML fragment converter), all
+  Apache-2.0 original code in this repository. No presentation/office suite,
   GUI toolkit, Markdown library or HTML library is linked.
 
 * prettybox/src/*.c implement the multi-call dispatcher, text/field filters,

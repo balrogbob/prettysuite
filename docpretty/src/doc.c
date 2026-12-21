@@ -903,6 +903,33 @@ static void html_blocks(PcBuf *b, const MdBlock *blk)
     }
 }
 
+int doc_markdown_to_html_fragment(const char *markdown, size_t len, char **out,
+                                  size_t *out_len, char *err, size_t errcap)
+{
+    if (out) *out = NULL;
+    if (out_len) *out_len = 0;
+    if (err && errcap) err[0] = '\0';
+    if (!out || !out_len) return -1;
+    MdDoc *doc = md_parse(markdown ? markdown : "", len);
+    if (!doc) {
+        if (err && errcap) snprintf(err, errcap, "cannot parse Markdown");
+        return -1;
+    }
+    PcBuf b;
+    pc_buf_init(&b);
+    if (doc->blocks) html_blocks(&b, doc->blocks->children);
+    md_free(doc);
+    size_t n = 0;
+    char *p = pc_buf_take(&b, &n);
+    if (!p) {
+        if (err && errcap) snprintf(err, errcap, "out of memory");
+        return -1;
+    }
+    *out = p;
+    *out_len = n;
+    return 0;
+}
+
 int doc_export_html(const char *markdown, size_t len, const char *title_hint,
                     char **out, size_t *out_len, char *err, size_t errcap)
 {

@@ -88,6 +88,10 @@
 /docpretty/docpretty.exe
 /docpretty/build/
 /docpretty/.sysroot/
+/slidepretty/slidepretty
+/slidepretty/slidepretty.exe
+/slidepretty/build/
+/slidepretty/.sysroot/
 
 # Demo / test artifacts
 /editpretty/examples/hello
