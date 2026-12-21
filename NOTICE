@@ -4,8 +4,8 @@ Copyright 2026 balrogbob
 This repository contains the mdpretty, editpretty, shrinkpretty,
 paintpretty, filepretty, diffpretty, hexpretty, searchpretty, dupretty,
 tablepretty, checksumpretty, logpretty, toppretty, sedpretty, jsonpretty,
-datepretty, bcpretty and prettybox applications under the Apache License,
-Version 2.0 (see LICENSE), plus the following third-party and vendored
+datepretty, bcpretty, netpretty and prettybox applications under the Apache
+License, Version 2.0 (see LICENSE), plus the following third-party and vendored
 components:
 
 * shared/prettyui/third_party/stb_truetype.h, stb_image.h and
@@ -102,6 +102,13 @@ components:
   history/variable state, Calculator/Units UI and headless --eval/--convert
   CLI in this repository under the Apache License, Version 2.0. No calculator,
   expression-parser, unit-conversion or GUI-toolkit library is linked.
+
+* netpretty/src/net.c, app.c and draw.c implement the from-scratch /proc/net
+  socket parser, IPv4/IPv6 decoding, process mapping, URL parser, plain-HTTP
+  client, Connections/HTTP UI and headless CLI in this repository under the
+  Apache License, Version 2.0. No ss/netstat, curl/wget, libcurl, TLS, HTTP or
+  GUI-toolkit library is linked. The checked-in examples/net-sample files are
+  synthetic test data.
 
 * prettybox/src/*.c implement the multi-call dispatcher, text/field filters,
   sort/join/relational engines, path canonicalizer, expression evaluator,

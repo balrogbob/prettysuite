@@ -155,10 +155,15 @@ work is marked done; everything else is backlog.
   curated 14-dimension unit converter with conversion/arithmetic, affine
   temperatures and aliases; Inspector, headless `--eval`/`--convert`; see
   *Recently shipped applications* and `bcpretty/README.md`.
+- [x] **netpretty** — socket table viewer + plain-HTTP inspector: /proc/net
+  parsing (IPv4/IPv6, TCP/UDP states, PID/command mapping), filter/refresh/
+  copy table, nonblocking HTTP GET/HEAD client, headless `--list-sockets`/
+  `--headers`/`--fetch`; see *Recently shipped applications* and
+  `netpretty/README.md`.
 - [x] **Vendored AndoC** — pinned 0.1.0 Windows build at `vendor/andoc/` with
   `PIN`, `LICENSE` and `SHA256SUMS`; includes BP (Balrog POSIX) and BX (Balrog
-  X). All eighteen projects build natively on Windows with `build.ps1` (no WSL
-  or external X server; seventeen GUI apps with BP/BX and `prettybox.exe` as a
+  X). All nineteen projects build natively on Windows with `build.ps1` (no WSL
+  or external X server; eighteen GUI apps with BP/BX and `prettybox.exe` as a
   console BP-only binary) and editpretty's Compile button builds Windows
   `.exe`s.
 
@@ -276,11 +281,12 @@ complete; **prettybox v1** (multi-call CLI toolbox), both faces of
 (hash/manifest verifier), **logpretty** (live log viewer), **toppretty**
 (process/system overview), **sedpretty** (dry-run find/replace + bulk rename),
 **jsonpretty** (JSON viewer/formatter/query/diff), **datepretty** (calendar +
-date calculator + stopwatch, covering calpretty) and **bcpretty** (expression
-calculator + unit converter, covering unitspretty) have shipped since, and next
-are `.xlsx`, the remaining small apps and prettybox v2. filepretty, diffpretty,
-hexpretty, searchpretty, dupretty, prettybox, tablepretty, checksumpretty,
-logpretty, toppretty, sedpretty, jsonpretty, datepretty and bcpretty shipped
+date calculator + stopwatch, covering calpretty), **bcpretty** (expression
+calculator + unit converter, covering unitspretty) and **netpretty** (socket
+table + plain-HTTP inspector) have shipped since, and next are `.xlsx`, the
+remaining small apps and prettybox v2. filepretty, diffpretty, hexpretty,
+searchpretty, dupretty, prettybox, tablepretty, checksumpretty, logpretty,
+toppretty, sedpretty, jsonpretty, datepretty, bcpretty and netpretty shipped
 after paintpretty.
 
 - [x] Shared `prettyui` shell; paintpretty is the first app built on `pui`
@@ -878,6 +884,51 @@ conversion; it serves the roadmap's `bcpretty`/`unitspretty` slot (no separate
   built-in speed units), auto-prefix selection, calendar-aware month/year
   conversions, configurable precision.
 
+### netpretty (shipped)
+
+Socket table viewer and plain-HTTP header/response inspector on the shared
+`pui` shell. Implemented and verified; see
+[`netpretty/README.md`](netpretty/README.md).
+
+- [x] Engine (`src/net.h/.c`): /proc/net parser for tcp/tcp6/udp/udp6 with
+  IPv4 little-endian-word and IPv6 16-byte decoding, RFC 5952 IPv6 formatting,
+  port `*` for zero, TCP state mapping and UDP UNCONN/ESTABLISHED mapping,
+  socket inode→PID/command mapping via `pid-inodes` fixture or `/proc/<pid>/fd`
+  + comm scanning, deterministic sort, formatted-line helper and
+  case-insensitive filter; plain-HTTP client with URL/method parser (GET/HEAD,
+  bracketed IPv6, path/query/fragment rules, clear errors), getaddrinfo across
+  addresses, nonblocking connect/send/read with a 5 s deadline, 4 MiB raw cap
+  (truncation flag), status/header/body split, Content-Type extraction,
+  resolved numeric address/family, elapsed time and protocol/format errors.
+- [x] GUI (`src/app.h/.c`, `src/draw.c`): topbar Refresh/Copy; Connections/HTTP
+  chips and Ctrl+1/2; view-specific input row (filter/URL) with Clear and
+  Refresh/Fetch; virtualized socket table with columns, state colors,
+  selection/hover/zebra, wheel/scrollbar, live filtering, selection preserved
+  by inode across refresh/filter, empty/no-match/scan-error states; HTTP status
+  summary card (status pill, method, elapsed, resolved, bytes, truncation),
+  raw response lines (header name accenting, body), empty/error states;
+  Inspectors for selected socket/scan summary or request/response details,
+  hints; clipboard copy of line/raw response.
+- [x] CLI: `--list-sockets` (fixture/live, optional `--filter`), `--headers URL`,
+  `--fetch URL`, `--proc-root`, `--filter`, GUI `--view conn|http`, `--url`,
+  `--theme`, `--width`/`--height`, `--render`, `--version`, `--help` with
+  documented conflict/exit-code rules.
+- [x] Fixture/docs: `examples/net-sample` (tcp/tcp6/udp/udp6/pid-inodes);
+  Connections and HTTP screenshots.
+- [x] Tests and builds: 42-check engine suite (gcc clean under `-Wall -Wextra`;
+  ASan/UBSan + LeakSanitizer clean), 42-check native AndoC engine harness,
+  15-check synthetic-WSLg GUI flow against a local Python HTTP server and the
+  fixture (selection/filter/refresh/HTTP 200 Copy/HEAD/404/refused error/view
+  switch/Ctrl+Q) passing on dev gcc, built Linux ELF and ASan/UBSan, and
+  41-check native CLI/render/window suite (list/filters/errors; HTTP
+  200/HEAD/404/refused/HTTPS/malformed; usage conflicts; renders; window);
+  real `/proc` socket scan and WSL CLI HTTP checks; native `netpretty.exe`
+  about 1.12 MB and Linux ELF about 422 KB.
+- [ ] Optional backlog: HTTPS/TLS, HTTP/2, chunked/compression decoding,
+  redirect following, POST/custom headers, DNS/ping diagnostics, unix sockets,
+  auto-refresh/live follow, richer process ownership, BSD/macOS proc tables,
+  packet capture.
+
 ## Desktop utility apps
 
 Each item lists the GNU/Unix counterparts it replaces.
@@ -993,9 +1044,23 @@ Each item lists the GNU/Unix counterparts it replaces.
   `calpretty` binary). Backlog: local/IANA zones + DST, countdown/alarm, events/
   holidays, week-start option, multi-month year view, history persistence,
   verbal date parsing, fractional seconds.
-- [ ] **netpretty** — network utilities (`ss`/`netstat` view, simple HTTP
-  fetch/header inspection, ping/DNS diagnostics if feasible). Lower priority;
-  permission/network-environment caveats apply.
+- [x] **netpretty** — network utilities slot, shipped as a socket table viewer
+  and plain-HTTP header/response inspector: parses Linux /proc/net/{tcp,tcp6,
+  udp,udp6} with IPv4/IPv6 hex decoding and RFC 5952 formatting, TCP/UDP state
+  names, PID/command mapping via /proc/<pid>/fd or fixture pid-inodes, sorting
+  and case-insensitive filtering; fixture under examples/net-sample; Virtualized
+  table UI with refresh preserving selection and clipboard copy; from-scratch
+  plain-HTTP client (GET/HEAD prefix, URL parser, bracketed IPv6, nonblocking
+  connect/send/read with 5-second timeout, raw response up to 4 MiB,
+  status/header/body split, Content-Type, resolved address, elapsed, truncation
+  reporting, in-app errors) with status pill, raw line viewer, Copy and
+  Inspector; CLI --list-sockets/--headers/--fetch, --proc-root/--filter/--url,
+  --view/--render; see *Recently shipped applications* and
+  `netpretty/README.md`. Backlog: HTTPS/TLS, HTTP/2, chunked/compression
+  decoding, redirect following, POST/custom headers, DNS/ping diagnostics,
+  unix sockets, auto-refresh/live follow, process socket ownership beyond
+  inode mapping, BSD/macOS proc tables, packet capture. Not implemented as
+  part of v1.
 
 ## `prettybox`: BusyBox-style CLI binary (v1 shipped)
 
@@ -1156,14 +1221,15 @@ APIs should be part of `prettyui` so all apps get them consistently.
 4. **prettybox v1** (scripting utilities, shipped), **tablepretty** (both
    table mode and spreadsheet face, shipped), **checksumpretty** (shipped),
    **logpretty** (shipped), **toppretty** (shipped), **sedpretty** (shipped),
-   **jsonpretty** (shipped), **datepretty** (shipped; covers calpretty) and
-   **bcpretty** (shipped; covers unitspretty) are complete; next are `.xlsx`
-   and prettybox v2.
+   **jsonpretty** (shipped), **datepretty** (shipped; covers calpretty),
+   **bcpretty** (shipped; covers unitspretty) and **netpretty** (shipped) are
+   complete; next are `.xlsx` and prettybox v2.
 5. **tablepretty `.xlsx`**; prettybox v2 CLI filter modes; logpretty
    split-pane view and other optional app backlogs.
 6. **docpretty**, **slidepretty**, **editpretty** IDE integrations,
    **prettyhub**, full pretty-only install profile.
-7. **netpretty** as the remaining fill-in; reassess scope based on real usage.
+7. **All planned fill-in apps shipped** (`bcpretty/unitspretty`,
+   `datepretty/calpretty`, `netpretty`); reassess scope based on real usage.
 
 ## Not in scope (for now)
 

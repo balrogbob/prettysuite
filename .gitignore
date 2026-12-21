@@ -76,6 +76,10 @@
 /bcpretty/bcpretty.exe
 /bcpretty/build/
 /bcpretty/.sysroot/
+/netpretty/netpretty
+/netpretty/netpretty.exe
+/netpretty/build/
+/netpretty/.sysroot/
 
 # Demo / test artifacts
 /editpretty/examples/hello

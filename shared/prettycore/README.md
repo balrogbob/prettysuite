@@ -20,6 +20,6 @@ Build the single unit `pc.c` with `-I shared/prettycore/src`. It depends only on
 libc/libm. `prettyui` uses it; apps that use `pui.c`/`pui_modal.c` must compile
 `pc.c` too (paintpretty, filepretty, diffpretty, hexpretty, searchpretty,
 dupretty, tablepretty, checksumpretty, logpretty, toppretty, sedpretty,
-jsonpretty, datepretty and bcpretty are the GUI apps that do; the CLI `prettybox`
-links `pc.c` for buffers, parsing, UTF-8 and timing without any `prettyui`
-modules).
+jsonpretty, datepretty, bcpretty and netpretty are the GUI apps that do; the
+CLI `prettybox` links `pc.c` for buffers, parsing, UTF-8 and timing without any
+`prettyui` modules).
