@@ -112,10 +112,10 @@ work is marked done; everything else is backlog.
   the same 426 under ASan/UBSan, and 165 native Windows console checks pass;
   strict gcc compile clean; Linux ELF via both build routes. See
   `prettybox/README.md`; v2 modes and alias-installer links remain backlog.
-- [x] **tablepretty (table mode + spreadsheet face)** — table viewer/transformer
-  and spreadsheet workbook, with both faces shipped and verified (see
-  *Recently shipped applications* and `tablepretty/README.md`). Remaining
-  tablepretty item: `.xlsx` (OOXML) read/write.
+- [x] **tablepretty (table mode + spreadsheet face + `.xlsx`)** — table
+  viewer/transformer and spreadsheet workbook with OOXML import/export; both
+  faces and `.xlsx` shipped and verified (see *Recently shipped applications*
+  and `tablepretty/README.md`).
 - [x] **checksumpretty** — from-scratch streaming MD5/SHA-1/SHA-256/SHA-512,
   recursive file/folder hashing, GNU-style manifests, progressive GUI
   verification with Inspector/status pills, headless write/verify CLI,
@@ -305,9 +305,10 @@ complete; **prettybox v1** (multi-call CLI toolbox), both faces of
 date calculator + stopwatch, covering calpretty), **bcpretty** (expression
 calculator + unit converter, covering unitspretty), **netpretty** (socket
 table + plain-HTTP inspector), **prettyhub** (v1 launcher/dashboard),
-**docpretty** (v1 document editor/preview + HTML export) and **slidepretty**
-(v1 Markdown-slide editor/presenter + HTML export) have shipped since, and next
-are `.xlsx`, docpretty/slidepretty v2 features and prettybox v2. filepretty,
+**docpretty** (v1 document editor/preview + HTML export), **slidepretty**
+(v1 Markdown-slide editor/presenter + HTML export) and **tablepretty `.xlsx`**
+(OOXML import/export) have shipped since, and next are docpretty/slidepretty
+v2 features and prettybox v2. filepretty,
 diffpretty, hexpretty, searchpretty, dupretty, prettybox, tablepretty,
 checksumpretty, logpretty, toppretty, sedpretty, jsonpretty, datepretty,
 bcpretty, netpretty, prettyhub, docpretty and slidepretty shipped after
@@ -514,13 +515,12 @@ verified; see [`prettybox/README.md`](prettybox/README.md).
 - [x] Not a shell: multi-call tool only; `/bin/sh` remains an OS/WSL
   dependency, and no applet invokes a shell for its behaviour.
 
-### tablepretty (table mode + spreadsheet face shipped)
+### tablepretty (table mode + spreadsheet face + `.xlsx` shipped)
 
 One app with two faces: the table viewer/transformer and the spreadsheet
-workbook, both in the prettysuite style. Implemented and verified; see
-[`tablepretty/README.md`](tablepretty/README.md). The only remaining
-tablepretty roadmap item is `.xlsx` (OOXML) import/export; ODS later only if
-worthwhile.
+workbook, both in the prettysuite style, now with OOXML `.xlsx` import/export.
+Implemented and verified; see [`tablepretty/README.md`](tablepretty/README.md).
+ODS and richer workbook features remain optional backlog.
 
 - [x] DSV/CSV/TSV import/export written from scratch: RFC-4180 quoting and
   escaped quotes, embedded delimiters/newlines, CRLF/LF/CR, UTF-8 BOM,
@@ -594,9 +594,26 @@ worthwhile.
   range clipboard, Delete/undo, column and row resize drag, Ctrl+End, dirty
   quit guard), 20-check native CLI/render/window suite, plus table-mode
   regression suites (34 GUI, 24 native CLI). Native `tablepretty.exe` is about
-  1.30 MB and the Linux ELF about 613 KB; screenshots in `tablepretty/docs/`.
-- [ ] `.xlsx` (OOXML) read/write using the suite's ZIP/DEFLATE + XML subset
-  (and ODS later only if worthwhile) — the remaining tablepretty item.
+  1.44 MB and the Linux ELF about 774 KB; screenshots in `tablepretty/docs/`.
+- [x] `.xlsx` (OOXML) import/export using shrinkpretty's ZIP/DEFLATE (plus its
+  new reusable `archive_zip_pack` writer) and an XML subset: workbook sheet
+  names/order/active tab, relationships/worksheet targets, shared strings,
+  inline strings, formula cells recalculated after import, numeric cells,
+  Excel 1900-date serial conversion, booleans (`=TRUE`/`=FALSE`), error cells,
+  cell formats (General/Text/Number/Date from built-in/custom number formats),
+  column widths and row heights on import; content types, relationships,
+  workbook, styles and worksheets (inline strings, formulas with cached values,
+  dates with date style, widths/heights, active tab) on export. Verified:
+  35-check `.xlsx` engine suite (gcc/ASan/native), 12-check openpyxl-generated
+  workbook import test, openpyxl 3.1.5 validation of written packages, 2-check
+  synthetic-WSLg `.xlsx` edit/save flow validated with openpyxl, 10-check native
+  `.xlsx` CLI/render/window suite, plus `examples/sample.xlsx` and
+  `docs/screenshot-xlsx.png`. Not in this subset: macros/VBA, merged cells,
+  comments, charts, drawings/images, conditional formatting, data validation,
+  pivot tables, defined names, external links, styling beyond cell formats,
+  password protection.
+- [ ] Optional ODS read/write and richer workbook features (merged cells, more
+  number formats, styling) later only if worthwhile.
 - [ ] Minor table-mode follow-ups from the README limits: typed column format
   display/alignment (number right-alignment), saved sort/filter presets,
   range selection, export-visible-rows option, larger undo budgets for small
@@ -1259,9 +1276,12 @@ roadmap scope.
     `.ptable` own format and CSV/TSV/PSV import/export, `--sheet`/`.ptable`
     launch. Shipped (see *Recently shipped applications* and
     `tablepretty/README.md`).
-  - [ ] `.xlsx` (OOXML) read/write using shrinkpretty's ZIP/DEFLATE + XML
-    subset; ODS later if worthwhile. No macros, pivot tables, cloud
-    collaboration or internet.
+  - [x] `.xlsx` (OOXML) import/export using shrinkpretty's ZIP/DEFLATE + XML
+    subset with `archive_zip_pack`, sheet names/order/active tab, shared/inline
+    strings, formulas, dates, booleans, formats, widths/heights; openpyxl
+    cross-checks and GUI/CLI tests shipped (see *Recently shipped
+    applications* and `tablepretty/README.md`). ODS and macros/pivot
+    tables/cloud/internet remain out of scope.
 - [x] **docpretty** (v1) — Markdown-style document workspace: headings, lists,
   tables, images, bold/italic (rendered preview via mdpretty's parser/layout),
   editable source, selection/cursor/clipboard, undo/redo, Inspector/outline,
@@ -1391,10 +1411,10 @@ APIs should be part of `prettyui` so all apps get them consistently.
    **jsonpretty** (shipped), **datepretty** (shipped; covers calpretty),
    **bcpretty** (shipped; covers unitspretty), **netpretty** (shipped),
    **prettyhub** (v1 shipped), **docpretty** (v1 shipped) and **slidepretty**
-   (v1 shipped) are complete; next are `.xlsx`, docpretty/slidepretty v2
-   features and prettybox v2.
-5. **tablepretty `.xlsx`**; prettybox v2 CLI filter modes; logpretty
-   split-pane view and other optional app backlogs.
+   (v1 shipped) are complete; next are docpretty/slidepretty v2 features and
+   prettybox v2.
+5. **prettybox v2** CLI filter modes; logpretty split-pane view and other
+   optional app backlogs (ODS/richer xlsx features remain optional).
 6. docpretty/slidepretty v2, **editpretty** IDE integrations, prettyhub v2,
    full pretty-only install profile.
 7. **All planned fill-in apps shipped** (`bcpretty/unitspretty`,

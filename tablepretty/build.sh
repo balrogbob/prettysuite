@@ -14,6 +14,7 @@ SHARED_ROOT="$(cd ../shared/prettyui && pwd)"
 SHARED_SRC="$SHARED_ROOT/src"
 SHARED_TP="$SHARED_ROOT/third_party"
 PC_SRC="$(cd ../shared/prettycore/src && pwd)"
+SHRINK_SRC="$(cd ../shrinkpretty/src && pwd)"
 for arg in "$@"; do
     case "$arg" in
         linux|windows) TARGET="$arg" ;;
@@ -26,9 +27,9 @@ SHARED_SOURCES=("$SHARED_SRC/font.c" "$SHARED_SRC/gfx.c" "$SHARED_SRC/x11.c" "$S
 
 if [ "$TARGET" = "windows" ]; then
     if command -v "$ANDOC" >/dev/null 2>&1; then
-        args=(--target=x86_64-windows-posix -O2 -std=c11 -I src -I "$SHARED_SRC" -I "$SHARED_TP" -I "$PC_SRC")
+        args=(--target=x86_64-windows-posix -O2 -std=c11 -I src -I "$SHRINK_SRC" -I "$SHARED_SRC" -I "$SHARED_TP" -I "$PC_SRC")
         if [ "$CONSOLE" -eq 0 ]; then args+=(-mwindows); fi
-        args+=(src/*.c "${SHARED_SOURCES[@]}" "$PC_SRC/pc.c" -o "$APP.exe" -lm)
+        args+=(src/*.c "$SHRINK_SRC/archive.c" "$SHRINK_SRC/deflate.c" "${SHARED_SOURCES[@]}" "$PC_SRC/pc.c" -o "$APP.exe" -lm)
         echo "[andoc] x86_64-windows-posix -> $APP.exe"
         "$ANDOC" "${args[@]}"
         echo "[ok] $APP.exe ($(stat -c%s "$APP.exe") bytes)"
@@ -61,20 +62,20 @@ if command -v "$ANDOC" >/dev/null 2>&1; then
     if [ -n "$SYSROOT" ]; then
         sysroot_flag=("--sysroot=$SYSROOT")
     fi
-    units=(table sheet sheetapp sheetdraw draw app)
+    units=(table sheet xlsx archive deflate sheetapp sheetdraw draw app)
     shared_units=(font gfx x11 pui pui_modal)
     objs=()
     for u in "${units[@]}"; do
         echo "[andoc] src/$u.c -> build/$u.o"
-        "$ANDOC" -O2 -std=c11 -I src -I "$SHARED_SRC" -I "$SHARED_TP" -I "$PC_SRC" "${sysroot_flag[@]}" -c "src/$u.c" -o "build/$u.o"
+        "$ANDOC" -O2 -std=c11 -I src -I "$SHRINK_SRC" -I "$SHARED_SRC" -I "$SHARED_TP" -I "$PC_SRC" "${sysroot_flag[@]}" -c "src/$u.c" -o "build/$u.o"
         objs+=("build/$u.o")
     done
     echo "[andoc] shared/prettycore/src/pc.c -> build/pc.o"
-    "$ANDOC" -O2 -std=c11 -I src -I "$SHARED_SRC" -I "$SHARED_TP" -I "$PC_SRC" "${sysroot_flag[@]}" -c "$PC_SRC/pc.c" -o build/pc.o
+    "$ANDOC" -O2 -std=c11 -I src -I "$SHRINK_SRC" -I "$SHARED_SRC" -I "$SHARED_TP" -I "$PC_SRC" "${sysroot_flag[@]}" -c "$PC_SRC/pc.c" -o build/pc.o
     objs+=(build/pc.o)
     for u in "${shared_units[@]}"; do
         echo "[andoc] shared/prettyui/src/$u.c -> build/$u.o"
-        "$ANDOC" -O2 -std=c11 -I src -I "$SHARED_SRC" -I "$SHARED_TP" -I "$PC_SRC" "${sysroot_flag[@]}" -c "$SHARED_SRC/$u.c" -o "build/$u.o"
+        "$ANDOC" -O2 -std=c11 -I src -I "$SHRINK_SRC" -I "$SHARED_SRC" -I "$SHARED_TP" -I "$PC_SRC" "${sysroot_flag[@]}" -c "$SHARED_SRC/$u.c" -o "build/$u.o"
         objs+=("build/$u.o")
     done
     lib="/usr/lib/x86_64-linux-gnu"
@@ -97,3 +98,4 @@ else
     echo "error: no andoc on PATH and no PowerShell interop available" >&2
     exit 1
 fi
+

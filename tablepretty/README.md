@@ -5,7 +5,7 @@
 It is one app with two faces:
 
 - **Table mode** (default; `tablepretty data.csv`) — CSV/TSV/DSV viewer and transformer.
-- **Spreadsheet mode** (`tablepretty --sheet` or any `.ptable` file) — multi-sheet editable workbook with formulas, formats, undo/redo and `.ptable` storage.
+- **Spreadsheet mode** (`tablepretty --sheet` or any `.ptable`/`.xlsx` file) — multi-sheet editable workbook with formulas, formats, undo/redo, `.ptable` storage and OOXML `.xlsx` import/export.
 
 ![tablepretty table mode in the light theme](docs/screenshot-table.png)
 
@@ -27,10 +27,15 @@ It is one app with two faces:
 
 <p align="center"><em>The spreadsheet face in the dark theme. Numbers are right-aligned, errors use the error colour, the active cell has an accent border, and sheet tabs show the active sheet. A minimum-size render is in <a href="docs/screenshot-sheet-min.png"><code>docs/screenshot-sheet-min.png</code></a>.</em></p>
 
+![tablepretty opening the sample .xlsx workbook](docs/screenshot-xlsx.png)
+
+<p align="center"><em>Opening <code>examples/sample.xlsx</code> (an .xlsx workbook produced with openpyxl): sheet names, shared strings, numbers, formulas (recalculated: Design 91, Hosting 119.88, Total 210.88), date-formatted cells, booleans and the active sheet are imported into the editable grid; the Notes sheet is preserved as a tab.</em></p>
+
 ## Highlights
 
-- **Two faces in one binary.** Table mode is the default for CSV/TSV/DSV files; spreadsheet mode opens automatically for `.ptable` files or with `--sheet` / `--mode sheet`. Both share the topbar (Open/Save/Save As), status bar, prompts, picker, brand tile, themes and light/dark palette.
-- **Spreadsheet workbook.** Up to 12 sheets, 4,096 rows × 64 columns (default 100 × 26), sparse cells, editable grid with variable column widths (30–400 px) and row heights (18–160 px), formula bar, toolbar, sheet tabs, 24-snapshot undo/redo, dirty guard, and `.ptable` plus CSV/TSV/PSV I/O. The workbook engine is in [`sheet.h`](src/sheet.h)/[`sheet.c`](src/sheet.c); the UI is in [`sheetapp.c`](src/sheetapp.c)/[`sheetdraw.c`](src/sheetdraw.c). See **Using the spreadsheet face** below.
+- **Two faces in one binary.** Table mode is the default for CSV/TSV/DSV files; spreadsheet mode opens automatically for `.ptable` or `.xlsx` files or with `--sheet` / `--mode sheet`. Both share the topbar (Open/Save/Save As), status bar, prompts, picker, brand tile, themes and light/dark palette.
+- **Spreadsheet workbook.** Up to 12 sheets, 4,096 rows × 64 columns (default 100 × 26), sparse cells, editable grid with variable column widths (30–400 px) and row heights (18–160 px), formula bar, toolbar, sheet tabs, 24-snapshot undo/redo, dirty guard, and `.ptable`, `.xlsx` plus CSV/TSV/PSV I/O. The workbook engine is in [`sheet.h`](src/sheet.h)/[`sheet.c`](src/sheet.c); the UI is in [`sheetapp.c`](src/sheetapp.c)/[`sheetdraw.c`](src/sheetdraw.c). See **Using the spreadsheet face** below.
+- **OOXML `.xlsx` import/export.** Reads `.xlsx` ZIP packages through [shrinkpretty](../shrinkpretty/README.md)'s archive reader/DEFLATE and writes them with its reusable in-memory `archive_zip_pack` writer and DEFLATE. Import handles `xl/workbook.xml` sheet names/order/active tab, workbook relationships and worksheet targets, `sharedStrings.xml`, inline strings, formula cells (recalculated after import), numeric cells, date-formatted serials (converted between Excel's 1900 epoch and the engine's 1970 serial), booleans (`=TRUE`/`=FALSE`), error cells, `styles.xml` cell formats (General/Text/Number/Date from built-in/custom number formats), column widths and row heights. Export writes a minimal valid package: content types, root/workbook relationships, workbook parts, styles (four cell formats), worksheet XML using inline strings, formulas with cached values, dates as Excel serials with the date style, dimensions, column widths/row heights, and the active tab; it uses inline strings so no shared-strings part is needed. Packages were cross-checked against openpyxl 3.1.5 (import of an openpyxl-generated workbook and validation of tablepretty-written files). **Not in this subset:** macros/VBA, merged cells, comments, charts, drawings/images, conditional formatting, data validation, pivot tables, defined names, external links, text styling beyond cell formats, and password protection; ODS remains later.
 - **Formulas and recalculation.** Arithmetic (`+ - * / ^`), unary signs, parentheses, comparisons (`= <> < > <= >=`), strings, cell references (`A1`, `AB12`), ranges (`A1:B3`), and `SUM`, `AVERAGE`/`AVG`, `MIN`, `MAX`, `COUNT`, lazy `IF`. Recalculation keeps dependent cells current; errors display as `#DIV/0!`, `#VALUE!`, `#REF!`, `#NAME?` and `#CYCLE!`. Row/column insert/delete rewrites formula references and marks deleted references with `#REF!`.
 - **Formats and ranges.** General, Text, Number (two decimals) and Date (`YYYY-MM-DD`; serial days since 1970-01-01). Select cells with click/drag or Shift+arrows, copy/paste rectangular ranges as TSV, clear ranges with Delete, and apply formats to the whole selection.
 - **CSV, TSV and delimited text, handled properly.** The from-scratch parser supports RFC-4180 quoting, escaped quotes (`""`), embedded delimiters and newlines, CRLF/LF/CR line endings, UTF-8 BOM stripping, ragged rows (padded to the widest row), and blank-line skipping. Unterminated quoted fields are reported as errors. Parsing is bounded (64 MiB file read limit, 200,000 rows, 512 columns).
@@ -59,6 +64,7 @@ cd prettysuite\tablepretty
 .\run.ps1 -File C:\path\data.tsv
 .\run.ps1 -Sheet                  # spreadsheet mode: examples\budget.ptable
 .\run.ps1 -Sheet -File C:\path\book.ptable
+.\run.ps1 -Sheet -File examples\sample.xlsx
 .\run.ps1 -Render table.png
 ```
 
@@ -71,8 +77,10 @@ cd prettysuite/tablepretty
 ./run.sh --theme dark examples/sample.csv
 ./run.sh --delimiter semicolon data.txt
 ./run.sh --sheet examples/budget.ptable           # spreadsheet mode
+./run.sh --sheet examples/sample.xlsx
 ./tablepretty --render table.png examples/sample.csv
 ./tablepretty --sheet --render sheet.png examples/budget.ptable
+./tablepretty --render xlsx.png examples/sample.xlsx
 ```
 
 Offscreen rendering needs no display:
@@ -83,6 +91,7 @@ Offscreen rendering needs no display:
 .\tablepretty.exe --render min.png --width 940 --height 620 examples\sample.csv
 .\tablepretty.exe --sheet --render sheet.png --width 1280 --height 840 examples\budget.ptable
 .\tablepretty.exe --render sheet-dark.png --theme dark examples\budget.ptable   # .ptable auto-selects sheet mode
+.\tablepretty.exe --render xlsx.png examples\sample.xlsx                       # .xlsx auto-selects sheet mode
 ```
 
 Use `./tablepretty` on Linux/WSL instead of `.\tablepretty.exe`.
@@ -115,21 +124,21 @@ With no file an empty table opens and the Save button asks for a path. Options:
 | `--render OUT.png` | Render the current table offscreen to a PNG and exit |
 | `--version`, `--help` | Version / full usage text (includes keys and limits) |
 
-Spreadsheet face (selected by `--sheet`, `--mode sheet`, `--mode=sheet`, or a positional `.ptable` file; tablepretty catches these before table parsing):
+Spreadsheet face (selected by `--sheet`, `--mode sheet`, `--mode=sheet`, or a positional `.ptable`/`.xlsx` file; tablepretty catches these before table parsing):
 
 ```text
-tablepretty --sheet [options] [workbook.ptable|data.csv|data.tsv]
-tablepretty [options] workbook.ptable
+tablepretty --sheet [options] [workbook.ptable|workbook.xlsx|data.csv|data.tsv]
+tablepretty [options] workbook.ptable|workbook.xlsx
 ```
 
-`tablepretty --sheet --help` prints the full spreadsheet option/key reference. The spreadsheet face accepts `--sheet`, `--mode sheet`, the same `--theme`, `--width`, `--height`, `--render`, `--version`, `--help` options, and one file (`.ptable` or CSV/TSV/PSV/DSV imported into Sheet1). `run.ps1 -Sheet` / `run.ps1 -Sheet -File <path>` forwards `--sheet`; with no `-File` it opens `examples\budget.ptable`. Invalid option values exit 2 in both faces; missing/corrupt files exit 1 with a stderr message. `~` expands to the home folder; relative paths resolve from the process working directory.
+`tablepretty --sheet --help` prints the full spreadsheet option/key reference. The spreadsheet face accepts `--sheet`, `--mode sheet`, the same `--theme`, `--width`, `--height`, `--render`, `--version`, `--help` options, and one file (`.ptable`, `.xlsx`, or CSV/TSV/PSV/DSV imported into Sheet1). `run.ps1 -Sheet` / `run.ps1 -Sheet -File <path>` forwards `--sheet`; with no `-File` it opens `examples\budget.ptable`. Invalid option values exit 2 in both faces; missing/corrupt files exit 1 with a stderr message. `~` expands to the home folder; relative paths resolve from the process working directory.
 
 ### Delimiters and formats
 
 - **Auto-detection (CSV/TSV/DSV import):** a `.tsv`/`.tab` file uses Tab, `.csv` uses comma, `.psv`/`.pipe` uses pipe and `.scsv`/`.ssv` uses semicolon. For other extensions (or when no hint matches), the first line is scanned outside quotes and the most frequent of Tab/comma/semicolon/pipe wins (ties favour Tab, then comma, semicolon, pipe); no delimiter found means comma. `--delimiter` overrides detection in table mode.
 - **Table-mode Save/Save As export:** the delimiter comes from the output extension using the same extension map, falling back to the delimiter in use. Thus `Save As` to `.tsv` converts a comma CSV to tabs, and `.csv` converts a TSV to commas. Fields containing the delimiter, a quote, CR/LF, or leading/trailing spaces/tabs are quoted with doubled quotes; rows end in `\n`.
 - **Header mode (table mode):** `--no-header` (and the interactive Open/Join default stored from it) parses without a header. When there is no header, column labels are generated `A`, `B`, … `Z`, `AA`, … and all rows are data rows. A header row containing empty cells shows the generated letter in the grid while preserving the empty cell on save.
-- **Document format:** table mode opens and saves CSV/TSV/DSV text. Spreadsheet mode reads/writes the native length-prefixed `PTABLE 1` workbook format (all sheets, raw/formula text, formats, column widths and row heights); opening `.csv`/`.tsv`/`.psv`/... in spreadsheet mode imports all rows as values into Sheet1, and saving a spreadsheet to those extensions exports the active sheet's displayed values. `.xlsx` (OOXML) remains a later roadmap item.
+- **Document format:** table mode opens and saves CSV/TSV/DSV text. Spreadsheet mode reads/writes the native length-prefixed `PTABLE 1` workbook format (all sheets, raw/formula text, formats, column widths and row heights), imports/exports OOXML `.xlsx` (sheet names/order/active tab, raw values/formulas, formats, widths/heights; see the `.xlsx` highlight above for the supported subset), opening `.csv`/`.tsv`/`.psv`/... in spreadsheet mode imports all rows as values into Sheet1, and saving a spreadsheet to those extensions exports the active sheet's displayed values. ODS remains a later roadmap item.
 
 ### Keyboard and mouse
 
@@ -182,7 +191,7 @@ Toolbar buttons mirror Sort ↑, Sort ↓, Unique, Keep col, Delete col, Join…
 
 ## Using the spreadsheet face
 
-Launch it with `tablepretty --sheet` (new workbook), `tablepretty --sheet data.csv` (CSV imported into Sheet1), `tablepretty --sheet book.ptable`, or just `tablepretty book.ptable` / `tablepretty --mode sheet ...`; `.ptable` positional files auto-select the spreadsheet face. `run.ps1 -Sheet` uses `examples\budget.ptable` by default.
+Launch it with `tablepretty --sheet` (new workbook), `tablepretty --sheet data.csv` (CSV imported into Sheet1), `tablepretty --sheet book.ptable`, `tablepretty --sheet book.xlsx`, `tablepretty book.ptable`, `tablepretty book.xlsx`, or `tablepretty --mode sheet ...`; `.ptable`/`.xlsx` positional files auto-select the spreadsheet face. `run.ps1 -Sheet` uses `examples\budget.ptable` by default.
 
 ### Layout
 
@@ -212,9 +221,9 @@ Launch it with `tablepretty --sheet` (new workbook), `tablepretty --sheet data.c
 - **Formulas:** start with `=`; support `+ - * / ^`, unary signs, parentheses, comparisons (`= <> < > <= >=`), string literals (doubled or backslash-escaped quotes), cell references `A1`/`AB12`, ranges `A1:B3` in function arguments, booleans `TRUE`/`FALSE`, and case-insensitive `SUM`, `AVERAGE`/`AVG`, `MIN`, `MAX`, `COUNT`, `IF` (lazy branches). Errors propagate and display as `#DIV/0!`, `#VALUE!`, `#REF!`, `#NAME?`, `#CYCLE!`; circular references are detected. Recalculation runs after every edit/structural change across the workbook.
 - **Known limitations:** only A1-style relative references (no `$A$1` absolute mode), no cross-sheet references, no named ranges, no string concatenation operator, and values read through formulas are capped at 255 bytes (long plain text still displays in full). Grid text is clipped per cell rather than overflowing. CSV export includes only the active sheet and trimmed used bounds; CSV import creates one sheet of values. `.xlsx` and ODS are not supported yet.
 
-## Phase status: both faces shipped; .xlsx next
+## Phase status: both faces and .xlsx shipped
 
-Roadmap item **tablepretty + spreadsheet** now ships **both faces** end-to-end: table mode (CSV/TSV/DSV import/export, virtualized grid, filter/search, numeric-aware sort, column selection, Unique/Keep/Delete/Join, copy/paste column, undo/redo, Inspector, unsaved-change guard) and spreadsheet mode (editable multi-sheet workbook grid, formula bar, toolbar, sheet tabs, formulas/recalculation, formats, row/column edits with ref rewriting, range clipboard, resize dragging, undo/redo, dirty guard, `.ptable` + CSV/TSV I/O, CLI/launch integration). Both build natively for Windows and as Linux ELF. The remaining tablepretty roadmap item is `.xlsx` (OOXML) read/write using the suite's ZIP/DEFLATE + XML subset (ODS later only if worthwhile). See [`ROADMAP.md`](../ROADMAP.md). No macros, pivot tables, cloud collaboration or internet.
+Roadmap item **tablepretty + spreadsheet** now ships **both faces and `.xlsx` import/export** end-to-end: table mode (CSV/TSV/DSV import/export, virtualized grid, filter/search, numeric-aware sort, column selection, Unique/Keep/Delete/Join, copy/paste column, undo/redo, Inspector, unsaved-change guard) and spreadsheet mode (editable multi-sheet workbook grid, formula bar, toolbar, sheet tabs, formulas/recalculation, formats, row/column edits with ref rewriting, range clipboard, resize dragging, undo/redo, dirty guard, `.ptable` + `.xlsx` + CSV/TSV I/O, CLI/launch integration). Both build natively for Windows and as Linux ELF. ODS and richer workbook features remain optional backlog. See [`ROADMAP.md`](../ROADMAP.md). No macros, pivot tables, cloud collaboration or internet.
 
 ### Spreadsheet engine (implemented)
 
@@ -225,10 +234,10 @@ The engine is a complete, UI-independent workbook model written from scratch:
 - **Formulas and recalculation:** arithmetic `+ - * / ^`, unary signs, parentheses, comparisons (`= <> < > <= >=`), string literals (doubled or backslash-escaped quotes), cell references (`A1`/`AB12`), ranges in function arguments (`A1:B3`), and case-insensitive functions `SUM`, `AVERAGE`/`AVG`, `MIN`, `MAX`, `COUNT`, `IF` (lazy branches). Errors propagate and render as `#DIV/0!`, `#VALUE!`, `#REF!`, `#NAME?` and `#CYCLE!`; recursive references detect cycles per recalculation pass. Recalculation evaluates all sheets and caches display values on cells.
 - **Row/column edits:** insert/delete row or column with matrix/cell movement; formulas in the edited sheet have cell references rewritten, ranges/endpoints adjusted, and references to a deleted row/column replaced with `#REF!` inside the formula. Resize helpers clamp column widths 30–400 px and row heights 18–160 px. (Absolute `$A$1` references, cross-sheet references and general range rewriting are not supported.)
 - **Clipboard ranges:** serialize a rectangular range to TSV using computed display values with quoting for tabs/newlines/quotes; parse TSV back (preserving blank rows and quoted fields), grow the sheet up to limits, and write raw values into the target cells. Clear and format rectangular ranges as well.
-- **Files:** a versioned length-prefixed own format `PTABLE 1` stores active sheet, sheet names, dimensions, column widths, row heights, and cells (raw bytes length-prefixed so tabs/newlines/quotes survive). CSV/TSV/DSV import loads all rows as data into Sheet1; saving to `.csv`/`.tsv`/`.tab`/`.psv`/`.scsv` exports the active sheet's displayed values with the corresponding delimiter. Saving to `.ptable` (or any other extension) writes the own format.
-- **Verification:** a 138-check engine suite (gcc `-Wall -Wextra`, ASan/UBSan and LeakSanitizer clean) covers workbook/sheet lifecycle, formats and dates, arithmetic/precedence/comparisons, all functions and ranges, lazy `IF`, error propagation, cycles and resolution, insert/delete row/column reference rewriting with `#REF!`, width/height clamps, range clear/format, TSV clipboard roundtrips with blank rows/quoting/growth, clone independence, `.ptable` roundtrips (multiple sheets, newlines, formats, sizes), CSV/TSV/PSV import/export, tiny-sheet delete refusal and corrupt/missing file errors. A 36-check native Windows (AndoC/BP) harness exercises the engine on `F:` paths with `PTABLE`/TSV/CSV roundtrips.
+- **Files:** a versioned length-prefixed own format `PTABLE 1` stores active sheet, sheet names, dimensions, column widths, row heights, and cells (raw bytes length-prefixed so tabs/newlines/quotes survive). `.xlsx` imports/exports OOXML (see the `.xlsx` highlight above; import converts Excel date serials to the engine's 1970-based dates and recalculates formulas; export writes inline strings, formulas with cached values, dates as Excel serials and four cell formats via shrinkpretty's archive/DEFLATE). CSV/TSV/DSV import loads all rows as data into Sheet1; saving to `.csv`/`.tsv`/`.tab`/`.psv`/`.scsv` exports the active sheet's displayed values with the corresponding delimiter. Saving to `.ptable` (or any other extension) writes the own format.
+- **Verification:** a 138-check engine suite (gcc `-Wall -Wextra`, ASan/UBSan and LeakSanitizer clean) covers workbook/sheet lifecycle, formats and dates, arithmetic/precedence/comparisons, all functions and ranges, lazy `IF`, error propagation, cycles and resolution, insert/delete row/column reference rewriting with `#REF!`, width/height clamps, range clear/format, TSV clipboard roundtrips with blank rows/quoting/growth, clone independence, `.ptable` roundtrips (multiple sheets, newlines, formats, sizes), CSV/TSV/PSV import/export, tiny-sheet delete refusal and corrupt/missing file errors. A 36-check native Windows (AndoC/BP) harness exercises the engine on `F:` paths with `PTABLE`/TSV/CSV roundtrips. A 35-check `.xlsx` engine suite covers export/import roundtrips and rejection paths, a 12-check test imports an openpyxl-generated workbook, and openpyxl 3.1.5 validates tablepretty-written `.xlsx` packages (values, formulas, date types, booleans, formats, widths/heights, active sheet, cached values).
 
-The remaining tablepretty roadmap item is `.xlsx` (OOXML) import/export using the suite's ZIP/DEFLATE + XML subset, followed by ODS only if worthwhile. No macros, pivot tables, cloud collaboration or internet.
+ODS and richer workbook features (merged cells, more number formats, styling) remain optional backlog after the shipped `.xlsx` import/export. No macros, pivot tables, cloud collaboration or internet.
 
 ## Building, layout and tests
 
@@ -271,7 +280,7 @@ cd tablepretty
 .\tablepretty.exe --sheet --render sheet.png examples\budget.ptable
 ```
 
-`build.sh` builds Linux by default and accepts `windows` / `--console`; if a native `andoc` is not on `PATH` it invokes `build.ps1` through PowerShell interop. `run.ps1 -Wsl` launches the Linux ELF through WSLg; `run.sh` runs it directly. Native/Linux builds link table, sheet, sheetapp, sheetdraw, draw, app, pc and the five shared prettyui units (12 sources natively). The shared `PuiSpec.f2_edit` flag lets the spreadsheet face keep `F2` for editing while other apps keep `F2` as the theme shortcut.
+`build.sh` builds Linux by default and accepts `windows` / `--console`; if a native `andoc` is not on `PATH` it invokes `build.ps1` through PowerShell interop. `run.ps1 -Wsl` launches the Linux ELF through WSLg; `run.sh` runs it directly. Native/Linux builds link table, sheet, xlsx, shrinkpretty's archive/deflate, sheetapp, sheetdraw, draw, app, pc and the five shared prettyui units (15 sources natively). The shared `PuiSpec.f2_edit` flag lets the spreadsheet face keep `F2` for editing while other apps keep `F2` as the theme shortcut. Building now needs `../shrinkpretty/src` present (for `archive.c`, `deflate.c` and `archive.h`), in addition to `../shared/` and `../vendor/andoc/`.
 
 ### Verification performed
 
@@ -291,13 +300,18 @@ The test sources live outside the repo (in the suite's `paint-test/` scratch dir
 | Spreadsheet engine C test (gcc, `-Wall -Wextra`) | 138 | Pass |
 | Spreadsheet engine under ASan/UBSan + LeakSanitizer | 138 | Pass, no findings/leaks |
 | Native Windows spreadsheet engine harness (AndoC/BP, `F:` paths) | 36 | Pass |
+| `.xlsx` export/import engine C test (values, formulas, dates, booleans, errors, text/XML escaping, formats, widths/heights, active sheet, second sheet, bad-file rejection) | 35 | Pass under gcc `-Wall -Wextra`, ASan/UBSan + LeakSanitizer, and native AndoC/BP |
+| `openpyxl`-generated workbook import test (shared strings, dates, booleans, SUM/arithmetic formulas, widths/heights, multiple sheets) | 12 | Pass under gcc/ASan and native AndoC/BP |
+| `.xlsx` packages written by tablepretty validated with `openpyxl` 3.1.5 (values, formulas, date types, booleans, number formats, widths/heights, active sheet, cached values) | — | Pass |
+| Synthetic X11 spreadsheet GUI flow on an imported `.xlsx` (open `xlsx-gui.xlsx`, edit Notes!A6 via F2/navigation, Ctrl+S, Ctrl+Q; `openpyxl` validates the saved workbook) | 2 | Pass on the built Linux ELF and ASan/UBSan |
+| Native `.xlsx` CLI/render suite (auto sheet-face detection, dark/minimum/uppercase-extension/exported-workbook renders, source hash unchanged, missing/corrupt rejection, window launch) | 10 | Pass |
 | Synthetic X11 spreadsheet GUI flow (typing/formulas/F2/formula-bar edit/recalc, undo/redo, Number/Date formats, row/column insert with ref shifts, sheets add/rename/delete-confirm/undo, TSV range copy/paste/clear, column/row resize dragging, scroll/Ctrl+End, dirty quit guard) | 34 | Pass |
 | Spreadsheet GUI flow against the built Linux ELF | 34 | Pass |
 | Spreadsheet GUI flow under ASan/UBSan | 34 | Pass, no sanitizer findings |
 | Native CLI + render suite (table mode) | 24 | Pass |
 | Native CLI + render suite (sheet mode: options/errors, .ptable auto-detect, --sheet/--mode/mode=sheet, CSV import, empty/new/min/dark renders, run.ps1 -Sheet, window launch) | 20 | Pass |
 
-The native binary is about 1.30 MB (`tablepretty.exe`, both faces and the spreadsheet engine linked); the Linux ELF is about 613 KB. The table engine suite covers quoting/embedded newlines/escapes, BOM+CRLF+blank lines, ragged padding, empty/header-only/unterminated input, auto-detection, CSV/TSV serialization and file roundtrips, clone, numeric-aware stable sorting with blanks last, filter matching, whole-row and per-column Unique, Keep/Delete, inner Join (header matching, unique header names, no match, headerless), paste-column overwrite/append/tab handling, and filter matching. The spreadsheet engine suite covers the workbook/formula/format/file model listed above. Table and spreadsheet GUI tests use the shared synthetic X11 driver (libX11 `XSendEvent` under WSLg) and the Windows clipboard bridge, verifying real key/mouse/drag/wheel paths, clipboard copy/paste, prompts, and saved file bytes; the table wheel scenario also exercises the shared `pui` wheel-state forwarding used by `Shift`+wheel column scrolling.
+The native binary is about 1.44 MB (`tablepretty.exe`, both faces, the spreadsheet engine plus shrinkpretty's ZIP/DEFLATE units linked); the Linux ELF is about 774 KB. The table engine suite covers quoting/embedded newlines/escapes, BOM+CRLF+blank lines, ragged padding, empty/header-only/unterminated input, auto-detection, CSV/TSV serialization and file roundtrips, clone, numeric-aware stable sorting with blanks last, filter matching, whole-row and per-column Unique, Keep/Delete, inner Join (header matching, unique header names, no match, headerless), paste-column overwrite/append/tab handling, and filter matching. The spreadsheet engine suite covers the workbook/formula/format/file model listed above. The `.xlsx` engine suite writes a two-sheet workbook (numbers, formulas, error/boolean formulas, dates, Unicode and XML-special text, Text/Number/Date formats, widths/heights, active sheet), reloads it, checks every value/format/dimension, rejects a non-ZIP file while leaving the target unchanged, and rejects an empty workbook export; the separate openpyxl-generated workbook test validates shared strings, Excel date serial conversion, booleans, SUM recalculation, widths and heights. Table and spreadsheet GUI tests use the shared synthetic X11 driver (libX11 `XSendEvent` under WSLg) and the Windows clipboard bridge, verifying real key/mouse/drag/wheel paths, clipboard copy/paste, prompts, and saved file bytes; the table wheel scenario also exercises the shared `pui` wheel-state forwarding used by `Shift`+wheel column scrolling. The `.xlsx` GUI flow edits an imported workbook and validates the saved file with openpyxl (including the untouched second sheet and formulas).
 
 ### License
 

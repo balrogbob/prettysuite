@@ -1927,10 +1927,133 @@ static int build_zip(const SrcList *list, Buf *out, Buf *central,
     return 0;
 }
 
+int archive_zip_pack(const ZipPackEntry *entries, int nentries, uint8_t **out, size_t *out_len,
+                     char *err, size_t errcap) {
+    if (out) *out = NULL;
+    if (out_len) *out_len = 0;
+    if (err && errcap) err[0] = '\0';
+    if (!out || !out_len) return -1;
+    if (!entries || nentries <= 0) {
+        seterr(err, errcap, "no ZIP entries were given");
+        return -1;
+    }
+    if (nentries > 65534) {
+        seterr(err, errcap, "too many entries for a standard ZIP archive");
+        return -1;
+    }
+    Buf o, cd;
+    memset(&o, 0, sizeof(o));
+    memset(&cd, 0, sizeof(cd));
+    size_t count = 0;
+    int failed = 0;
+    for (int i = 0; i < nentries && !failed; i++) {
+        const char *name = entries[i].name;
+        if (!name || !name[0]) {
+            seterr(err, errcap, "ZIP entry has no name");
+            failed = 1;
+            break;
+        }
+        size_t nlen = strlen(name);
+        if (nlen > 65535u) {
+            seterr(err, errcap, "ZIP entry name is too long: %s", name);
+            failed = 1;
+            break;
+        }
+        const uint8_t *data = entries[i].data;
+        size_t len = entries[i].len;
+        if (!data && len > 0) {
+            seterr(err, errcap, "ZIP entry %s has no data", name);
+            failed = 1;
+            break;
+        }
+        uint32_t crc = crc32_buf(data ? data : (const uint8_t *)"", len);
+        uint8_t *comp = NULL;
+        size_t clen = 0;
+        uint16_t method = 0;
+        if (len > 0 && deflate_raw(data, len, &comp, &clen) == 0 && comp && clen < len) {
+            method = 8;
+        } else {
+            free(comp);
+            comp = NULL;
+            clen = 0;
+        }
+        uint64_t csize = method == 8 ? clen : len;
+        uint64_t usize = len;
+        if (usize > 0xFFFFFFFEull || csize > 0xFFFFFFFEull) {
+            free(comp);
+            seterr(err, errcap, "%s is too large for a standard ZIP archive", name);
+            failed = 1;
+            break;
+        }
+        if (o.len > 0xFFFFFFFEull) {
+            free(comp);
+            seterr(err, errcap, "archive is too large for a standard ZIP (ZIP64 creation is not supported)");
+            failed = 1;
+            break;
+        }
+        uint32_t local_off = (uint32_t)o.len;
+        uint16_t ddate = 0x0021u; /* 1980-01-01 */
+        uint16_t dtime = 0u;
+        if (buf_u32(&o, ZIP_LOCAL_SIG) != 0 || buf_u16(&o, 20) != 0 ||
+            buf_u16(&o, 0x0800u) != 0 || buf_u16(&o, method) != 0 ||
+            buf_u16(&o, dtime) != 0 || buf_u16(&o, ddate) != 0 ||
+            buf_u32(&o, crc) != 0 || buf_u32(&o, (uint32_t)csize) != 0 ||
+            buf_u32(&o, (uint32_t)usize) != 0 || buf_u16(&o, (uint16_t)nlen) != 0 ||
+            buf_u16(&o, 0) != 0 || buf_put(&o, name, nlen) != 0 ||
+            (method == 8 ? buf_put(&o, comp, clen)
+                         : buf_put(&o, data ? data : (const uint8_t *)"", len)) != 0) {
+            free(comp);
+            seterr(err, errcap, "out of memory building the ZIP archive");
+            failed = 1;
+            break;
+        }
+        uint32_t ext_attr = (uint32_t)(0100644u << 16);
+        if (buf_u32(&cd, ZIP_CENTRAL_SIG) != 0 || buf_u16(&cd, 0x0314u) != 0 ||
+            buf_u16(&cd, 20) != 0 || buf_u16(&cd, 0x0800u) != 0 ||
+            buf_u16(&cd, method) != 0 || buf_u16(&cd, dtime) != 0 ||
+            buf_u16(&cd, ddate) != 0 || buf_u32(&cd, crc) != 0 ||
+            buf_u32(&cd, (uint32_t)csize) != 0 || buf_u32(&cd, (uint32_t)usize) != 0 ||
+            buf_u16(&cd, (uint16_t)nlen) != 0 || buf_u16(&cd, 0) != 0 ||
+            buf_u16(&cd, 0) != 0 || buf_u16(&cd, 0) != 0 || buf_u16(&cd, 0) != 0 ||
+            buf_u32(&cd, ext_attr) != 0 || buf_u32(&cd, local_off) != 0 ||
+            buf_put(&cd, name, nlen) != 0) {
+            free(comp);
+            seterr(err, errcap, "out of memory building the ZIP directory");
+            failed = 1;
+            break;
+        }
+        free(comp);
+        count++;
+    }
+    if (!failed && (cd.len > 0xFFFFFFFEull || o.len > 0xFFFFFFFEull)) {
+        seterr(err, errcap, "archive is too large for a standard ZIP (ZIP64 creation is not supported)");
+        failed = 1;
+    }
+    if (!failed) {
+        uint32_t cd_off = (uint32_t)o.len;
+        size_t cd_size = cd.len;
+        if (buf_put(&o, cd.data, cd.len) != 0 || buf_u32(&o, ZIP_EOCD_SIG) != 0 ||
+            buf_u16(&o, 0) != 0 || buf_u16(&o, 0) != 0 ||
+            buf_u16(&o, (uint16_t)count) != 0 || buf_u16(&o, (uint16_t)count) != 0 ||
+            buf_u32(&o, (uint32_t)cd_size) != 0 || buf_u32(&o, cd_off) != 0 ||
+            buf_u16(&o, 0) != 0) {
+            seterr(err, errcap, "out of memory finishing the ZIP archive");
+            failed = 1;
+        }
+    }
+    free(cd.data);
+    if (failed || o.failed) {
+        free(o.data);
+        return -1;
+    }
+    *out = o.data;
+    *out_len = o.len;
+    return 0;
+}
+
 /* ------------------------------------------------------------------ */
 /* Archive creation: TAR / TAR.GZ                                      */
 /* ------------------------------------------------------------------ */
-
 static int put_octal_field(uint8_t *dst, size_t width, uint64_t v) {
     if (width < 2) return -1;
     size_t digits = width - 1u;

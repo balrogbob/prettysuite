@@ -684,8 +684,8 @@ static void do_open_picker(SheetApp *s, PuiApp *ui)
     if (s->path[0]) pc_dirname(s->path, dir, sizeof(dir));
     else snprintf(dir, sizeof(dir), ".");
     if (!dir[0]) snprintf(dir, sizeof(dir), ".");
-    pui_picker_open(ui, "Open workbook or CSV/TSV", dir, PUI_PICK_OPEN,
-                    "ptable,csv,tsv,dsv,txt,psv,scsv,tab", open_pick_cb);
+    pui_picker_open(ui, "Open workbook, .xlsx or CSV/TSV", dir, PUI_PICK_OPEN,
+                    "ptable,xlsx,csv,tsv,dsv,txt,psv,scsv,tab", open_pick_cb);
 }
 
 static int save_file(SheetApp *s, PuiApp *ui, const char *raw_path)
@@ -720,7 +720,7 @@ static void do_save_as(SheetApp *s, PuiApp *ui)
     char initial[SH_APP_PATH_MAX];
     snprintf(initial, sizeof(initial), "%s", s->path[0] ? s->path : "table.ptable");
     pui_prompt_open(ui, "Save workbook as", initial,
-                    "Path: .ptable saves the workbook; .csv/.tsv/.psv exports the active sheet", save_prompt_cb);
+                    "Path: .ptable saves the workbook; .xlsx exports OOXML; .csv/.tsv/.psv exports the active sheet", save_prompt_cb);
 }
 
 static void do_save(SheetApp *s, PuiApp *ui)
@@ -1599,7 +1599,8 @@ int sheet_args_requested(int argc, char **argv)
             continue;
         }
         if (!strcmp(a, "--")) {
-            if (i + 1 < argc && ends_with_ci(argv[i + 1], ".ptable")) return 1;
+            if (i + 1 < argc && (ends_with_ci(argv[i + 1], ".ptable") ||
+                                ends_with_ci(argv[i + 1], ".xlsx"))) return 1;
             break;
         }
         if (!strcmp(a, "--theme") || !strcmp(a, "--width") || !strcmp(a, "--height") ||
@@ -1608,7 +1609,7 @@ int sheet_args_requested(int argc, char **argv)
             continue;
         }
         if (a[0] == '-') continue;
-        if (ends_with_ci(a, ".ptable")) return 1;
+        if (ends_with_ci(a, ".ptable") || ends_with_ci(a, ".xlsx")) return 1;
     }
     return 0;
 }
@@ -1616,11 +1617,11 @@ int sheet_args_requested(int argc, char **argv)
 static void print_sheet_help(void)
 {
     printf(
-"tablepretty (spreadsheet face) - editable workbook with formulas and .ptable format\n"
+"tablepretty (spreadsheet face) - editable workbook with formulas, .ptable and .xlsx format\n"
 "\n"
 "Usage:\n"
-"  tablepretty --sheet [options] [workbook.ptable|data.csv|data.tsv]\n"
-"  tablepretty [options] workbook.ptable        (the .ptable extension selects this face)\n"
+"  tablepretty --sheet [options] [workbook.ptable|workbook.xlsx|data.csv|data.tsv]\n"
+"  tablepretty [options] workbook.ptable|workbook.xlsx   (the extension selects this face)\n"
 "  tablepretty --mode sheet [options] [file]\n"
 "\n"
 "Options:\n"
@@ -1633,8 +1634,10 @@ static void print_sheet_help(void)
 "\n"
 "Workbook: up to 12 sheets, 4096 rows x 64 columns, 100x26 default. CSV/TSV/PSV\n"
 "files open as values in Sheet1 (all rows are data). .ptable stores all sheets,\n"
-"formulas, formats, widths and heights. Saving to .csv/.tsv/.tab/.psv/.scsv\n"
-"exports the active sheet's displayed values.\n"
+"formulas, formats, widths and heights. .xlsx opens/imports OOXML workbooks\n"
+"(sheet names, values, formulas, formats, widths/heights; shared strings,\n"
+"inline strings, styles) and exports a minimal .xlsx package. Saving to\n"
+".csv/.tsv/.tab/.psv/.scsv exports the active sheet's displayed values.\n"
 "\n"
 "Formats: General, Text, Number (two decimals), Date (YYYY-MM-DD; dates are days\n"
 "since 1970-01-01). Formulas start with '=' and support + - * / ^, unary signs,\n"

@@ -35,6 +35,7 @@ $sharedRoot = Join-Path $root '..\shared\prettyui'
 $sharedSrc = Join-Path $sharedRoot 'src'
 $sharedThirdParty = Join-Path $sharedRoot 'third_party'
 $pcSrc = Join-Path $root '..\shared\prettycore\src'
+$shrinkSrc = Join-Path $root '..\shrinkpretty\src'
 $sharedUnits = @('font', 'gfx', 'x11', 'pui', 'pui_modal')
 
 if (-not $Andoc) {
@@ -85,6 +86,7 @@ if ($Target -eq 'windows') {
         ForEach-Object { $_.FullName })
     $sources += @($sharedUnits | ForEach-Object { Join-Path $sharedSrc "$_.c" })
     $sources += Join-Path $pcSrc 'pc.c'
+    $sources += @((Join-Path $shrinkSrc 'archive.c'), (Join-Path $shrinkSrc 'deflate.c'))
     if ($sources.Count -eq 0) {
         Write-Host "error: no C sources found in $src" -ForegroundColor Red
         exit 1
@@ -93,7 +95,7 @@ if ($Target -eq 'windows') {
     Write-Host ("[andoc] x86_64-windows-posix -> $app.exe ({0} sources, $mode subsystem)" -f $sources.Count)
     $a = @('--target=x86_64-windows-posix', '-O2', '-std=c11')
     if (-not $Console) { $a += '-mwindows' }
-    $a += @('-I', $src, '-I', $sharedSrc, '-I', $sharedThirdParty, '-I', $pcSrc)
+    $a += @('-I', $src, '-I', $shrinkSrc, '-I', $sharedSrc, '-I', $sharedThirdParty, '-I', $pcSrc)
     $a += $sources
     $a += @('-o', $outExe, '-lm')
     & $Andoc @a
@@ -168,6 +170,9 @@ New-Item -ItemType Directory -Force -Path $build | Out-Null
 $units = @(
     @{ Name = 'table'; File = (Join-Path $src 'table.c'); From = 'src' },
     @{ Name = 'sheet'; File = (Join-Path $src 'sheet.c'); From = 'src' },
+    @{ Name = 'xlsx'; File = (Join-Path $src 'xlsx.c'); From = 'src' },
+    @{ Name = 'archive'; File = (Join-Path $shrinkSrc 'archive.c'); From = 'shrinkpretty/src' },
+    @{ Name = 'deflate'; File = (Join-Path $shrinkSrc 'deflate.c'); From = 'shrinkpretty/src' },
     @{ Name = 'sheetapp'; File = (Join-Path $src 'sheetapp.c'); From = 'src' },
     @{ Name = 'sheetdraw'; File = (Join-Path $src 'sheetdraw.c'); From = 'src' },
     @{ Name = 'draw'; File = (Join-Path $src 'draw.c'); From = 'src' },
@@ -181,7 +186,7 @@ $objects = @()
 foreach ($u in $units) {
     $objFile = Join-Path $build "$($u.Name).o"
     Write-Host ("[andoc] {0}/{1}.c -> build/{1}.o" -f $u.From, $u.Name)
-    & $Andoc -O2 -std=c11 -I $src -I $sharedSrc -I $sharedThirdParty -I $pcSrc "--sysroot=$Sysroot" -c $u.File -o $objFile
+    & $Andoc -O2 -std=c11 -I $src -I $shrinkSrc -I $sharedSrc -I $sharedThirdParty -I $pcSrc "--sysroot=$Sysroot" -c $u.File -o $objFile
     if ($LASTEXITCODE -ne 0) { Write-Host "error: compile failed: $($u.Name).c" -ForegroundColor Red; exit 1 }
     $objects += $objFile
 }
@@ -200,3 +205,4 @@ if ($LASTEXITCODE -ne 0) { Write-Host 'error: link failed' -ForegroundColor Red;
 $size = (Get-Item -LiteralPath $outLinux).Length
 Write-Host ("[ok] {0} ({1:N0} bytes)" -f $outLinux, $size)
 Write-Host '     Launch it with:  .\run.ps1 -Wsl   (or inside WSL: ./run.sh)'
+

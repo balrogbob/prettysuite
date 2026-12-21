@@ -4,6 +4,7 @@
  * dates, row/column edits, TSV clipboard ranges and .ptable/CSV I/O. */
 #define _GNU_SOURCE
 #include "sheet.h"
+#include "xlsx.h"
 #include "pc.h"
 
 #include <ctype.h>
@@ -2106,6 +2107,11 @@ int sh_doc_from_table(ShDoc *d, const Table *t, char *err, size_t errcap)
 int sh_doc_load(ShDoc *d, const char *path, char *err, size_t errcap)
 {
     if (!d || !path) { sh_err(err, errcap, "no file path"); return -1; }
+    {
+        size_t plen = strlen(path);
+        if (plen >= 5 && sh_ci_eq(path + plen - 5, ".xlsx"))
+            return tp_xlsx_import(d, path, err, errcap);
+    }
     size_t len = 0;
     unsigned char *data = pc_read_file(path, TP_MAX_FILE_BYTES, &len, err, errcap);
     if (!data) return -1;
@@ -2129,6 +2135,11 @@ int sh_doc_save(const ShDoc *d, const char *path, char *err, size_t errcap)
 {
     if (!d || !path) { sh_err(err, errcap, "no file path"); return -1; }
     if (d->nsheets <= 0) { sh_err(err, errcap, "workbook has no sheets"); return -1; }
+    {
+        size_t plen = strlen(path);
+        if (plen >= 5 && sh_ci_eq(path + plen - 5, ".xlsx"))
+            return tp_xlsx_export(d, path, err, errcap);
+    }
     char delim = tp_delim_from_path_hint(path);
     if (delim) {
         char *data = NULL;

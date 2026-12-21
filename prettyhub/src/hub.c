@@ -40,7 +40,7 @@ static const HubApp APPS[] = {
     { "dupretty", "dupretty", "du", "Disk",
       "Disk-usage treemap, sunburst, largest files and safe delete.", 0 },
     { "tablepretty", "tablepretty", "tb", "Tables",
-      "CSV/TSV table viewer and transformer plus editable spreadsheet workbook.", 1 },
+      "CSV/TSV tables plus editable spreadsheet workbook with formulas and .xlsx import/export.", 1 },
     { "checksumpretty", "checksumpretty", "ck", "Checksums",
       "MD5/SHA hashing for files and folders with manifest verify/write.", 1 },
     { "logpretty", "logpretty", "lg", "Logs",

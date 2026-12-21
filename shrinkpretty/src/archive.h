@@ -104,6 +104,20 @@ int archive_extract(const Archive *arc, const char *dest_dir, const unsigned cha
 int archive_create(const char *out_path, const char *const *inputs, int ninputs,
                    ArchiveResult *res);
 
+/* Reusable in-memory ZIP writer (Store or Deflate per entry). Writes a
+ * standard ZIP archive containing exactly the given files (no directory
+ * entries) into a malloc'd buffer; caller frees *out. Entry names are used
+ * verbatim (forward slashes recommended; UTF-8 flag set). Returns 0 on
+ * success or -1 with err filled. */
+typedef struct {
+    const char *name;
+    const uint8_t *data;
+    size_t len;
+} ZipPackEntry;
+
+int archive_zip_pack(const ZipPackEntry *entries, int nentries, uint8_t **out,
+                     size_t *out_len, char *err, size_t errcap);
+
 const char *archive_kind_name(ArchiveKind kind);
 const char *archive_entry_type_name(ArchiveEntryType type);
 void archive_fmt_size(uint64_t bytes, char *buf, size_t cap);
