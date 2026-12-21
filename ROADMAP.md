@@ -139,10 +139,16 @@ work is marked done; everything else is backlog.
   apply, rename conflict/validation checks, one-step undo and deterministic
   sample examples; see *Recently shipped applications* and
   `sedpretty/README.md`.
+- [x] **jsonpretty** — strict JSON parser (line/column errors, size/depth/value
+  caps, escapes/surrogates/BOM), compact and 2/4/tab formatter, tree view with
+  expand/collapse/value previews, colored Source view, path query bar, raw-line/
+  compact-JSON clipboard copy, structural Diff (Added/Removed/Changed, 5000-row
+  cap), Inspector and headless `--check`/`--format`/`--compact`/`--query` CLI;
+  see *Recently shipped applications* and `jsonpretty/README.md`.
 - [x] **Vendored AndoC** — pinned 0.1.0 Windows build at `vendor/andoc/` with
   `PIN`, `LICENSE` and `SHA256SUMS`; includes BP (Balrog POSIX) and BX (Balrog
-  X). All fifteen projects build natively on Windows with `build.ps1` (no WSL
-  or external X server; fourteen GUI apps with BP/BX and `prettybox.exe` as a
+  X). All sixteen projects build natively on Windows with `build.ps1` (no WSL
+  or external X server; fifteen GUI apps with BP/BX and `prettybox.exe` as a
   console BP-only binary) and editpretty's Compile button builds Windows
   `.exe`s.
 
@@ -258,10 +264,11 @@ support, in the prettysuite style. Implemented and verified; see
 complete; **prettybox v1** (multi-call CLI toolbox), both faces of
 **tablepretty** (table mode and spreadsheet workbook), **checksumpretty**
 (hash/manifest verifier), **logpretty** (live log viewer), **toppretty**
-(process/system overview) and **sedpretty** (dry-run find/replace + bulk
-rename) have shipped since, and next are `.xlsx` and the remaining small apps.
-filepretty, diffpretty, hexpretty, searchpretty, dupretty, prettybox,
-tablepretty, checksumpretty, logpretty, toppretty and sedpretty shipped after
+(process/system overview), **sedpretty** (dry-run find/replace + bulk rename)
+and **jsonpretty** (JSON viewer/formatter/query/diff) have shipped since, and
+next are `.xlsx`, the remaining small apps and prettybox v2. filepretty,
+diffpretty, hexpretty, searchpretty, dupretty, prettybox, tablepretty,
+checksumpretty, logpretty, toppretty, sedpretty and jsonpretty shipped after
 paintpretty.
 
 - [x] Shared `prettyui` shell; paintpretty is the first app built on `pui`
@@ -723,6 +730,49 @@ verified; see [`sedpretty/README.md`](sedpretty/README.md).
   match highlighting (beyond line diff), multi-step undo, headless CLI/write
   mode, undo backups on disk for large batches.
 
+### jsonpretty (shipped)
+
+A read-only JSON viewer, formatter, path query and structural diff app on the
+shared `pui` shell. Implemented and verified; see
+[`jsonpretty/README.md`](jsonpretty/README.md).
+
+- [x] Engine (`src/json.h/.c`): strict parser with line/column diagnostics
+  (objects/arrays/strings/escapes/surrogate pairs/numbers/booleans/null, BOM,
+  duplicate keys, 16 MiB/512 depth/500k value caps, trailing-data rejection);
+  compact and 2/4/tab formatter preserving key order and number lexemes;
+  canonical path writer and resolver (dot keys, `[index]`, quoted keys with
+  escapes); structural equality; diff builder producing Added/Removed/Changed
+  rows with compact old/new snapshots, object key matching, array indices,
+  numeric equality and a 5000-row truncation cap.
+- [x] GUI (`src/app.h/.c`, `src/draw.c`): topbar Open/Compare/Copy; toolbar
+  Tree/Source/Diff chips + Indent 2/4/Tab cycle; path/query bar with view-aware
+  placeholders and Clear; Tree view with expand markers, indentation, key/index
+  labels, color-coded value previews and marker/row click handling; Source view
+  with line numbers, syntax coloring, scrolling and search highlight; Diff view
+  with status pills/path/change summaries and selection; document/node/diff
+  Inspector; empty, invalid-JSON, second-file-error and no-differences states;
+  clipboard copy (Tree compact JSON, Source formatted doc, Diff path);
+  selection/expansion preservation and query-driven ancestor expansion; themes.
+- [x] CLI: headless `--check`, `--format`, `--compact`, `--query PATH`,
+  `--indent 2|4|tab`; GUI `--view tree|source|diff`, `--theme`,
+  `--width`/`--height`, `--render`, positional A/[B]; conflicts/arg errors
+  exit 2, headless read/parse/path errors exit 1; GUI invalid initial files
+  show error states.
+- [x] Examples/docs: `examples/sample.json`, `examples/sample-b.json`;
+  tree/source/diff screenshots.
+- [x] Tests and builds: 56-check engine suite (gcc clean, ASan/UBSan +
+  LeakSanitizer clean), 56-check native AndoC/BP engine harness, 20-check
+  synthetic-WSLg GUI flow (tree copy/expand/query/navigation, Source indent/
+  copy/search, view switches, picker cancels; Diff selection/query jump;
+  Ctrl+Q) passing on dev gcc, built Linux ELF and ASan/UBSan, and 38-check
+  native CLI/render/window suite; native `jsonpretty.exe` about 1.11 MB and
+  Linux ELF about 448 KB.
+- [ ] Optional backlog: YAML/TOML, JSON5/comments, jq-style filters/wildcards/
+  recursive descent, key sorting, in-app editing/save, whole-document copy in
+  Tree/Diff views, Expand-all/Collapse-all, undo not applicable (read-only),
+  diff color highlighting within values, UTF-8 validation, per-node search in
+  large documents.
+
 ## Desktop utility apps
 
 Each item lists the GNU/Unix counterparts it replaces.
@@ -801,8 +851,13 @@ Each item lists the GNU/Unix counterparts it replaces.
   (`examples/proc-sample`) for native mode; see *Recently shipped applications*
   and `toppretty/README.md`. Optional backlog: threads, IO/disk/network charts,
   renice/kill-all, native Windows backend, persisted presets.
-- [ ] **jsonpretty** — practical data inspector (not a coreutil but useful):
-  format/validate JSON, tree view, path/query bar, compare; YAML/TOML later.
+- [x] **jsonpretty** — practical read-only data inspector: strict JSON parser
+  with line/column errors, compact/2/4/tab formatter, expandable tree with
+  value previews, syntax-colored Source view, path query bar, clipboard copy,
+  structural Diff (Added/Removed/Changed, 5000-row cap), Inspector and headless
+  `--check`/`--format`/`--compact`/`--query`; see *Recently shipped
+  applications* and `jsonpretty/README.md`. Backlog: YAML/TOML, JSON5,
+  jq-style expressions, key sorting, editing/save, Expand-all, whole-doc copy.
 - [ ] **bcpretty / unitspretty** — calculator (`bc`, `dc`, `expr`) with history,
   variables and units conversion (`units`); may be one app with modes.
 - [ ] **datepretty / calpretty** — calendar and date/time-zone arithmetic
@@ -969,13 +1024,14 @@ APIs should be part of `prettyui` so all apps get them consistently.
    remaining small-app phase starts with step 4.
 4. **prettybox v1** (scripting utilities, shipped), **tablepretty** (both
    table mode and spreadsheet face, shipped), **checksumpretty** (shipped),
-   **logpretty** (shipped), **toppretty** (shipped) and **sedpretty**
-   (shipped) are complete; next are `.xlsx` and prettybox v2.
+   **logpretty** (shipped), **toppretty** (shipped), **sedpretty** (shipped)
+   and **jsonpretty** (shipped) are complete; next are `.xlsx` and prettybox
+   v2.
 5. **tablepretty `.xlsx`**; prettybox v2 CLI filter modes; logpretty
    split-pane view and other optional app backlogs.
 6. **docpretty**, **slidepretty**, **editpretty** IDE integrations,
    **prettyhub**, full pretty-only install profile.
-7. **jsonpretty**, **bcpretty/unitspretty**, **datepretty/calpretty**,
+7. **bcpretty/unitspretty**, **datepretty/calpretty**,
    **netpretty** as fill-ins; reassess scope based on real usage.
 
 ## Not in scope (for now)

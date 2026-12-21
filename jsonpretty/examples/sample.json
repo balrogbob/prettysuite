@@ -1,0 +1,23 @@
+{
+  "service": "prettysuite",
+  "version": 2,
+  "enabled": true,
+  "tags": ["json", "viewer", "pretty"],
+  "limits": {
+    "maxFileMiB": 16,
+    "maxDepth": 512
+  },
+  "users": [
+    {
+      "id": 1,
+      "name": "Ada",
+      "roles": ["admin", "editor"]
+    },
+    {
+      "id": 2,
+      "name": "Grace",
+      "roles": ["viewer"]
+    }
+  ],
+  "meta": null
+}

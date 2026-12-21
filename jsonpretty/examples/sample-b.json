@@ -1,0 +1,30 @@
+{
+  "service": "prettysuite",
+  "version": 3,
+  "enabled": true,
+  "tags": ["json", "viewer", "diff"],
+  "limits": {
+    "maxFileMiB": 32,
+    "maxDepth": 512
+  },
+  "users": [
+    {
+      "id": 1,
+      "name": "Ada",
+      "roles": ["admin"]
+    },
+    {
+      "id": 2,
+      "name": "Grace",
+      "roles": ["viewer"]
+    },
+    {
+      "id": 3,
+      "name": "Linus",
+      "roles": ["viewer"]
+    }
+  ],
+  "meta": {
+    "region": "us"
+  }
+}

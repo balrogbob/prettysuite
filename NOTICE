@@ -3,9 +3,9 @@ Copyright 2026 balrogbob
 
 This repository contains the mdpretty, editpretty, shrinkpretty,
 paintpretty, filepretty, diffpretty, hexpretty, searchpretty, dupretty,
-tablepretty, checksumpretty, logpretty, toppretty, sedpretty and prettybox
-applications under the Apache License, Version 2.0 (see LICENSE), plus the
-following third-party and vendored components:
+tablepretty, checksumpretty, logpretty, toppretty, sedpretty, jsonpretty and
+prettybox applications under the Apache License, Version 2.0 (see LICENSE),
+plus the following third-party and vendored components:
 
 * shared/prettyui/third_party/stb_truetype.h, stb_image.h and
   stb_image_write.h: developed by Sean Barrett and the stb contributors,
@@ -82,6 +82,12 @@ following third-party and vendored components:
   and viewer UI in this repository under the Apache License, Version 2.0. No
   sed, GNU regex, PCRE or file-rewriting library is linked. The checked-in
   examples/sample files are synthetic test data.
+
+* jsonpretty/src/json.c, app.c and draw.c implement the from-scratch strict
+  JSON parser, formatter, path resolver, structural diff, tree/source/diff
+  viewer and headless CLI in this repository under the Apache License,
+  Version 2.0. No jq, JSON, diff or GUI-toolkit library is linked. The
+  checked-in examples/sample*.json files are synthetic test data.
 
 * prettybox/src/*.c implement the multi-call dispatcher, text/field filters,
   sort/join/relational engines, path canonicalizer, expression evaluator,

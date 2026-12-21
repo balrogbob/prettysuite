@@ -64,6 +64,10 @@
 /sedpretty/sedpretty.exe
 /sedpretty/build/
 /sedpretty/.sysroot/
+/jsonpretty/jsonpretty
+/jsonpretty/jsonpretty.exe
+/jsonpretty/build/
+/jsonpretty/.sysroot/
 
 # Demo / test artifacts
 /editpretty/examples/hello
