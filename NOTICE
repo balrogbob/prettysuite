@@ -137,12 +137,16 @@ following third-party and vendored components:
   GUI toolkit, Markdown library or HTML library is linked.
 
 * prettybox/src/*.c implement the multi-call dispatcher, text/field filters,
-  sort/join/relational engines, path canonicalizer, expression evaluator,
-  base32/base64 codecs, MD5/SHA-1/SHA-256/SHA-512 hashes, od/hexdump/xxd
-  formatters, environment/system helpers and file operations in this
-  repository under the Apache License, Version 2.0. No GNU coreutils,
-  BusyBox, grep/regex, OpenSSL, archive or GUI-toolkit library is linked or
-  invoked for applet behaviour; only shared prettycore pc.c helpers are used.
+  grep/find/xargs applets, sort/join/relational engines, path canonicalizer,
+  expression evaluator, base32/base64 codecs, MD5/SHA-1/SHA-256/SHA-512
+  hashes, od/hexdump/xxd formatters, environment/system helpers and file
+  operations in this repository under the Apache License, Version 2.0.
+  grep/find reuse searchpretty/src/search.c and search.h, also original
+  Apache-2.0 code in this repository. No GNU coreutils, BusyBox, third-party
+  grep/regex, OpenSSL, archive or GUI-toolkit library is linked or invoked for
+  applet behaviour; shared prettycore pc.c helpers and searchpretty's original
+  regex/glob engine are the only in-repository engines used. xargs and
+  env COMMAND spawn the user-requested executable as their purpose.
 
 * vendor/andoc/: a pinned, unmodified Windows x86_64 build of AndoC 0.1.0
   from https://github.com/balrogbob/AndoC at source commit

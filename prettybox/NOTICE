@@ -3,15 +3,18 @@ Copyright 2026 balrogbob
 
 This product includes software developed by balrogbob (shared/prettycore/src/pc.c:
 growable buffers, UTF-8 and timing helpers, used by prettybox under the Apache
-License, Version 2.0).
+License, Version 2.0; searchpretty/src/search.c and search.h: the original
+regex/glob matcher reused by grep/find under the Apache License, Version 2.0).
 
 prettybox's multi-call dispatcher, command-line applets, text/field filters,
-path canonicalizer, expression evaluator, hash implementations (MD5, SHA-1,
-SHA-256, SHA-512), base64/base32 codecs, dump formatters, file-operation code
-and UI-free CLI are original code released under the Apache License, Version
-2.0. No GNU/GPL utility binary, grep/regex library, coreutils library,
-archive library or GUI toolkit is linked; every algorithm is implemented from
-scratch in this project.
+grep/find/xargs front ends, path canonicalizer, expression evaluator, hash
+implementations (MD5, SHA-1, SHA-256, SHA-512), base64/base32 codecs, dump
+formatters, file-operation code and UI-free CLI are original code released
+under the Apache License, Version 2.0. No GNU/GPL utility binary, third-party
+grep/regex library, coreutils library, archive library or GUI toolkit is linked.
+The regex/glob matcher is searchpretty's original in-repository Apache-2.0 code.
+xargs and env COMMAND deliberately spawn the user-requested executable; no
+other applet invokes an external tool or shell for its behaviour.
 
 prettybox is compiled with AndoC (https://github.com/balrogbob/andoc).
 AndoC is Copyright 2026 Joshua Richards (GitHub: balrogbob) and is distributed

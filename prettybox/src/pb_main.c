@@ -27,6 +27,8 @@ static const PbApplet table[] = {
     { "env", pb_env, "env [-i] [-u NAME] [NAME=VALUE...] [COMMAND [ARG...]]", "Print or run a command with a modified environment" },
     { "expr", pb_expr, "expr EXPRESSION", "Evaluate integer/string arithmetic, comparisons and length/index/substr (no regex : operator)" },
     { "false", pb_false, "[IGNORED...]", "Return a non-zero exit status" },
+    { "find", pb_find, "find [PATH...] [EXPRESSION]", "Search for files (name/path/type/size/mtime, boolean expressions, print/print0)" },
+    { "grep", pb_grep, "grep [OPTION...] PATTERNS [FILE...]", "Print lines matching fixed-string or regex patterns (recursive, context-free)" },
     { "head", pb_head, "head [-n N] [-c N] [-qv] [FILE...]", "Output the first lines or bytes of files" },
     { "hexdump", pb_hexdump, "hexdump [-Ccxbnv] [-s OFFSET] [-n LENGTH] [FILE]", "Display bytes as hex/octal/ASCII" },
     { "id", pb_id, "id [-aunGr] [USER]", "Print user and group IDs" },
@@ -59,6 +61,7 @@ static const PbApplet table[] = {
     { "uniq", pb_uniq, "uniq [-cdui] [-f N] [-s N] [-w N] [INPUT [OUTPUT]]", "Filter adjacent matching lines" },
     { "wc", pb_wc, "wc [-lwcmL] [FILE...]", "Count lines, words, characters/bytes and longest line" },
     { "whoami", pb_whoami, "", "Print the effective user name" },
+    { "xargs", pb_xargs, "xargs [OPTION...] [COMMAND [ARG...]]", "Build and execute command lines from standard input" },
     { "xxd", pb_xxd, "xxd [-pl] [-u] [-c COLS] [-l LEN] [-s OFFSET] [-r] [FILE]", "Make a hex dump or reverse a hex dump" },
     { "yes", pb_yes, "[STRING]", "Repeatedly output a line with STRING (default y)" },
 };
