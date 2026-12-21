@@ -121,9 +121,13 @@ work is marked done; everything else is backlog.
   verification with Inspector/status pills, headless write/verify CLI,
   tests and screenshots; see *Recently shipped applications* and
   `checksumpretty/README.md`.
+- [x] **logpretty** — from-scratch log store, tail/follow polling and rotation
+  reload, pause/resume, heuristic severity/timestamp coloring, live text and
+  level filters, clipboard copy, Inspector and single-pane viewer; see
+  *Recently shipped applications* and `logpretty/README.md`.
 - [x] **Vendored AndoC** — pinned 0.1.0 Windows build at `vendor/andoc/` with
   `PIN`, `LICENSE` and `SHA256SUMS`; includes BP (Balrog POSIX) and BX (Balrog
-  X). All eleven projects build natively on Windows with `build.ps1` (no WSL
+  X). All thirteen projects build natively on Windows with `build.ps1` (no WSL
   or external X server; ten GUI apps with BP/BX and `prettybox.exe` as a
   console BP-only binary) and editpretty's Compile button builds Windows
   `.exe`s.
@@ -238,11 +242,11 @@ A Windows-Paint-level paint program with RGBA transparency and animated GIF
 support, in the prettysuite style. Implemented and verified; see
 [`paintpretty/README.md`](paintpretty/README.md). The desktop utility set is
 complete; **prettybox v1** (multi-call CLI toolbox), both faces of
-**tablepretty** (table mode and spreadsheet workbook), and **checksumpretty**
-(hash/manifest verifier) have shipped since, and next are `.xlsx`,
-`sedpretty`, `logpretty`, `toppretty` and the remaining small apps.
-filepretty, diffpretty, hexpretty, searchpretty, dupretty, prettybox,
-tablepretty and checksumpretty shipped after paintpretty.
+**tablepretty** (table mode and spreadsheet workbook), **checksumpretty**
+(hash/manifest verifier) and **logpretty** (live log viewer) have shipped
+since, and next are `.xlsx`, `sedpretty`, `toppretty` and the remaining small
+apps. filepretty, diffpretty, hexpretty, searchpretty, dupretty, prettybox,
+tablepretty, checksumpretty and logpretty shipped after paintpretty.
 
 - [x] Shared `prettyui` shell; paintpretty is the first app built on `pui`
   (plus `pui_modal` and `prettycore`).
@@ -578,6 +582,45 @@ progressive jobs and headless CLI write/verify. Implemented and verified; see
   or two-tree compare, escaped GNU manifest paths (newlines/backslashes),
   sorting/filter columns, re-checking changed files incrementally.
 
+### logpretty (shipped)
+
+A live log viewer on the shared `pui` shell: tail/follow, pause/resume,
+severity colors and level toggles, live text filter, timestamp separation,
+clipboard copy and an Inspector. Implemented and verified; see
+[`logpretty/README.md`](logpretty/README.md).
+
+- [x] Log engine (`src/log.h/.c`): dynamic line store with 50,000-line / 16 MiB
+  caps and oldest-quarter dropping, 4,096-byte stored-line truncation with
+  `...`, tail load (last 500 or `--tail N` from a 4 MiB end window), `--all`
+  load up to 32 MiB, CRLF stripping, final non-newline line at load, empty
+  files, incremental append with pending partial line and newline completion,
+  rotation reload when the file shrinks, missing/unreadable file errors,
+  severity heuristic (ERROR/WARN/DEBUG/INFO), timestamp-prefix detection
+  (ISO/fraction/zone, bracketed, HH:MM:SS, syslog) and mask/query matching.
+- [x] GUI (`src/app.h/.c`, `src/draw.c`): topbar Open/Reload/Pause-Resume,
+  toolbar All/Err/Warn/Info/Debug chips + Bottom, live filter field with
+  cursor/edit keys and Clear button, 100 ms follow polling, pause/resume with
+  catch-up, sticky tail vs manual scroll/selection, follow badge
+  (FOLLOWING/PAUSED/READ ERROR), line numbers, severity bars, muted timestamps
+  and severity-colored messages, wheel/scrollbar drag, row click, `Ctrl+C`
+  raw-line clipboard copy, empty/empty-log/no-match states, themes and
+  Inspector (selected class/line/bytes/timestamp/full line, loaded and
+  per-class counts, levels/filter, file path/bytes, tail/follow state, hints).
+- [x] CLI: positional log file, `--tail N`, `--all`, `--level`, `--filter`,
+  `--pause`, `--theme`, `--width`/`--height`, `--render`, `--help`,
+  `--version`; `--option=value` forms; validation exits 2, missing/directory
+  inputs exit 1.
+- [x] Tests and builds: 45-check engine suite (gcc clean, ASan/UBSan +
+  LeakSanitizer clean), 28-check native AndoC/BP engine harness on `F:` paths,
+  25-check synthetic-WSLg GUI flow passing on dev gcc, built Linux ELF and
+  under ASan/UBSan, and 22-check native CLI/render/window suite; native
+  `logpretty.exe` about 1.06 MB and Linux ELF about 394 KB; screenshots and
+  sample log in `logpretty/docs/` and `logpretty/examples/`.
+- [ ] Optional backlog: split-pane view for two logs, regex/highlight marks,
+  timestamp/time-range filters, rotation detection for same/larger inode,
+  persistent recent files/config, multi-select line copy and live search hit
+  counts.
+
 ## Desktop utility apps
 
 Each item lists the GNU/Unix counterparts it replaces.
@@ -624,8 +667,13 @@ Each item lists the GNU/Unix counterparts it replaces.
 - [ ] **sedpretty** — `sed`, `tr`, bulk-rename/replace: regex find and replace
   across a file or file set with dry-run preview, before/after list, undo
   (for renames), and line-ending/encoding options.
-- [ ] **logpretty** — `tail`, `head`, follow/filter: live log viewer, severity
-  colors, filtered views, pause, search, timestamps, split pane for two logs.
+- [x] **logpretty** — `tail`, `head`, follow/filter: single-pane live log
+  viewer with 100 ms follow polling, `--tail N`/`--all`, pause/resume,
+  rotation reload, read-error retry, severity colors and toggle chips, live
+  text filter, timestamp separation, raw-line clipboard copy, Inspector and
+  headless `--render`; see *Recently shipped applications* and
+  `logpretty/README.md`. Backlog: split view for two logs, regex/highlight
+  marks and timestamp/time-range filters.
 - [x] **checksumpretty** — `md5sum`, `sha*sum`, `cmp`-style verification:
   from-scratch streaming MD5/SHA-1/SHA-256/SHA-512, recursive file/folder
   hashing (symlink-safe, sorted, 20k cap), GNU-style manifest load/save with
@@ -806,11 +854,11 @@ APIs should be part of `prettyui` so all apps get them consistently.
 3. **Desktop utility set complete** (hexpretty, searchpretty, dupretty);
    remaining small-app phase starts with step 4.
 4. **prettybox v1** (scripting utilities, shipped), **tablepretty** (both
-   table mode and spreadsheet face, shipped) and **checksumpretty** (shipped)
-   are complete; next are `.xlsx`, `sedpretty`, `logpretty`, `toppretty` and
-   prettybox v2.
-5. **tablepretty `.xlsx`**, **sedpretty**, **logpretty**, **toppretty**;
-   prettybox v2 CLI filter modes.
+   table mode and spreadsheet face, shipped), **checksumpretty** (shipped) and
+   **logpretty** (shipped) are complete; next are `.xlsx`, `sedpretty`,
+   `toppretty` and prettybox v2.
+5. **tablepretty `.xlsx`**, **sedpretty**, **toppretty**; prettybox v2 CLI
+   filter modes; logpretty split-pane view.
 6. **docpretty**, **slidepretty**, **editpretty** IDE integrations,
    **prettyhub**, full pretty-only install profile.
 7. **jsonpretty**, **bcpretty/unitspretty**, **datepretty/calpretty**,

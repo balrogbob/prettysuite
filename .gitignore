@@ -52,6 +52,10 @@
 /checksumpretty/checksumpretty.exe
 /checksumpretty/build/
 /checksumpretty/.sysroot/
+/logpretty/logpretty
+/logpretty/logpretty.exe
+/logpretty/build/
+/logpretty/.sysroot/
 
 # Demo / test artifacts
 /editpretty/examples/hello
