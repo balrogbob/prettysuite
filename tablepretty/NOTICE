@@ -1,0 +1,20 @@
+tablepretty
+Copyright 2026 balrogbob
+
+This product includes software developed by Sean Barrett and the stb
+contributors (../shared/prettyui/third_party/stb_truetype.h,
+../shared/prettyui/third_party/stb_image.h and
+../shared/prettyui/third_party/stb_image_write.h). Those files are dual-licensed under the
+public domain or the MIT License (see ../shared/prettyui/third_party/LICENSE) and are not
+licensed under the Apache License, Version 2.0.
+
+tablepretty's DSV/CSV/TSV parser and writer, numeric-aware sort, filter,
+unique/reorder/keep/delete/join transforms, column paste, virtualized table grid
+and UI are original code released under the Apache License, Version 2.0. No
+spreadsheet, CSV, database or GUI-toolkit library is linked.
+
+tablepretty is compiled with AndoC (https://github.com/balrogbob/andoc).
+AndoC is Copyright 2026 Joshua Richards (GitHub: balrogbob) and is distributed
+under the AndoC License, version 1.0 (see prettysuite's vendor/andoc/LICENSE).
+That source-available license is not the Apache License and does not relicense
+tablepretty's own sources.

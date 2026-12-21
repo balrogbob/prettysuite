@@ -18,6 +18,6 @@ by prettysuite apps and by `prettyui` itself:
 
 Build the single unit `pc.c` with `-I shared/prettycore/src`. It depends only on
 libc/libm. `prettyui` uses it; apps that use `pui.c`/`pui_modal.c` must compile
-`pc.c` too (paintpretty, filepretty, diffpretty, hexpretty, searchpretty and
-dupretty are the first GUI apps that do; the CLI `prettybox` links `pc.c` for
-buffers, parsing, UTF-8 and timing without any `prettyui` modules).
+`pc.c` too (paintpretty, filepretty, diffpretty, hexpretty, searchpretty,
+dupretty and tablepretty are the GUI apps that do; the CLI `prettybox` links
+`pc.c` for buffers, parsing, UTF-8 and timing without any `prettyui` modules).

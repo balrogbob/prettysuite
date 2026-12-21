@@ -710,16 +710,16 @@ static void handle_key(PuiApp *a, unsigned int keysym, unsigned int state)
     pui_mark_dirty(a);
 }
 
-static void handle_press(PuiApp *a, int x, int y, int button)
+static void handle_press(PuiApp *a, int x, int y, int button, unsigned int state)
 {
     a->mouse_x = x;
     a->mouse_y = y;
     a->mouse_inside = 1;
     if (button == 4 || button == 5) {
         int delta = button == 4 ? 1 : -1;
-        if (pui_modal_active_i(a)) pui_modal_wheel(a, x, y, delta, 0);
+        if (pui_modal_active_i(a)) pui_modal_wheel(a, x, y, delta, state);
         else if (a->spec.on_wheel) {
-            a->spec.on_wheel(a, x, y, delta, 0);
+            a->spec.on_wheel(a, x, y, delta, state);
             pui_mark_dirty(a);
         }
         return;
@@ -855,7 +855,7 @@ int pui_run(PuiApp *a)
         } else if (ev.type == 2) { /* KeyPress */
             handle_key(a, ev.keysym, ev.state);
         } else if (ev.type == 4) { /* ButtonPress (and wheel) */
-            handle_press(a, ev.x, ev.y, (int)ev.detail);
+            handle_press(a, ev.x, ev.y, (int)ev.detail, ev.state);
         } else if (ev.type == 5) { /* ButtonRelease */
             handle_release(a, ev.x, ev.y, (int)ev.detail);
         } else if (ev.type == 6) { /* MotionNotify */

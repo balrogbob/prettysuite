@@ -2,9 +2,9 @@ prettysuite
 Copyright 2026 balrogbob
 
 This repository contains the mdpretty, editpretty, shrinkpretty,
-paintpretty, filepretty, diffpretty, hexpretty, searchpretty, dupretty and
-prettybox applications under the Apache License, Version 2.0 (see LICENSE),
-plus the following third-party and vendored components:
+paintpretty, filepretty, diffpretty, hexpretty, searchpretty, dupretty,
+tablepretty and prettybox applications under the Apache License, Version 2.0
+(see LICENSE), plus the following third-party and vendored components:
 
 * shared/prettyui/third_party/stb_truetype.h, stb_image.h and
   stb_image_write.h: developed by Sean Barrett and the stb contributors,
@@ -50,6 +50,12 @@ plus the following third-party and vendored components:
   tree, safe recursive delete, treemap/sunburst layout and largest-file list
   in this repository under the Apache License, Version 2.0. No disk-usage,
   treemap or GUI-toolkit library is linked.
+
+* tablepretty/src/table.c and app.c implement the DSV/CSV/TSV parser and
+  writer, numeric-aware sort, filter, unique/reorder/keep/delete/join/paste
+  transforms, virtualized table grid and Inspector in this repository under
+  the Apache License, Version 2.0. No spreadsheet, CSV, database or
+  GUI-toolkit library is linked.
 
 * prettybox/src/*.c implement the multi-call dispatcher, text/field filters,
   sort/join/relational engines, path canonicalizer, expression evaluator,

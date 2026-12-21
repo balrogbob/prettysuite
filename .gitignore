@@ -44,6 +44,10 @@
 /prettybox/prettybox.exe
 /prettybox/build/
 /prettybox/.sysroot/
+/tablepretty/tablepretty
+/tablepretty/tablepretty.exe
+/tablepretty/build/
+/tablepretty/.sysroot/
 
 # Demo / test artifacts
 /editpretty/examples/hello

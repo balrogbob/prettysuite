@@ -1,0 +1,21 @@
+id,project,owner,status,files,hours,notes,updated
+1,apollo,Alice,active,12,42.5,Kickoff complete; needs review,2026-01-03
+2,beacon,Bob,active,5,18,"Frontend and API split, two repos",2026-01-05
+3,comet,Carol,paused,8,27.25,Waiting on design feedback,2025-12-18
+4,delta,Dave,done,21,64,Shipped on schedule,2025-11-30
+5,echo,Erin,active,3,9.5,Small refactor,2026-01-07
+6,flume,Frank,planned,0,0,Not started yet,2026-01-09
+7,glyph,Grace,done,14,36,"Docs, tests and release notes",2025-12-22
+8,harbor,Heidi,active,7,22.75,Website refresh,2026-01-02
+9,ivory,Ivan,paused,6,15.5,Waiting for budget approval,2025-12-29
+10,juniper,Judy,active,9,31,Data pipeline migration,2026-01-08
+11,kestrel,Ken,active,11,28,Monitoring improvements,2026-01-06
+12,lantern,Lena,done,4,11.25,Retrospective complete,2025-12-15
+13,meadow,Milo,active,8,24,Accessibility pass,2026-01-04
+14,nebula,Nina,planned,0,0,Discovery phase,2026-01-10
+15,orbit,Oscar,active,6,19.75,"Performance profiling, cache work",2026-01-01
+16,prism,Pia,done,10,30.5,Packaging and docs,2025-12-20
+17,quartz,Quinn,paused,2,6.25,Needs hardware,2025-12-27
+18,river,Riley,active,15,47,Security review,2026-01-09
+19,summit,Sam,planned,0,0,Proposal draft,2026-01-11
+20,tundra,Taylor,active,5,14.5,Infrastructure audit,2026-01-07

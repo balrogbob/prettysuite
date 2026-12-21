@@ -222,7 +222,7 @@ static int prompt_key(PuiApp *a, unsigned int ks, unsigned int state)
         }
         return 1;
     }
-    if (ks == KS_DELETE) {
+    if (ks == KS_DELETE || ks == 0xFFFFu) {
         if (p->prompt_cursor < p->prompt_len) {
             size_t next = utf8_next(p->prompt_text, p->prompt_len, p->prompt_cursor);
             memmove(p->prompt_text + p->prompt_cursor, p->prompt_text + next,

@@ -21,12 +21,12 @@ shared/prettyui/
 ## Using the low-level modules
 
 `font.*`, `gfx.*`, `x11.*` and `theme.h` are used by mdpretty, editpretty,
-shrinkpretty, paintpretty, filepretty, diffpretty, hexpretty, searchpretty and
-dupretty. paintpretty was the first app built on the full shell (`pui.c`,
-`pui_modal.c`) together with `prettycore`'s `pc.c`; filepretty, diffpretty,
-hexpretty, searchpretty and dupretty follow the same recipe (and use
-`stb_image.h` for raster previews where needed). Compile the needed shared
-units alongside the app and pass:
+shrinkpretty, paintpretty, filepretty, diffpretty, hexpretty, searchpretty,
+dupretty and tablepretty. paintpretty was the first app built on the full shell
+(`pui.c`, `pui_modal.c`) together with `prettycore`'s `pc.c`; filepretty,
+diffpretty, hexpretty, searchpretty, dupretty and tablepretty follow the same
+recipe (and use `stb_image.h` for raster previews where needed). Compile the
+needed shared units alongside the app and pass:
 
 ```text
 -I shared/prettyui/src -I shared/prettyui/third_party
