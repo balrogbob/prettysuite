@@ -131,10 +131,18 @@ work is marked done; everything else is backlog.
   and fixture/custom-root signal isolation, pause/resume refresh, Inspector,
   clipboard copy, deterministic fixture root and native unavailable state; see
   *Recently shipped applications* and `toppretty/README.md`.
+- [x] **sedpretty** — dry-run-first find/replace and bulk rename: from-scratch
+  byte-oriented regex engine (classes, escapes, `* + ?`, alternation, groups,
+  anchors) and literal mode, capture replacements, case/All/First/EOL options,
+  file/folder sets, immediate preview list with status pills/counts, changed
+  line before/after (or old/new rename path) Preview panel, confirmed atomic
+  apply, rename conflict/validation checks, one-step undo and deterministic
+  sample examples; see *Recently shipped applications* and
+  `sedpretty/README.md`.
 - [x] **Vendored AndoC** — pinned 0.1.0 Windows build at `vendor/andoc/` with
   `PIN`, `LICENSE` and `SHA256SUMS`; includes BP (Balrog POSIX) and BX (Balrog
-  X). All fourteen projects build natively on Windows with `build.ps1` (no WSL
-  or external X server; thirteen GUI apps with BP/BX and `prettybox.exe` as a
+  X). All fifteen projects build natively on Windows with `build.ps1` (no WSL
+  or external X server; fourteen GUI apps with BP/BX and `prettybox.exe` as a
   console BP-only binary) and editpretty's Compile button builds Windows
   `.exe`s.
 
@@ -249,11 +257,12 @@ support, in the prettysuite style. Implemented and verified; see
 [`paintpretty/README.md`](paintpretty/README.md). The desktop utility set is
 complete; **prettybox v1** (multi-call CLI toolbox), both faces of
 **tablepretty** (table mode and spreadsheet workbook), **checksumpretty**
-(hash/manifest verifier), **logpretty** (live log viewer) and **toppretty**
-(process/system overview) have shipped since, and next are `.xlsx`,
-`sedpretty` and the remaining small apps. filepretty, diffpretty, hexpretty,
-searchpretty, dupretty, prettybox, tablepretty, checksumpretty, logpretty and
-toppretty shipped after paintpretty.
+(hash/manifest verifier), **logpretty** (live log viewer), **toppretty**
+(process/system overview) and **sedpretty** (dry-run find/replace + bulk
+rename) have shipped since, and next are `.xlsx` and the remaining small apps.
+filepretty, diffpretty, hexpretty, searchpretty, dupretty, prettybox,
+tablepretty, checksumpretty, logpretty, toppretty and sedpretty shipped after
+paintpretty.
 
 - [x] Shared `prettyui` shell; paintpretty is the first app built on `pui`
   (plus `pui_modal` and `prettycore`).
@@ -669,6 +678,51 @@ and verified; see [`toppretty/README.md`](toppretty/README.md).
   filter presets, host-aware native Windows backend (e.g., toolhelp/WMI),
   per-user aggregates and history sparklines.
 
+### sedpretty (shipped)
+
+A dry-run-first find/replace and bulk-rename app on the shared `pui` shell:
+byte-oriented regex/literal matching, capture replacements, preview list and
+before/after panel, confirmed atomic apply and one-step undo. Implemented and
+verified; see [`sedpretty/README.md`](sedpretty/README.md).
+
+- [x] Engine (`src/sed.h/.c`): AST regex parser with bytecode compiler and
+  backtracking VM (chars with ASCII case folding, `.`, classes with ranges and
+  escaped shorthands, `^`/`$` per line, `* + ?` greedy, `|`, capturing and
+  non-capturing groups, step budget); literal matcher; line-by-line replacement
+  with `$1..$9`/`\1..\9`, `$&`/`\0` and escapes; all/first per line; `--eol`
+  Keep/LF/CRLF conversion with final-line preservation; file-size cap; basename
+  rename target computation and validation (empty/`.`/`..`/separators/control
+  chars/path length).
+- [x] GUI (`src/app.h/.c`, `src/draw.c`): topbar Open/Undo/Apply; toolbar Add
+  folder/Clear, Replace/Rename mode chips, Regex, Ignore case, All/First, EOL
+  cycle; Find/Replace fields with focus, caret, horizontal scroll and Tab
+  switching; virtualized file list with status pills (Unchanged/Will
+  change/Rename/Conflict/Error), detail counts/target/error and path tail;
+  Preview panel with selected status/path, changed line pairs before/after,
+  old/new rename paths, conflict/error text and footer option/undo summary;
+  confirmation dialog before apply; atomic writes; rename conflict skipping;
+  one-step undo with 64 MiB backup cap; folder recursion (sorted, symlinks
+  skipped, cap 256/depth 16); empty/pattern-error states and themes.
+- [x] CLI: `--mode`, `--find`, `--replace`, `--literal`/`--regex`,
+  `--ignore-case`/`--case-sensitive`, `--first`/`--all`, `--eol`,
+  `--theme`, `--width`/`--height`, `--render`, `--help`, `--version`; file and
+  folder positional inputs; invalid options exit 2, missing inputs exit 1; no
+  headless apply (apply is interactive only).
+- [x] Examples/docs: `examples/sample/` (`todo.txt`, `draft.txt`, `report.md`)
+  and light replace/dark rename screenshots.
+- [x] Tests and builds: 80-check engine suite (gcc clean, ASan/UBSan +
+  LeakSanitizer clean), 80-check native AndoC/BP engine harness, 19-check
+  synthetic-WSLg GUI flow (typing/Tab, preview non-writing, apply confirm,
+  case-sensitive vs ignore-case, undo twice, picker cancels/Clear; rename
+  target/conflict/apply/undo; Ctrl+Q) passing on dev gcc, built Linux ELF and
+  ASan/UBSan, and 22-check native CLI/render/window suite; native
+  `sedpretty.exe` about 1.10 MB and Linux ELF about 431 KB.
+- [ ] Optional backlog: `{m,n}` quantifiers/lazy quantifiers, Unicode-aware
+  classes/case folding, regex lookaround, newline insertion in replacements,
+  encoding conversions (UTF-16/Latin-1), rename chain/swap resolution, regex
+  match highlighting (beyond line diff), multi-step undo, headless CLI/write
+  mode, undo backups on disk for large batches.
+
 ## Desktop utility apps
 
 Each item lists the GNU/Unix counterparts it replaces.
@@ -712,9 +766,15 @@ Each item lists the GNU/Unix counterparts it replaces.
   column, undo/redo, Inspector, native/Linux builds and tests. Shipped (see
   *Recently shipped applications*); the spreadsheet face and `.ptable`/`.xlsx`
   continue under Office apps below.
-- [ ] **sedpretty** — `sed`, `tr`, bulk-rename/replace: regex find and replace
-  across a file or file set with dry-run preview, before/after list, undo
-  (for renames), and line-ending/encoding options.
+- [x] **sedpretty** — `sed`, `tr`, bulk-rename/replace: dry-run-first find and
+  replace across files/folders with a from-scratch byte-oriented regex engine
+  (or literal mode), case/All/First/EOL options, capture replacements,
+  immediate preview list with statuses/counts, before/after changed-line and
+  old/new rename Preview panel, confirmed atomic apply, rename conflict
+  detection, one-step undo and sample files; see *Recently shipped
+  applications* and `sedpretty/README.md`. Backlog: braces/lazy quantifiers,
+  Unicode, lookaround, newline insertion, encoding conversion, chain/swap
+  rename resolution, multi-step undo, headless CLI write mode.
 - [x] **logpretty** — `tail`, `head`, follow/filter: single-pane live log
   viewer with 100 ms follow polling, `--tail N`/`--all`, pause/resume,
   rotation reload, read-error retry, severity colors and toggle chips, live
@@ -909,10 +969,10 @@ APIs should be part of `prettyui` so all apps get them consistently.
    remaining small-app phase starts with step 4.
 4. **prettybox v1** (scripting utilities, shipped), **tablepretty** (both
    table mode and spreadsheet face, shipped), **checksumpretty** (shipped),
-   **logpretty** (shipped) and **toppretty** (shipped) are complete; next are
-   `.xlsx`, `sedpretty` and prettybox v2.
-5. **tablepretty `.xlsx`**, **sedpretty**; prettybox v2 CLI filter modes;
-   logpretty split-pane view.
+   **logpretty** (shipped), **toppretty** (shipped) and **sedpretty**
+   (shipped) are complete; next are `.xlsx` and prettybox v2.
+5. **tablepretty `.xlsx`**; prettybox v2 CLI filter modes; logpretty
+   split-pane view and other optional app backlogs.
 6. **docpretty**, **slidepretty**, **editpretty** IDE integrations,
    **prettyhub**, full pretty-only install profile.
 7. **jsonpretty**, **bcpretty/unitspretty**, **datepretty/calpretty**,

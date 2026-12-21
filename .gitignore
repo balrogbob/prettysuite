@@ -60,6 +60,10 @@
 /toppretty/toppretty.exe
 /toppretty/build/
 /toppretty/.sysroot/
+/sedpretty/sedpretty
+/sedpretty/sedpretty.exe
+/sedpretty/build/
+/sedpretty/.sysroot/
 
 # Demo / test artifacts
 /editpretty/examples/hello
