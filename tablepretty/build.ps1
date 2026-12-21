@@ -167,6 +167,7 @@ New-Item -ItemType Directory -Force -Path $build | Out-Null
 
 $units = @(
     @{ Name = 'table'; File = (Join-Path $src 'table.c'); From = 'src' },
+    @{ Name = 'sheet'; File = (Join-Path $src 'sheet.c'); From = 'src' },
     @{ Name = 'draw'; File = (Join-Path $src 'draw.c'); From = 'src' },
     @{ Name = 'app'; File = (Join-Path $src 'app.c'); From = 'src' },
     @{ Name = 'pc'; File = (Join-Path $pcSrc 'pc.c'); From = 'shared/prettycore/src' }

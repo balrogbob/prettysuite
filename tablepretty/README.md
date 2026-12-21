@@ -148,15 +148,23 @@ Toolbar buttons mirror Sort ↑, Sort ↓, Unique, Keep col, Delete col, Join…
 - **Save/quit:** `Save` without a path opens the Save As prompt. Successful Save updates the current path, delimiter and dirty marker. `Ctrl+Q` / window close prompts only when there are unsaved changes; `Esc` cancels.
 - **Table mode is read-only for cells.** Editing values, adding/deleting rows, multiple sheets, formatting and formulas belong to the spreadsheet phase; in table mode, transformations plus paste-column are the data-change tools.
 
-## Phase status: table mode shipped, spreadsheet next
+## Phase status: table mode shipped, spreadsheet engine in place, UI next
 
-Roadmap item **tablepretty + spreadsheet** is one app with two faces. This release ships the **table face** end-to-end: CSV/TSV/DSV import/export, virtualized grid, live filter/search, numeric-aware sort, column selection, Unique/Keep/Delete/Join, copy/paste-column, undo/redo (24 snapshots), Inspector, unsaved-change guard and native/Linux builds. The **spreadsheet face** is the next phase and remains on [`ROADMAP.md`](../ROADMAP.md):
+Roadmap item **tablepretty + spreadsheet** is one app with two faces. This release ships the **table face** end-to-end: CSV/TSV/DSV import/export, virtualized grid, live filter/search, numeric-aware sort, column selection, Unique/Keep/Delete/Join, copy/paste-column, undo/redo (24 snapshots), Inspector, unsaved-change guard and native/Linux builds. The **spreadsheet engine** is now in place under `src/sheet.h` and `src/sheet.c` and is compiled into both builds; the next step is wiring the spreadsheet grid/editor UI to it and exposing the `--sheet` face and `.ptable` auto-open. See [`ROADMAP.md`](../ROADMAP.md).
 
-- editable cell grid, clipboard ranges, row/column insert/delete/resize, multiple sheets
-- undo/redo for cell and range edits, copy/paste ranges
-- number/text/date cell formats and display alignment
-- formulas and recalculation (arithmetic, comparisons, cell references and ranges, `SUM`, `AVERAGE`, `MIN`, `MAX`, `COUNT`, `IF`)
-- own `.ptable` document format, then `.xlsx` import/export using the suite's from-scratch ZIP/DEFLATE and XML subset
+### Spreadsheet engine (implemented, UI wiring pending)
+
+The engine is a complete, UI-independent workbook model written from scratch:
+
+- **Workbook and sheets:** up to 12 sheets (1-based row/column limits 4,096 × 64; default sheet 100 × 26, default column width 90 px, row height 26 px), add/auto-name/rename/delete (not the last), active sheet, deep clone for undo snapshots, per-sheet column widths and row heights, and used-range/has-data helpers.
+- **Cells and formats:** sparse cells store raw input (plain value or `=formula`), computed display text, numeric value, result kind (empty/number/text/boolean/error) and per-cell format: General, Text, Number (fixed two decimals) and Date (ISO `YYYY-MM-DD`; dates parse/format as days since 1970-01-01, with `0` = `1970-01-01`). Long plain text is preserved in full for display; values referenced through formulas are bounded to 255 bytes.
+- **Formulas and recalculation:** arithmetic `+ - * / ^`, unary signs, parentheses, comparisons (`= <> < > <= >=`), string literals (doubled or backslash-escaped quotes), cell references (`A1`/`AB12`), ranges in function arguments (`A1:B3`), and case-insensitive functions `SUM`, `AVERAGE`/`AVG`, `MIN`, `MAX`, `COUNT`, `IF` (lazy branches). Errors propagate and render as `#DIV/0!`, `#VALUE!`, `#REF!`, `#NAME?` and `#CYCLE!`; recursive references detect cycles per recalculation pass. Recalculation evaluates all sheets and caches display values on cells.
+- **Row/column edits:** insert/delete row or column with matrix/cell movement; formulas in the edited sheet have cell references rewritten, ranges/endpoints adjusted, and references to a deleted row/column replaced with `#REF!` inside the formula. Resize helpers clamp column widths 30–400 px and row heights 18–160 px. (Absolute `$A$1` references, cross-sheet references and general range rewriting are not supported.)
+- **Clipboard ranges:** serialize a rectangular range to TSV using computed display values with quoting for tabs/newlines/quotes; parse TSV back (preserving blank rows and quoted fields), grow the sheet up to limits, and write raw values into the target cells. Clear and format rectangular ranges as well.
+- **Files:** a versioned length-prefixed own format `PTABLE 1` stores active sheet, sheet names, dimensions, column widths, row heights, and cells (raw bytes length-prefixed so tabs/newlines/quotes survive). CSV/TSV/DSV import loads all rows as data into Sheet1; saving to `.csv`/`.tsv`/`.tab`/`.psv`/`.scsv` exports the active sheet's displayed values with the corresponding delimiter. Saving to `.ptable` (or any other extension) writes the own format.
+- **Verification:** a 138-check engine suite (gcc `-Wall -Wextra`, ASan/UBSan and LeakSanitizer clean) covers workbook/sheet lifecycle, formats and dates, arithmetic/precedence/comparisons, all functions and ranges, lazy `IF`, error propagation, cycles and resolution, insert/delete row/column reference rewriting with `#REF!`, width/height clamps, range clear/format, TSV clipboard roundtrips with blank rows/quoting/growth, clone independence, `.ptable` roundtrips (multiple sheets, newlines, formats, sizes), CSV/TSV/PSV import/export, tiny-sheet delete refusal and corrupt/missing file errors. A 36-check native Windows (AndoC/BP) harness exercises the engine on `F:` paths with `PTABLE`/TSV/CSV roundtrips.
+
+Remaining spreadsheet UI/face work (next round): spreadsheet grid drawing/editing and keyboard model, toolbar (insert/delete row/column, formats, sheet add/rename/delete), formula bar, sheet tabs, range selection/drag and copy/paste wiring, column/row resize dragging, undo/redo snapshots, `--sheet`/`.ptable` launch integration, CLI options and docs/tests. Then `.xlsx` (OOXML) import/export using the suite's ZIP/DEFLATE + XML subset, followed by ODS only if worthwhile. No macros, pivot tables, cloud collaboration or internet.
 
 ## Building, layout and tests
 
@@ -168,6 +176,10 @@ tablepretty/
 │   ├── table.h/.c    table model, DSV parser/serializer, limits, numeric parse,
 │   │                 sort comparator, filter matching, unique/reorder/keep/delete/
 │   │                 join/paste-column transforms
+│   ├── sheet.h/.c    spreadsheet engine: workbooks/sheets, sparse cells, formats,
+│   │                 dates, formula parser/evaluator + recalculation, cycles,
+│   │                 row/column edits with ref rewriting, TSV range clipboard,
+│   │                 PTABLE 1 and CSV/TSV/PSV import/export
 │   ├── app.h/.c      app state, undo/redo snapshots, layout geometry, filter/sort
 │   │                 wiring, transforms, file open/save, clipboard, CLI/main
 │   └── draw.c        toolbar, filter bar, virtualized grid, scrollbars, Inspector
@@ -198,16 +210,19 @@ The test sources live outside the repo (in the suite's `paint-test/` scratch dir
 | :--- | :---: | :--- |
 | Table engine C test (gcc, `-Wall -Wextra`) | 65 | Pass |
 | Table engine under ASan/UBSan | 65 | Pass, no sanitizer findings |
-| Native Windows engine test (AndoC/BP, `F:` paths, file roundtrip) | 23 | Pass |
+| Native Windows table engine test (AndoC/BP, `F:` paths, file roundtrip) | 23 | Pass |
 | Synthetic X11 GUI flow (sort/undo/redo/filter/clipboard/copy/paste/join/Save As/TSV export/quit guard) | 20 | Pass |
 | Synthetic GUI unique-column + undo/restore | 3 | Pass |
 | Synthetic GUI keyboard navigation / column copy | 7 | Pass |
 | Synthetic GUI wheel + Shift+wheel / scrollbar | 4 | Pass |
 | All GUI suites against the built Linux ELF | 34 | Pass |
 | All four GUI suites under ASan/UBSan | 34 | Pass, no sanitizer findings |
-| Native CLI + render suite (options/errors, light/dark/min/empty/no-file/TSV/PSV/semicolon/BOM/quoted, run.ps1 wait, window launch) | 24 | Pass |
+| Spreadsheet engine C test (gcc, `-Wall -Wextra`) | 138 | Pass |
+| Spreadsheet engine under ASan/UBSan + LeakSanitizer | 138 | Pass, no findings/leaks |
+| Native Windows spreadsheet engine harness (AndoC/BP, `F:` paths) | 36 | Pass |
+| Native CLI + render suite (table mode) | 24 | Pass |
 
-The native binary is about 1.11 MB (`tablepretty.exe`); the Linux ELF is about 447 KB. The engine suite covers quoting/embedded newlines/escapes, BOM+CRLF+blank lines, ragged padding, empty/header-only/unterminated input, auto-detection, CSV/TSV serialization and file roundtrips, clone, numeric-aware stable sorting with blanks last, filter matching, whole-row and per-column Unique, Keep/Delete, inner Join (header matching, unique header names, no match, headerless), paste-column overwrite/append/tab handling, and filter matching. GUI tests use the shared synthetic X11 driver (libX11 `XSendEvent` under WSLg) and the Windows clipboard bridge, verifying real key/mouse/wheel paths, clipboard copy/paste, prompts and saved file bytes; the wheel scenario also exercises the shared `pui` wheel-state forwarding used by `Shift`+wheel column scrolling.
+The native binary is about 1.22 MB (`tablepretty.exe`, now also linking the spreadsheet engine); the Linux ELF is about 534 KB. The table engine suite covers quoting/embedded newlines/escapes, BOM+CRLF+blank lines, ragged padding, empty/header-only/unterminated input, auto-detection, CSV/TSV serialization and file roundtrips, clone, numeric-aware stable sorting with blanks last, filter matching, whole-row and per-column Unique, Keep/Delete, inner Join (header matching, unique header names, no match, headerless), paste-column overwrite/append/tab handling, and filter matching. The spreadsheet engine suite covers the workbook/formula/format/file model listed above; see the engine section for details. GUI tests use the shared synthetic X11 driver (libX11 `XSendEvent` under WSLg) and the Windows clipboard bridge, verifying real key/mouse/wheel paths, clipboard copy/paste, prompts and saved file bytes; the wheel scenario also exercises the shared `pui` wheel-state forwarding used by `Shift`+wheel column scrolling.
 
 ### License
 
