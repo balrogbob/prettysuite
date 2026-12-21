@@ -3078,6 +3078,7 @@ static void print_help(void) {
            "  --height N            Window height (default: 820)\n"
            "  --compile             Save and compile the file with AndoC on startup\n"
            "  --picker DIR          Open the file picker on DIR at startup\n"
+           "  --line N              Place the cursor on line N on startup (used by searchpretty)\n"
            "  --render OUT.png      Render offscreen to a PNG and exit (no X server needed)\n"
            "  --version             Print the version\n"
            "  --help                Show this help\n"
@@ -3098,6 +3099,7 @@ int main(int argc, char **argv) {
     const char *picker_dir = NULL;
     int width = 1180, height = 820, font_size = 14;
     int compile_on_start = 0;
+    int start_line = 0;
     const char *val = NULL;
 
     for (int i = 1; i < argc; i++) {
@@ -3120,12 +3122,23 @@ int main(int argc, char **argv) {
             if (parse_int_arg(val, &height) != 0) { fprintf(stderr, "editpretty: --height needs an integer (got %s)\n", val); return 2; }
         }
         else if (strcmp(arg, "--picker") == 0) { if (opt_value(argc, argv, &i, arg, &val)) return 2; picker_dir = val; }
+        else if (strcmp(arg, "--line") == 0) {
+            if (opt_value(argc, argv, &i, arg, &val)) return 2;
+            if (parse_int_arg(val, &start_line) != 0 || start_line < 1) {
+                fprintf(stderr, "editpretty: --line needs a positive line number (got %s)\n", val);
+                return 2;
+            }
+        }
         else if (arg[0] == '-' && arg[1] != '\0') { fprintf(stderr, "editpretty: unknown option %s (try --help)\n", arg); return 2; }
         else if (!file) file = arg;
         else { fprintf(stderr, "editpretty: only one input file is supported (got %s and %s)\n", file, arg); return 2; }
     }
     if (strcmp(theme_opt, "light") != 0 && strcmp(theme_opt, "dark") != 0) {
         fprintf(stderr, "editpretty: --theme must be 'light' or 'dark'\n");
+        return 2;
+    }
+    if (start_line > 0 && !file) {
+        fprintf(stderr, "editpretty: --line needs a file to open\n");
         return 2;
     }
     width = clampi(width, 460, 10000);
@@ -3156,6 +3169,22 @@ int main(int argc, char **argv) {
 
     if (file) {
         app_open_path(app, file);
+        if (start_line > 0 && app->ed.nlines > 0) {
+            int line = clampi(start_line - 1, 0, app->ed.nlines - 1);
+            if (app->preview) {
+                app->preview = 0;
+                preview_free(app);
+                app_update_geom(app);
+            }
+            app->ed.cursor = app->ed.anchor = editor_line_start(&app->ed, line);
+            app->ed.preferred_col = -1;
+            app->ed_scroll_x = 0.0f;
+            app_ensure_caret_visible(app);
+            app_reset_caret(app);
+            app_message(app, "Opened %s at line %d", app->ed.name, line + 1);
+            app_refresh_title(app);
+            app->dirty = 1;
+        }
     } else {
         app_message(app, "New file \xC2\xB7 Ctrl+O opens an existing file");
     }

@@ -2,9 +2,9 @@ prettysuite
 Copyright 2026 balrogbob
 
 This repository contains the mdpretty, editpretty, shrinkpretty,
-paintpretty, filepretty, diffpretty and hexpretty applications under the
-Apache License, Version 2.0 (see LICENSE), plus the following third-party and
-vendored components:
+paintpretty, filepretty, diffpretty, hexpretty and searchpretty applications
+under the Apache License, Version 2.0 (see LICENSE), plus the following
+third-party and vendored components:
 
 * shared/prettyui/third_party/stb_truetype.h, stb_image.h and
   stb_image_write.h: developed by Sean Barrett and the stb contributors,
@@ -39,6 +39,11 @@ vendored components:
 * hexpretty/src/app.c and draw.c implement the hex/ASCII viewer, byte-patch
   undo history, pattern/offset parsing, Inspector and annotation helpers in
   this repository under the Apache License, Version 2.0. No hex-editor or
+  GUI-toolkit library is linked.
+
+* searchpretty/src/search.c and app.c implement the text/glob/regex content
+  search engine, filters, folder walker and context preview in this repository
+  under the Apache License, Version 2.0. No grep, regex, indexing or
   GUI-toolkit library is linked.
 
 * vendor/andoc/: a pinned, unmodified Windows x86_64 build of AndoC 0.1.0

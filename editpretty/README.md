@@ -57,7 +57,10 @@ Offscreen rendering needs no display — useful for screenshots and docs:
 .\editpretty.exe --render out.png --compile examples\hello.c
 .\editpretty.exe --render preview.png docs\tour.md
 .\editpretty.exe --render picker.png --picker examples examples\hello.c
+.\editpretty.exe --render line.png --line 5 examples\hello.c
 ```
+
+`--line N` opens the file with the caret on line N (clamping to the last line), switching Markdown files to source view so the line is visible. searchpretty uses this for its **Open** action.
 
 On Linux/WSL, use `./editpretty` instead of `.\editpretty.exe`.
 

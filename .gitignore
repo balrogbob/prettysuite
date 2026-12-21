@@ -32,6 +32,10 @@
 /hexpretty/hexpretty.exe
 /hexpretty/build/
 /hexpretty/.sysroot/
+/searchpretty/searchpretty
+/searchpretty/searchpretty.exe
+/searchpretty/build/
+/searchpretty/.sysroot/
 
 # Demo / test artifacts
 /editpretty/examples/hello
