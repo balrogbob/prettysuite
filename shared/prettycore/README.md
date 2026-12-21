@@ -18,5 +18,5 @@ by prettysuite apps and by `prettyui` itself:
 
 Build the single unit `pc.c` with `-I shared/prettycore/src`. It depends only on
 libc/libm. `prettyui` uses it; apps that use `pui.c`/`pui_modal.c` must compile
-`pc.c` too (paintpretty, filepretty, diffpretty, hexpretty and searchpretty are
-the first apps that do).
+`pc.c` too (paintpretty, filepretty, diffpretty, hexpretty, searchpretty and
+dupretty are the first apps that do).

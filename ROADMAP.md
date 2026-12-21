@@ -91,9 +91,20 @@ work is marked done; everything else is backlog.
   build/render/window/error checks and Linux ELF build are recorded in
   `searchpretty/README.md`. An embedded project-search panel inside editpretty
   and replace-in-files remain backlog.
+- [x] **dupretty** — disk-usage explorer on the shared `pui` shell:
+  progressive unchanged-slice folder scanner with node/depth caps, usage tree
+  with deterministic size/rel ordering, squarified treemap (dominant folder
+  colours, labels, tooltips), two-ring anti-aliased sunburst rasterizer,
+  virtualized largest-file list, folder drill-down / Up, Inspector with
+  selected/folder/scan summaries and colour legend, explicit view switching,
+  and confirmed symlink-safe recursive delete with rescans. Engine/caps/delete
+  unit suites, native console harness, ASan/UBSan runs, synthetic-WSLg
+  flow/view/mouse/delete sessions, native build/render/window/error checks and
+  Linux ELF build are recorded in `dupretty/README.md`. Block-allocation
+  reporting, multi-select/trash and cross-app actions remain out of scope.
 - [x] **Vendored AndoC** — pinned 0.1.0 Windows build at `vendor/andoc/` with
   `PIN`, `LICENSE` and `SHA256SUMS`; includes BP (Balrog POSIX) and BX (Balrog
-  X). All eight apps build natively on Windows with `build.ps1` (no WSL or
+  X). All nine apps build natively on Windows with `build.ps1` (no WSL or
   external X server) and editpretty's Compile button builds Windows `.exe`s.
 
 ## Settled architecture decisions
@@ -123,9 +134,9 @@ Migration status:
   folders are removed) and updated both Windows and Linux build scripts;
   functional smoke tests pass.
 - [x] New apps consume `prettyui` from day one; **paintpretty**,
-  **filepretty**, **diffpretty**, **hexpretty** and **searchpretty** use
-  `pui`, `pui_modal`, `prettycore` and the shared module set (subsequent apps
-  follow the same recipe).
+  **filepretty**, **diffpretty**, **hexpretty**, **searchpretty** and
+  **dupretty** use `pui`, `pui_modal`, `prettycore` and the shared module set
+  (subsequent apps follow the same recipe).
 - [x] Duplicate `gfx.c`/`font.c` copies and diverging `x11.c` copies are gone;
   a CI/check step that rejects new duplicates is still open.
 - [x] Keep domain engines app-local (`md`/layout, editor/compiler, archive/deflate,
@@ -203,9 +214,10 @@ Migration status:
 
 A Windows-Paint-level paint program with RGBA transparency and animated GIF
 support, in the prettysuite style. Implemented and verified; see
-[`paintpretty/README.md`](paintpretty/README.md). Next up is **dupretty**
-(the remaining desktop utility below); filepretty, diffpretty, hexpretty and
-searchpretty shipped after paintpretty.
+[`paintpretty/README.md`](paintpretty/README.md). The desktop utility set is
+complete; next are **prettybox** and **tablepretty** (the next roadmap phase).
+filepretty, diffpretty, hexpretty, searchpretty and dupretty shipped after
+paintpretty.
 
 - [x] Shared `prettyui` shell; paintpretty is the first app built on `pui`
   (plus `pui_modal` and `prettycore`).
@@ -343,6 +355,37 @@ prettysuite style. Implemented and verified; see
   selections back), replace-in-files, background/cancellable search and
   persistent settings remain backlog.
 
+### dupretty (shipped)
+
+A disk-usage explorer with progressive scanning, treemap/sunburst/largest-file
+views, folder drill-down, an Inspector and safe confirmed delete, in the
+prettysuite style. Implemented and verified; see
+[`dupretty/README.md`](dupretty/README.md).
+
+- [x] Scanner/tree: progressive UI-tick scanner with queue + open-directory
+  state, live file/folder/entry counters, elapsed timing, symlink and
+  non-regular skipping, node/depth caps, reverse-pass aggregation, sorted
+  children/files arrays, logical sizes and deterministic ordering.
+- [x] Views: squarified treemap with dominant folder categories and labels;
+  anti-aliased two-ring sunburst rasterizer with centre medallion, labels and
+  arc outlines; virtualized largest-file list with size/path/share and
+  scroll; tooltips, selection/hover outlines, empty/partial/error states.
+- [x] Navigation/UI: click/double-click hit testing, keyboard selection/
+  drill/up/reveal, view switching (1/2/3/Tab/toolbar), path bar with summary,
+  Inspector (selected, folder/root, scan stats/skips, colour legend), folder
+  picker, F5/Ctrl+R rescan, wheel scrolling and clean quit.
+- [x] Safe delete: danger confirmation with item/size details, recursive
+  symlink-safe deletion through `lstat`/`unlink`/`rmdir`, refusal of root /
+  `.` / `..` / absolute paths, error reporting and rescan with preserved
+  folder; GUI-only.
+- [x] Tests: engine/caps/delete unit suites (plus ASan/UBSan), native console
+  harness on `F:` paths, synthetic-WSLg keyboard/view/mouse/delete/folder-
+  picker/wheel sessions, native build/render/window/error checks, ASan app
+  renders and Linux ELF build, all recorded in `dupretty/README.md`.
+- [ ] Allocated-block accounting (`du` blocks), volume/free-space list,
+  multi-select/batch actions, trash/undo, search/filter and cross-app
+  "open in" actions remain backlog/out of scope.
+
 ## Desktop utility apps
 
 Each item lists the GNU/Unix counterparts it replaces.
@@ -374,9 +417,12 @@ Each item lists the GNU/Unix counterparts it replaces.
   responsiveness, and open-in-editpretty at the matched line. Shipped (see
   *Recently shipped applications*); the editpretty-side project-search panel
   and replace-in-files remain backlog under the IDE section.
-- [ ] **dupretty** — `du`, `df`, `ls -S`: treemap/sunburst of disk usage,
-  largest-file list, folder drill-down, refresh, rescan, optional safe delete
-  with confirmation (delegated to filepretty's file-op rules).
+- [x] **dupretty** — `du`, `df`, `ls -S`: progressive folder scan with
+  logical sizes, treemap and two-ring sunburst views, largest-file list,
+  folder drill-down/back/reveal, Inspector with category legend, and
+  confirmed symlink-safe recursive delete with rescan. Shipped (see *Recently
+  shipped applications*); allocated-block/volume reporting, multi-select,
+  trash and cross-app actions remain backlog.
 - [ ] **tablepretty** (also the spreadsheet; see Office apps) — `sort`, `cut`,
   `join`, `paste`, `uniq`, `wc`, `column`, and CSV/TSV table work.
 - [ ] **sedpretty** — `sed`, `tr`, bulk-rename/replace: regex find and replace
@@ -537,16 +583,17 @@ APIs should be part of `prettyui` so all apps get them consistently.
 
 ## Suggested order
 
-1. **Foundation + paintpretty + filepretty + diffpretty + hexpretty +
-   searchpretty (done)**: shared `prettyui`/`prettycore` (low-level modules,
-   `pui` shell and modals), existing-app migration, **paintpretty**,
-   **filepretty**, **diffpretty**, **hexpretty** and **searchpretty** are
-   complete. Next: launch-grade test harness/config/recent helper and
-   high-DPI/damage-rectangle hooks in `prettyui`.
+1. **Foundation + desktop utilities (done)**: shared `prettyui`/`prettycore`
+   (low-level modules, `pui` shell and modals), existing-app migration,
+   **paintpretty**, **filepretty**, **diffpretty**, **hexpretty**,
+   **searchpretty** and **dupretty** are complete. Next: launch-grade test
+   harness/config/recent helper and high-DPI/damage-rectangle hooks in
+   `prettyui`.
 2. Unified conventions and test harness, shared config/recent files + "Open
    with…", start-menu/installer skeleton; finish high-DPI and partial redraws
    in `prettyui`.
-3. **dupretty**.
+3. **Desktop utility set complete** (hexpretty, searchpretty, dupretty);
+   remaining small-app phase starts with step 4.
 4. **prettybox** v1 (scripting utilities) and `tablepretty` (table mode).
 5. **tablepretty** spreadsheet mode; **sedpretty**, **logpretty**,
    **checksumpretty**, **toppretty**.
