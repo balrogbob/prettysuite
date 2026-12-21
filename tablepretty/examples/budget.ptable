@@ -1,0 +1,395 @@
+PTABLE 1
+active 0
+sheets 2
+sheet Budget
+dims 100 26
+col 0 130
+col 1 60
+col 2 90
+col 3 100
+col 4 190
+col 5 90
+col 6 90
+col 7 90
+col 8 90
+col 9 90
+col 10 90
+col 11 90
+col 12 90
+col 13 90
+col 14 90
+col 15 90
+col 16 90
+col 17 90
+col 18 90
+col 19 90
+col 20 90
+col 21 90
+col 22 90
+col 23 90
+col 24 90
+col 25 90
+row 0 30
+row 1 28
+row 2 28
+row 3 28
+row 4 28
+row 5 28
+row 6 28
+row 7 26
+row 8 26
+row 9 26
+row 10 26
+row 11 26
+row 12 26
+row 13 26
+row 14 26
+row 15 26
+row 16 26
+row 17 26
+row 18 26
+row 19 26
+row 20 26
+row 21 26
+row 22 26
+row 23 26
+row 24 26
+row 25 26
+row 26 26
+row 27 26
+row 28 26
+row 29 26
+row 30 26
+row 31 26
+row 32 26
+row 33 26
+row 34 26
+row 35 26
+row 36 26
+row 37 26
+row 38 26
+row 39 26
+row 40 26
+row 41 26
+row 42 26
+row 43 26
+row 44 26
+row 45 26
+row 46 26
+row 47 26
+row 48 26
+row 49 26
+row 50 26
+row 51 26
+row 52 26
+row 53 26
+row 54 26
+row 55 26
+row 56 26
+row 57 26
+row 58 26
+row 59 26
+row 60 26
+row 61 26
+row 62 26
+row 63 26
+row 64 26
+row 65 26
+row 66 26
+row 67 26
+row 68 26
+row 69 26
+row 70 26
+row 71 26
+row 72 26
+row 73 26
+row 74 26
+row 75 26
+row 76 26
+row 77 26
+row 78 26
+row 79 26
+row 80 26
+row 81 26
+row 82 26
+row 83 26
+row 84 26
+row 85 26
+row 86 26
+row 87 26
+row 88 26
+row 89 26
+row 90 26
+row 91 26
+row 92 26
+row 93 26
+row 94 26
+row 95 26
+row 96 26
+row 97 26
+row 98 26
+row 99 26
+cell 0 0 1 4
+Item
+cell 0 1 1 3
+Qty
+cell 0 2 1 4
+Unit
+cell 0 3 1 5
+Total
+cell 0 4 1 4
+Note
+cell 1 0 0 6
+Cables
+cell 1 1 0 1
+4
+cell 1 2 2 5
+12.50
+cell 1 3 2 6
+=B2*C2
+cell 1 4 0 14
+office refresh
+cell 2 0 0 8
+Adapters
+cell 2 1 0 1
+6
+cell 2 2 2 5
+18.00
+cell 2 3 2 6
+=B3*C3
+cell 2 4 0 5
+USB-C
+cell 3 0 0 6
+Labels
+cell 3 1 0 2
+10
+cell 3 2 2 4
+2.25
+cell 3 3 2 6
+=B4*C4
+cell 3 4 0 10
+asset tags
+cell 4 0 0 4
+Rack
+cell 4 1 0 1
+1
+cell 4 2 2 6
+240.00
+cell 4 3 2 6
+=B5*C5
+cell 4 4 0 13
+12U wall rack
+cell 5 0 0 5
+Tools
+cell 5 1 0 1
+2
+cell 5 2 2 5
+36.75
+cell 5 3 2 6
+=B6*C6
+cell 5 4 0 14
+crimp + tester
+cell 6 0 0 8
+Shipping
+cell 6 1 0 1
+1
+cell 6 2 2 5
+35.00
+cell 6 3 2 6
+=B7*C7
+cell 6 4 0 8
+next day
+cell 8 0 1 8
+Subtotal
+cell 8 3 2 11
+=SUM(D2:D7)
+cell 9 0 1 8
+Tax (8%)
+cell 9 3 2 8
+=D9*0.08
+cell 10 0 1 11
+Grand total
+cell 10 3 2 7
+=D9+D10
+cell 12 0 1 5
+Items
+cell 12 3 0 13
+=COUNT(B2:B7)
+cell 13 0 1 12
+Largest line
+cell 13 3 2 11
+=MAX(D2:D7)
+cell 14 0 1 12
+Average line
+cell 14 3 2 15
+=AVERAGE(D2:D7)
+cell 15 0 1 10
+Over $100?
+cell 15 3 0 23
+=IF(D11>100,"yes","no")
+endsheet
+sheet Rates
+dims 100 26
+col 0 140
+col 1 100
+col 2 90
+col 3 90
+col 4 90
+col 5 90
+col 6 90
+col 7 90
+col 8 90
+col 9 90
+col 10 90
+col 11 90
+col 12 90
+col 13 90
+col 14 90
+col 15 90
+col 16 90
+col 17 90
+col 18 90
+col 19 90
+col 20 90
+col 21 90
+col 22 90
+col 23 90
+col 24 90
+col 25 90
+row 0 30
+row 1 26
+row 2 26
+row 3 26
+row 4 26
+row 5 26
+row 6 26
+row 7 26
+row 8 26
+row 9 26
+row 10 26
+row 11 26
+row 12 26
+row 13 26
+row 14 26
+row 15 26
+row 16 26
+row 17 26
+row 18 26
+row 19 26
+row 20 26
+row 21 26
+row 22 26
+row 23 26
+row 24 26
+row 25 26
+row 26 26
+row 27 26
+row 28 26
+row 29 26
+row 30 26
+row 31 26
+row 32 26
+row 33 26
+row 34 26
+row 35 26
+row 36 26
+row 37 26
+row 38 26
+row 39 26
+row 40 26
+row 41 26
+row 42 26
+row 43 26
+row 44 26
+row 45 26
+row 46 26
+row 47 26
+row 48 26
+row 49 26
+row 50 26
+row 51 26
+row 52 26
+row 53 26
+row 54 26
+row 55 26
+row 56 26
+row 57 26
+row 58 26
+row 59 26
+row 60 26
+row 61 26
+row 62 26
+row 63 26
+row 64 26
+row 65 26
+row 66 26
+row 67 26
+row 68 26
+row 69 26
+row 70 26
+row 71 26
+row 72 26
+row 73 26
+row 74 26
+row 75 26
+row 76 26
+row 77 26
+row 78 26
+row 79 26
+row 80 26
+row 81 26
+row 82 26
+row 83 26
+row 84 26
+row 85 26
+row 86 26
+row 87 26
+row 88 26
+row 89 26
+row 90 26
+row 91 26
+row 92 26
+row 93 26
+row 94 26
+row 95 26
+row 96 26
+row 97 26
+row 98 26
+row 99 26
+cell 0 0 1 4
+Item
+cell 0 1 1 4
+Unit
+cell 1 0 0 6
+Cables
+cell 1 1 2 5
+12.50
+cell 2 0 0 8
+Adapters
+cell 2 1 2 5
+18.00
+cell 3 0 0 6
+Labels
+cell 3 1 2 4
+2.25
+cell 4 0 0 4
+Rack
+cell 4 1 2 6
+240.00
+cell 5 0 0 5
+Tools
+cell 5 1 2 5
+36.75
+cell 6 0 0 8
+Shipping
+cell 6 1 2 5
+35.00
+cell 8 0 1 7
+Updated
+cell 8 1 3 10
+2026-01-12
+cell 9 0 1 8
+Tax rate
+cell 9 1 0 2
+8%
+endsheet

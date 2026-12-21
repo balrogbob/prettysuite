@@ -82,6 +82,7 @@ typedef struct {
     PuiCloseFn on_close;       /* optional: return 1 to keep the window open */
     PuiButtonFn on_button;
     PuiCleanupFn on_cleanup;
+    int f2_edit;               /* 1: deliver F2 to on_key (theme toggle stays Ctrl+T/button) */
 } PuiSpec;
 
 struct PuiApp {

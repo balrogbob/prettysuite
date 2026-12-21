@@ -112,19 +112,29 @@ work is marked done; everything else is backlog.
   the same 426 under ASan/UBSan, and 165 native Windows console checks pass;
   strict gcc compile clean; Linux ELF via both build routes. See
   `prettybox/README.md`; v2 modes and alias-installer links remain backlog.
-- [x] **tablepretty (table mode)** — table viewer/transformer on the shared
-  `pui` shell: from-scratch DSV/CSV/TSV parser and serializer (RFC-4180
-  quoting, embedded delimiters/newlines, CRLF/BOM, ragged padding, caps),
-  virtualized grid with sticky header/row numbers and both scrollbars, live
-  filter/search with all-columns/this-column scope and match highlights,
-  numeric-aware stable sort (blanks last), column selection, Unique/Keep/Delete
-  column, Join with a second table on the selected column, copy cell/column,
-  paste column values, 24-snapshot undo/redo, Inspector and unsaved-change
-  guard. 65 engine checks (gcc + ASan/UBSan), 34 synthetic-WSLg GUI checks
-  (flow, unique, navigation, wheel also on the built Linux ELF and under
-  ASan/UBSan), 23 native engine checks and 24 native CLI/render/window checks
-  pass; native and Linux builds verified. Spreadsheet face, `.ptable` and
-  `.xlsx` remain next (see `tablepretty/README.md`).
+- [x] **tablepretty (table mode + spreadsheet face)** — on the shared `pui`
+  shell with table and spreadsheet faces: from-scratch DSV/CSV/TSV parser and
+  serializer (RFC-4180 quoting, embedded delimiters/newlines, CRLF/BOM, ragged
+  padding, caps); virtualized table grid with sticky header/row numbers and
+  scrollbars, live filter/search with column scope and highlights, numeric-aware
+  stable sort (blanks last), column selection, Unique/Keep/Delete column, Join,
+  copy cell/column, paste column, undo/redo, Inspector and dirty guard; **plus**
+  the spreadsheet face: workbook/sheets, sparse cells, General/Text/Number/Date
+  formats, formula parser/evaluator (`SUM`/`AVERAGE`/`AVG`/`MIN`/`MAX`/`COUNT`/
+  `IF`, arithmetic, comparisons, refs/ranges, error/cycle handling,
+  recalculation), editable variable-size grid, formula bar, inline edit buffer,
+  range selection (drag/Shift+arrows/headers), TSV range copy/paste/clear,
+  row/column insert/delete with reference rewriting, column/row resize dragging,
+  sheet tabs/add/rename/delete confirmation, 24-snapshot undo/redo, `.ptable`
+  own format and CSV/TSV/PSV import/export, `--sheet`/`--mode sheet`/`.ptable`
+  launch. Tests: 65-check table engine suite (gcc + ASan/UBSan), 34-check table
+  GUI suite (ELF + ASan/UBSan), 23-check native table engine harness, 24-check
+  native table CLI/render/window suite; 138-check spreadsheet engine suite
+  (gcc + ASan/UBSan + LeakSanitizer clean), 36-check native spreadsheet engine
+  harness, 34-check spreadsheet GUI flow (built Linux ELF and ASan/UBSan), and
+  20-check native spreadsheet CLI/render/window suite. Native and Linux builds
+  verified; screenshots in `tablepretty/docs/`. `.xlsx` remains the next
+  tablepretty item (see `tablepretty/README.md`).
 - [x] **Vendored AndoC** — pinned 0.1.0 Windows build at `vendor/andoc/` with
   `PIN`, `LICENSE` and `SHA256SUMS`; includes BP (Balrog POSIX) and BX (Balrog
   X). All eleven projects build natively on Windows with `build.ps1` (no WSL
@@ -241,8 +251,9 @@ Migration status:
 A Windows-Paint-level paint program with RGBA transparency and animated GIF
 support, in the prettysuite style. Implemented and verified; see
 [`paintpretty/README.md`](paintpretty/README.md). The desktop utility set is
-complete; **prettybox v1** (multi-call CLI toolbox) and **tablepretty table
-mode** have shipped since, and next are the tablepretty spreadsheet face and
+complete; **prettybox v1** (multi-call CLI toolbox) and both faces of
+**tablepretty** (table mode and spreadsheet workbook) have shipped since, and
+next are `.xlsx`, `sedpretty`, `logpretty`, `checksumpretty`, `toppretty` and
 the remaining small apps. filepretty, diffpretty, hexpretty, searchpretty,
 dupretty, prettybox and tablepretty shipped after paintpretty.
 
@@ -447,13 +458,13 @@ verified; see [`prettybox/README.md`](prettybox/README.md).
 - [x] Not a shell: multi-call tool only; `/bin/sh` remains an OS/WSL
   dependency, and no applet invokes a shell for its behaviour.
 
-### tablepretty (table mode shipped; spreadsheet engine in place)
+### tablepretty (table mode + spreadsheet face shipped)
 
-The table face of the tablepretty + spreadsheet app: a CSV/TSV/DSV viewer and
-transformer in the prettysuite style. Implemented and verified; see
-[`tablepretty/README.md`](tablepretty/README.md). The spreadsheet engine is now
-also implemented and compiled into both builds; its UI face is next and remains
-open under **Office apps**.
+One app with two faces: the table viewer/transformer and the spreadsheet
+workbook, both in the prettysuite style. Implemented and verified; see
+[`tablepretty/README.md`](tablepretty/README.md). The only remaining
+tablepretty roadmap item is `.xlsx` (OOXML) import/export; ODS later only if
+worthwhile.
 
 - [x] DSV/CSV/TSV import/export written from scratch: RFC-4180 quoting and
   escaped quotes, embedded delimiters/newlines, CRLF/LF/CR, UTF-8 BOM,
@@ -505,17 +516,31 @@ open under **Office apps**.
   plus CSV/TSV/PSV/DSV import and active-sheet export.
 - [x] Spreadsheet engine verification: 138-check C suite (gcc clean under
   `-Wall -Wextra`, ASan/UBSan + LeakSanitizer clean) and a 36-check native
-  Windows AndoC/BP harness on `F:` paths; engine linked into native
-  `tablepretty.exe` (about 1.22 MB) and the Linux ELF (about 534 KB).
-- [ ] Spreadsheet face UI (next): editable virtualized grid with variable
-  column widths/row heights, cell edit buffer/formula bar, keyboard navigation
-  and range selection (Shift+arrows, drag, row/column headers), range copy/paste
-  and Delete, toolbar insert/delete row/column, format buttons, sheet tabs with
-  add/rename/delete confirmation, column/row resize dragging, 24-snapshot undo/
-  redo and dirty guard, `--sheet` / `.ptable` launch integration, README/screens
-  and GUI tests.
+  Windows AndoC/BP harness on `F:` paths.
+- [x] Spreadsheet face UI (`src/sheetapp.h/.c`, `src/sheetdraw.c`): editable
+  variable-size virtualized grid (column widths 30–400 px, row heights
+  18–160 px), cell edit buffer with UTF-8 insert/delete/cursor keys, F2 /
+  double-click / formula-bar editing, formula bar with range reference and
+  horizontal cursor scrolling, range selection via click-drag and Shift+arrows
+  and row/column headers, TSV range copy/paste/clear, toolbar (+Row/-Row/+Col/
+  -Col, Gen/Text/Num/Date with uniform-format active state, +Sheet/Rename/
+  Del Sheet), sheet tabs with click switching and delete confirmation when
+  data exists, column/row separator drag resizing, wheel/scrollbar scrolling,
+  Ctrl+PageUp/PageDown sheet switching, Ctrl+Home/Ctrl+End, 24-snapshot
+  workbook undo/redo with action names and dirty `*` guard, `--sheet` /
+  `--mode sheet` / `.ptable` auto-detection, `--sheet --help`, sheet CLI and
+  `run.ps1 -Sheet`; shared `PuiSpec.f2_edit` flag keeps F2 for editing here
+  while other apps keep F2 theme toggling (`Ctrl+T` still toggles theme).
+- [x] Spreadsheet UI verification: 34-check synthetic-WSLg GUI flow passing on
+  the built Linux ELF and under ASan/UBSan (typing/formulas/recalc, F2 edit,
+  formula-bar click edit, undo/redo, Number/Date formats, row/column insert
+  with reference shifts, add/switch/rename/delete-confirm/undo sheets, TSV
+  range clipboard, Delete/undo, column and row resize drag, Ctrl+End, dirty
+  quit guard), 20-check native CLI/render/window suite, plus table-mode
+  regression suites (34 GUI, 24 native CLI). Native `tablepretty.exe` is about
+  1.30 MB and the Linux ELF about 613 KB; screenshots in `tablepretty/docs/`.
 - [ ] `.xlsx` (OOXML) read/write using the suite's ZIP/DEFLATE + XML subset
-  (and ODS later only if worthwhile) after the spreadsheet UI lands.
+  (and ODS later only if worthwhile) — the remaining tablepretty item.
 - [ ] Minor table-mode follow-ups from the README limits: typed column format
   display/alignment (number right-alignment), saved sort/filter presets,
   range selection, export-visible-rows option, larger undo budgets for small
@@ -626,18 +651,17 @@ roadmap scope.
   - [x] Table mode: sort/filter/search, column selection, CSV/TSV/DSV import
     and export, `cut`/`join`/`paste`/`uniq`/`column`-style transformations
     (Keep/Delete column, Join, Copy/Paste column, Unique), undo/redo and
-    Inspector. Shipped (see *Recently shipped applications* and
+    Inspector. Shipped.
+  - [x] Spreadsheet mode: editable multi-sheet workbook grid with variable
+    column/row sizes, formula bar, cell editing, formats, formulas and
+    recalculation, row/column insert/delete with reference rewriting, TSV range
+    clipboard, sheet tabs, resize dragging, 24-snapshot undo/redo, dirty guard,
+    `.ptable` own format and CSV/TSV/PSV import/export, `--sheet`/`.ptable`
+    launch. Shipped (see *Recently shipped applications* and
     `tablepretty/README.md`).
-  - [ ] Spreadsheet mode: the engine is implemented and verified (editable
-    workbook model, dense/sparse cells, formats, formulas/recalc, row/column
-    editing with reference rewriting, TSV ranges, `PTABLE 1`, CSV/TSV import/
-    export — see *Recently shipped applications*). Remaining: the spreadsheet
-    UI face (editable variable-size grid, formula bar, range selection/clipboard
-    wiring, toolbar insert/delete/format/sheet actions, sheet tabs, resize
-    dragging, undo/redo snapshots, dirty guard, `--sheet`/`.ptable` launch) and
-    `.xlsx` (OOXML) read/write using shrinkpretty's ZIP/DEFLATE + XML subset.
-    ODS later if worthwhile. No macros, pivot tables, cloud collaboration or
-    internet.
+  - [ ] `.xlsx` (OOXML) read/write using shrinkpretty's ZIP/DEFLATE + XML
+    subset; ODS later if worthwhile. No macros, pivot tables, cloud
+    collaboration or internet.
 - [ ] **docpretty** — a small word processor: rich-text/Markdown-style
   documents, headings, lists, tables, images, bold/italic, undo/redo, print/
   export (HTML/Markdown first), simple `.docx` import/export later if the XML
@@ -743,11 +767,11 @@ APIs should be part of `prettyui` so all apps get them consistently.
    in `prettyui`.
 3. **Desktop utility set complete** (hexpretty, searchpretty, dupretty);
    remaining small-app phase starts with step 4.
-4. **prettybox v1** (scripting utilities, shipped) and **tablepretty** (table
-   mode shipped; spreadsheet engine shipped) are complete; next is the
-   tablepretty spreadsheet UI face.
-5. **tablepretty** spreadsheet mode; **sedpretty**, **logpretty**,
-   **checksumpretty**, **toppretty**; prettybox v2 CLI filter modes.
+4. **prettybox v1** (scripting utilities, shipped) and **tablepretty** (both
+   table mode and spreadsheet face, shipped) are complete; next are `.xlsx`,
+   `sedpretty`, `logpretty`, `checksumpretty`, `toppretty` and prettybox v2.
+5. **tablepretty `.xlsx`**, **sedpretty**, **logpretty**, **checksumpretty**,
+   **toppretty**; prettybox v2 CLI filter modes.
 6. **docpretty**, **slidepretty**, **editpretty** IDE integrations,
    **prettyhub**, full pretty-only install profile.
 7. **jsonpretty**, **bcpretty/unitspretty**, **datepretty/calpretty**,

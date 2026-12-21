@@ -26,9 +26,10 @@ static int point_in(float x, float y, PuiRect r)
     return r.w > 0.0f && r.h > 0.0f && x >= r.x && y >= r.y && x < r.x + r.w && y < r.y + r.h;
 }
 
-static int key_is_theme_toggle(unsigned int ks, unsigned int state)
+static int key_is_theme_toggle(const PuiApp *a, unsigned int ks, unsigned int state)
 {
-    return ks == KS_F2 || ((state & 4u) && (ks == 't' || ks == 'T'));
+    if ((state & 4u) && (ks == 't' || ks == 'T')) return 1;
+    return !(a && a->spec.f2_edit) && ks == KS_F2;
 }
 
 uint32_t pui_color_ok(const Theme *th)
@@ -702,7 +703,7 @@ static void handle_key(PuiApp *a, unsigned int keysym, unsigned int state)
         pui_modal_key(a, keysym, state);
         return;
     }
-    if (key_is_theme_toggle(keysym, state)) {
+    if (key_is_theme_toggle(a, keysym, state)) {
         pui_toggle_theme(a);
         return;
     }

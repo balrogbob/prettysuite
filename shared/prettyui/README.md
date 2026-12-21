@@ -56,7 +56,9 @@ pui_app_shutdown(&app);
 The shell draws the background (cached per size/theme), calls `on_draw` for the
 content area (`content_x/y/w/h`), then paints the top bar (brand tile, chip,
 buttons, hideable keyboard pills, theme toggle) and status bar. `F2` / `Ctrl+T`
-and the theme button toggle light/dark palettes.
+and the theme button toggle light/dark palettes. Set `spec.f2_edit = 1` to keep
+`F2` for the app's `on_key` (tablepretty's spreadsheet face uses it for cell
+editing); `Ctrl+T` and the theme button still toggle the theme.
 
 ### Modals
 

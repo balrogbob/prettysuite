@@ -61,7 +61,7 @@ if command -v "$ANDOC" >/dev/null 2>&1; then
     if [ -n "$SYSROOT" ]; then
         sysroot_flag=("--sysroot=$SYSROOT")
     fi
-    units=(table sheet draw app)
+    units=(table sheet sheetapp sheetdraw draw app)
     shared_units=(font gfx x11 pui pui_modal)
     objs=()
     for u in "${units[@]}"; do

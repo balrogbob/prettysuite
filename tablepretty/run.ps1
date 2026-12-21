@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 balrogbob
 param(
-    [string]$File = 'examples\sample.csv',
+    [string]$File = '',
+    [switch]$Sheet,
     [ValidateSet('light', 'dark')]
     [string]$Theme = 'light',
     [string]$Render = '',
@@ -15,9 +16,13 @@ param(
 )
 
 # run.ps1 - launch tablepretty. Native Windows uses tablepretty.exe (build
-# with build.ps1). -Wsl keeps the WSLg launch of the Linux ELF.
+# with build.ps1). -Sheet launches the spreadsheet face; -Wsl keeps the WSLg
+# launch of the Linux ELF.
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $MyInvocation.MyCommand.Path
+if (-not $File) {
+    if ($Sheet) { $File = 'examples\budget.ptable' } else { $File = 'examples\sample.csv' }
+}
 
 function Resolve-FromRoot([string]$p) {
     if (-not $p) { return '' }
@@ -31,9 +36,13 @@ if (-not $Wsl) {
         Write-Error "tablepretty.exe is not built yet - run .\build.ps1 first (or use -Wsl after build.ps1 -Target linux)."
         exit 1
     }
-    $argList = @('--theme', $Theme, '--width', "$Width", '--height', "$Height")
-    if ($Delimiter) { $argList += @('--delimiter', $Delimiter) }
-    if ($NoHeader) { $argList += '--no-header' }
+    $argList = @()
+    if ($Sheet) { $argList += '--sheet' }
+    $argList += @('--theme', $Theme, '--width', "$Width", '--height', "$Height")
+    if (-not $Sheet) {
+        if ($Delimiter) { $argList += @('--delimiter', $Delimiter) }
+        if ($NoHeader) { $argList += '--no-header' }
+    }
     if ($Render) { $argList += @('--render', (Resolve-FromRoot $Render)) }
     if ($File) { $argList += (Resolve-FromRoot $File) }
     function Quote-Arg([string]$s) {
@@ -65,9 +74,13 @@ function Convert-ToUnixFile([string]$s) {
 function Bash-Quote([string]$s) {
     return "'" + ($s.Replace("'", "'\''")) + "'"
 }
-$opts = @('--theme', $Theme, '--width', "$Width", '--height', "$Height")
-if ($Delimiter) { $opts += @('--delimiter', $Delimiter) }
-if ($NoHeader) { $opts += '--no-header' }
+$opts = @()
+if ($Sheet) { $opts += '--sheet' }
+$opts += @('--theme', $Theme, '--width', "$Width", '--height', "$Height")
+if (-not $Sheet) {
+    if ($Delimiter) { $opts += @('--delimiter', $Delimiter) }
+    if ($NoHeader) { $opts += '--no-header' }
+}
 if ($Render) { $opts += @('--render', (Convert-ToUnixFile $Render)) }
 if ($File) { $opts += (Convert-ToUnixFile $File) }
 $cmd = "cd $(Bash-Quote $rootUnix) && if [ ! -x ./tablepretty ]; then echo 'tablepretty not built for Linux yet - run .\build.ps1 -Target linux first' >&2; exit 1; fi; exec ./tablepretty"

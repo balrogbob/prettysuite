@@ -3,6 +3,7 @@
 /* app.c - tablepretty table mode: model state, layout, sort/filter/transforms, undo, file I/O. */
 #define _GNU_SOURCE
 #include "app.h"
+#include "sheetapp.h"
 #include "pc.h"
 
 #include <ctype.h>
@@ -1501,8 +1502,12 @@ static void print_help(void)
 "\n"
 "Usage:\n"
 "  tablepretty [options] [table.csv|table.tsv|...]\n"
+"  tablepretty --sheet [options] [workbook.ptable|data.csv|...]\n"
+"  tablepretty [options] workbook.ptable        (the .ptable extension selects the sheet face)\n"
 "\n"
 "With no file an empty table opens; Ctrl+O opens a CSV, TSV or delimited text file.\n"
+"The spreadsheet face is selected with --sheet, --mode sheet, or a .ptable file;\n"
+"run 'tablepretty --sheet --help' for its options and keys.\n"
 "\n"
 "Options:\n"
 "  --delimiter CHAR|NAME   Import delimiter: single char, tab, comma, pipe, semicolon, space\n"
@@ -1549,6 +1554,9 @@ static void print_help(void)
 
 int main(int argc, char **argv)
 {
+    /* The spreadsheet face shares this executable: --sheet (or --mode sheet),
+     * or a positional .ptable file, selects sheetapp/sheetdraw. */
+    if (sheet_args_requested(argc, argv)) return sheet_cli_main(argc, argv);
     const char *file_arg = NULL;
     const char *theme_arg = "light";
     const char *render_out = NULL;
