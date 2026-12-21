@@ -34,7 +34,7 @@
 - **Binary files.** Text files up to 8 MB are loaded and compared; NUL/control-byte scanning marks binary files, which are summarized as identical or differing with the first differing byte offset and byte counts. Binary merging is refused (the message says so).
 - **CRLF normalisation.** Text files have `\r\n` and lone `\r` normalised to `\n` before line splitting; line-ending-only differences are therefore not shown. Saving a merged file writes LF-normalised text.
 - **Shared shell and themes.** `pui` supplies the brand bar, status bar, light/dark themes (`F2`, `Ctrl+T`, moon/sun), file pickers, folder pickers and confirmation modals. Topbar: **Open left**, **Open right**, **Save**.
-- **Tiny stack.** Only `libc` and `libm` are linked. No diff library, GUI toolkit, `libX11`, zlib or archive library is used.
+- **Tiny stack.** Only `libc` and `libm` are linked. No diff library, GUI toolkit, `libX11`, zlib or archive library is used. The original line-diff/merge engine in `src/diff.c` is UI-independent and is reused by prettybox's v2 `diff` applet.
 
 ## Quick start
 

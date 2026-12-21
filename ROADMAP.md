@@ -109,12 +109,14 @@ work is marked done; everything else is backlog.
   (text/stream filters, field/sort/join/relational tools, test/[, expr, path
   canonicalization, env/system helpers, base32/base64, MD5/SHA-1/SHA-256/
   SHA-512, od/hexdump/xxd, and chmod/chown/mkdir/rm/cp/mv/ln), plus `cat`
-  and the v2 `grep`/`find`/`xargs` subset (53 modes total; regex/glob from
-  searchpretty's original engine). 426 Linux checks plus a 57-check
-  grep/find/xargs suite, the same under ASan/UBSan, 165 native Windows console
-  checks plus 25 native grep/find/xargs checks pass; strict gcc compile clean;
-  Linux ELF via both build routes. See `prettybox/README.md`; remaining v2
-  modes and alias-installer links stay backlog.
+  and the v2 `grep`/`find`/`xargs` and `cmp`/`diff`/`stat`/`du` subsets (57
+  modes total; regex/glob from searchpretty's original engine, line diff from
+  diffpretty's engine). 426 Linux checks plus 57-check grep/find/xargs and
+  52-check cmp/diff/stat/du suites, the same under ASan/UBSan, 165 native
+  Windows console checks plus 25 native search and 27 native v2fs checks pass;
+  strict gcc compile clean; Linux ELF via both build routes. See
+  `prettybox/README.md`; remaining v2 modes and alias-installer links stay
+  backlog.
 - [x] **tablepretty (table mode + spreadsheet face + `.xlsx`)** — table
   viewer/transformer and spreadsheet workbook with OOXML import/export; both
   faces and `.xlsx` shipped and verified (see *Recently shipped applications*
@@ -484,11 +486,11 @@ prettysuite style. Implemented and verified; see
   multi-select/batch actions, trash/undo, search/filter and cross-app
   "open in" actions remain backlog/out of scope.
 
-### prettybox (v1 + v2 grep/find/xargs shipped)
+### prettybox (v1 + v2 search/comparison subset shipped)
 
 A BusyBox-style multi-call CLI executable in pure C for scripting and
 pretty-only installs: one native Windows console binary (BP only, no BX/GUI)
-or Linux ELF, with 53 applet modes and alias dispatch. Implemented and
+or Linux ELF, with 57 applet modes and alias dispatch. Implemented and
 verified; see [`prettybox/README.md`](prettybox/README.md).
 
 - [x] Dispatch: `prettybox MODE`, `--mode/-m MODE`, `argv[0]` aliases (`wc`,
@@ -509,21 +511,32 @@ verified; see [`prettybox/README.md`](prettybox/README.md).
   batching, `posix_spawnp` with 123/124/125/126/127 exit mapping). Added to
   `pb_main.c`, `pb.h`, new `pb_search.c`; prettybox builds now also compile
   `../searchpretty/src/search.c`.
+- [x] v2 comparison/disk subset: `cmp` (byte compare, `-l` width-aligned octal
+  listing, `-s`, `-i`/positional skips, EOF handling, first difference
+  byte/line), `diff` (normal/unified `-u`/`-U N` output, binary detection,
+  `-q`, `-w`/`-b`, no-newline markers; reuses diffpretty's `diff.c` engine;
+  directories remain unsupported), `stat` (`-L`, `-c`/`--printf` with
+  `%n/%N/%s/%b/%B/%f/%a/%A/%u/%U/%g/%G/%h/%F/%y/%Y/%x/%X/%z/%Z/%d/%D/%i`,
+  mode strings, link targets) and `du` (`-a/-s/-h/-b/-k/-c/-d N`,
+  symlink-safe sorted post-order walk, apparent-size directory rule matching
+  GNU). Added in new `pb_v2fs.c`; prettybox builds also compile
+  `../diffpretty/src/diff.c`.
 - [x] Tests: 426 checks against the system coreutils implementation (uutils
   0.10.0, GNU-compatible CLI), util-linux xxd/hexdump and Python hashlib/
   codecs; same 426 under ASan/UBSan; 57-check grep/find/xargs suite compared
-  with GNU grep/find/xargs (passing under gcc and ASan/UBSan); 165 native
+  with GNU grep/find/xargs and 52-check cmp/diff/stat/du suite compared with
+  GNU cmp/diff/stat/du (both passing under gcc and ASan/UBSan); 165 native
   Windows console checks (including stdin parity with the Linux build, aliases,
   `F:` path drive canonicalization, hashes/check mode, dumps, file ops and
-  system tools) plus 25 native grep/find/xargs checks; strict gcc compile
-  clean; Linux ELF via `build.ps1 -Target linux` and `build.sh`; no
-  GPL/third-party utility dependency (only shared prettycore pc.c,
-  searchpretty search.c + libc/libm + BP). Native `prettybox.exe` about
-  754 KB; Linux ELF about 426 KB.
-- [ ] v2 modes still backlog: sed, awk (practical subset first), diff/cmp,
-  tar/gzip/zip (sharing shrinkpretty's archive engine where worthwhile),
-  stat, du, df; prefer shared domain engines. Also `find -exec/-delete`,
-  `xargs -L/-P/-d`, and grep context/binary-file options.
+  system tools) plus 25 native grep/find/xargs and 27 native cmp/diff/stat/du
+  checks; strict gcc compile clean; Linux ELF via `build.ps1 -Target linux`
+  and `build.sh`; no GPL/third-party utility dependency (only shared
+  prettycore pc.c, searchpretty search.c, diffpretty diff.c + libc/libm + BP).
+  Native `prettybox.exe` about 799 KB; Linux ELF about 480 KB.
+- [ ] v2 modes still backlog: sed, awk (practical subset first), tar/gzip/zip
+  (sharing shrinkpretty's archive engine where worthwhile), df; prefer shared
+  domain engines. Also `find -exec/-delete`, `xargs -L/-P/-d`, recursive
+  `diff -r`, `stat -f`, and grep context/binary-file options.
 - [ ] Installer/profile alias symlinks/wrappers for a pretty-only PATH (suite
   installer milestone); natural-language/relative `date` phrases, regex
   `expr :`, `tail -f`, `sort -m/-z`, `cp` ownership/xattrs and other options
@@ -1264,13 +1277,14 @@ roadmap scope.
   `cut`, `tr`, `sort`, `uniq`, `paste`, `join`, `comm`, `base64`, `base32`,
   `md5sum`, `sha1sum`, `sha256sum`, `sha512sum`, `od`, `hexdump`/`xxd`-style
   output, and `chmod`/`chown`/`mkdir`/`rm`/`cp`/`mv`/`ln` for scripting.
-- [x] v2 search/scripting subset for scripting-heavy filters: `grep`, `find`
-  and `xargs` shipped with practical options and tests (see *Recently shipped
-  applications* and `prettybox/README.md`).
+- [x] v2 search and comparison/disk subsets for scripting-heavy filters:
+  `grep`, `find`, `xargs`, `cmp`, `diff`, `stat`, `du` shipped with practical
+  options and tests (see *Recently shipped applications* and
+  `prettybox/README.md`).
 - [ ] Remaining v2 modes for scripting-heavy filters: `sed`, `awk` (practical
-  subset), `diff`/`cmp`, `tar`/`gzip`/`zip` (the archive engine can be shared
-  with shrinkpretty), plus `stat`, `du`, `df` where useful. Prefer sharing
-  domain engines over reimplementing.
+  subset), `tar`/`gzip`/`zip` (the archive engine can be shared with
+  shrinkpretty), plus `df` where useful; prefer sharing domain engines over
+  reimplementing.
 - [ ] Installer can create alias symlinks in a private Pretty Suite `PATH` and
   optionally wrapper names, so a pretty-only environment can use either
   `prettybox <mode>` or direct utility names.

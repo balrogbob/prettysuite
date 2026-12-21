@@ -30,6 +30,7 @@ $outExe = Join-Path $root "$app.exe"
 $outLinux = Join-Path $root $app
 $pcSrc = Join-Path $root '..\shared\prettycore\src'
 $searchSrc = Join-Path $root '..\searchpretty\src'
+$diffSrc = Join-Path $root '..\diffpretty\src'
 
 if (-not $Andoc) {
     foreach ($name in @('PRETTY_ANDOC', 'ANDOC', 'PRETTYBOX_ANDOC')) {
@@ -79,13 +80,14 @@ if ($Target -eq 'windows') {
         ForEach-Object { $_.FullName })
     $sources += Join-Path $pcSrc 'pc.c'
     $sources += Join-Path $searchSrc 'search.c'
+    $sources += Join-Path $diffSrc 'diff.c'
     if ($sources.Count -eq 0) {
         Write-Host "error: no C sources found in $src" -ForegroundColor Red
         exit 1
     }
     Write-Host ("[andoc] x86_64-windows-posix -> $app.exe ({0} sources, console subsystem)" -f $sources.Count)
     $a = @('--target=x86_64-windows-posix', '-O2', '-std=c11')
-    $a += @('-I', $src, '-I', $searchSrc, '-I', $pcSrc)
+    $a += @('-I', $src, '-I', $searchSrc, '-I', $diffSrc, '-I', $pcSrc)
     $a += $sources
     $a += @('-o', $outExe, '-lm')
     & $Andoc @a
@@ -161,12 +163,13 @@ New-Item -ItemType Directory -Force -Path $build | Out-Null
 $units = @(Get-ChildItem -LiteralPath $src -Filter *.c | Sort-Object Name |
     ForEach-Object { @{ Name = $_.BaseName; File = $_.FullName; From = 'src' } })
 $units += @{ Name = 'search'; File = (Join-Path $searchSrc 'search.c'); From = 'searchpretty/src' }
+$units += @{ Name = 'diff'; File = (Join-Path $diffSrc 'diff.c'); From = 'diffpretty/src' }
 $units += @{ Name = 'pc'; File = (Join-Path $pcSrc 'pc.c'); From = 'shared/prettycore/src' }
 $objects = @()
 foreach ($u in $units) {
     $objFile = Join-Path $build "$($u.Name).o"
     Write-Host ("[andoc] {0}/{1}.c -> build/{1}.o" -f $u.From, $u.Name)
-    & $Andoc -O2 -std=c11 -I $src -I $searchSrc -I $pcSrc "--sysroot=$Sysroot" -c $u.File -o $objFile
+    & $Andoc -O2 -std=c11 -I $src -I $searchSrc -I $diffSrc -I $pcSrc "--sysroot=$Sysroot" -c $u.File -o $objFile
     if ($LASTEXITCODE -ne 0) { Write-Host "error: compile failed: $($u.Name).c" -ForegroundColor Red; exit 1 }
     $objects += $objFile
 }
@@ -185,4 +188,5 @@ if ($LASTEXITCODE -ne 0) { Write-Host 'error: link failed' -ForegroundColor Red;
 $size = (Get-Item -LiteralPath $outLinux).Length
 Write-Host ("[ok] {0} ({1:N0} bytes)" -f $outLinux, $size)
 Write-Host '     Launch it with:  wsl -d Ubuntu ./prettybox   (or inside WSL: ./run.sh)'
+
 
