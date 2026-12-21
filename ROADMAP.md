@@ -45,9 +45,17 @@ work is marked done; everything else is backlog.
 - [x] **shrinkpretty** — archive manager: browse/preview/extract ZIP, TAR,
   TAR.GZ/TGZ and GZIP; extract marked entries; create ZIP, TAR and TAR.GZ;
   from-scratch DEFLATE, gzip, CRC-32, ZIP and TAR engines; CLI modes.
+- [x] **paintpretty** — paint program on the shared `pui` shell: RGBA
+  transparency/checkerboard, pencil/brush/eraser/fill/eyedropper, line/rect/
+  ellipse/text, rectangular selection with move/copy/cut/delete/paste, crop,
+  flip/rotate/resize with aspect option, undo/redo, PNG save (RGBA or flattened)
+  and a from-scratch animated GIF codec with frame add/duplicate/delete/reorder,
+  delays, loop count, playback, onion skin and exact PNG/GIF import. Unit codec/
+  document/pixel tests, synthetic-WSLg GUI runs, ASan/UBSan passes and native
+  Windows builds/renders are recorded in `paintpretty/README.md`.
 - [x] **Vendored AndoC** — pinned 0.1.0 Windows build at `vendor/andoc/` with
   `PIN`, `LICENSE` and `SHA256SUMS`; includes BP (Balrog POSIX) and BX (Balrog
-  X). All three apps build natively on Windows with `build.ps1` (no WSL or
+  X). All four apps build natively on Windows with `build.ps1` (no WSL or
   external X server) and editpretty's Compile button builds Windows `.exe`s.
 
 ## Settled architecture decisions
@@ -76,11 +84,14 @@ Migration status:
   modules (their duplicate `font/gfx/x11/theme` sources and app `third_party/`
   folders are removed) and updated both Windows and Linux build scripts;
   functional smoke tests pass.
-- [ ] New apps (paintpretty onward) consume `prettyui` from day one.
+- [x] New apps consume `prettyui` from day one; **paintpretty** uses `pui`,
+  `pui_modal`, `prettycore` and the shared module set (subsequent apps follow
+  the same recipe).
 - [x] Duplicate `gfx.c`/`font.c` copies and diverging `x11.c` copies are gone;
   a CI/check step that rejects new duplicates is still open.
-- [ ] Keep domain engines app-local (`md`/layout, editor/compiler, archive/deflate,
-  paint canvas/GIF) so they can also be reused headlessly.
+- [x] Keep domain engines app-local (`md`/layout, editor/compiler, archive/deflate,
+  paint canvas/GIF in `paintpretty/src/gif.c`, `paintdoc.c`, `paintops.c`) so
+  they can be reused headlessly or by future apps.
 - [ ] High-DPI scaling and rectangle-based presentation (see *Cross-cutting UX,
   performance and accessibility*) still need to be added to `prettyui`.
 
@@ -123,9 +134,10 @@ Migration status:
 - [ ] One keyboard convention: `Ctrl+O/N/S/Q`, `F2` theme, `F8` output drawer,
   `Esc` dismiss/clear, arrows/PageUp/PageDown/Home/End navigation, consistent
   marks/checkbox behaviour.
-- [ ] One project layout per app (`src/`, `third_party/`, `docs/`, `examples/`,
-  `build.ps1`, `build.sh`, `run.ps1`, `run.sh`, README, LICENSE, NOTICE) and a
-  standard README/screenshot structure.
+- [ ] One project layout per app (`src/`, `docs/`, `examples/`,
+  `build.ps1`, `build.sh`, `run.ps1`, `run.sh`, README, LICENSE, NOTICE; shared
+  third-party headers live in `shared/prettyui/third_party/` rather than being
+  copied per app) and a standard README/screenshot structure.
 - [ ] Shared file formats where apps overlap (text encoding/line endings, CSV/
   TSV, archive use of ZIP for office formats, error/result logs as plain text).
 - [ ] Config and CLI docs centralized in `docs/`.
@@ -145,30 +157,36 @@ Migration status:
 
 ## Immediate next application
 
-### paintpretty (next up)
+### paintpretty (shipped)
 
 A Windows-Paint-level paint program with RGBA transparency and animated GIF
-support, in the prettysuite style.
+support, in the prettysuite style. Implemented and verified; see
+[`paintpretty/README.md`](paintpretty/README.md). Next up: **filepretty**
+(dual-pane file manager), then the remaining desktop utilities below.
 
-- [ ] Shared `prettyui` shell; start new development against the library.
-- [ ] RGBA canvas: new/open/save, resize/crop (with optional aspect lock),
-  foreground/background colors, palette swatches, color picker/eyedropper.
-- [ ] Tools: pencil, brush with size choices, eraser, flood fill, line,
-  rectangle, ellipse, polygon maybe, text tool, selection rectangle with
-  move/copy/cut/delete, crop, flip/rotate, undo/redo stack, zoom/pan.
-- [ ] Transparency: checkerboard for alpha in the canvas, alpha-aware drawing
+- [x] Shared `prettyui` shell; paintpretty is the first app built on `pui`
+  (plus `pui_modal` and `prettycore`).
+- [x] RGBA canvas: new/open/save, resize/crop (with single-value aspect lock),
+  foreground/background colors, palette swatches, color prompt and eyedropper.
+- [x] Tools: pencil, brush with size choices, eraser, flood fill, line,
+  rectangle, ellipse, text, selection rectangle with move/copy/cut/paste/delete,
+  crop, flip H/V, rotate 90, resize, undo/redo stack, zoom/pan. (Polygon
+  selection/lasso remains out of scope for the small tool set.)
+- [x] Transparency: checkerboard for alpha in the canvas, alpha-aware drawing
   and erasing, PNG read/write via `stb_image`/`stb_image_write`, GIF
-  transparency (single-frame and animated), optional background-color
-  flattening for opaque exports.
-- [ ] Animated GIF: from-scratch (or permissively licensed) GIF LZW
-  decode/encode, frame model with duration, disposal method, loop count,
-  transparency index, timeline/frame strip with add/delete/reorder/duplicate,
-  play/pause preview, onion-skin perhaps, import/export.
-- [ ] File formats: PNG (RGBA/RGB/palette) and GIF/GIF89a (static + animated);
-  BMP/TGA/JPEG etc. via `stb_image` for import/preview where practical.
-- [ ] Tests: round-trip reference PNG/GIF (including animation, transparency,
-  disposal, loop counts), malformed-file handling, GUI painting scenarios via
-  synthetic input, ASan/UBSan runs.
+  transparency (single-frame and animated), optional white-background flattening
+  for opaque exports.
+- [x] Animated GIF: from-scratch GIF LZW decode/encode, frame model with
+  duration, disposal method, loop count, transparency index (import), frame
+  strip with add/delete/reorder/duplicate, delay prompt, play/pause preview,
+  onion skin, import/export (encoder full frames, disposal 2).
+- [x] File formats: PNG (RGBA), GIF/GIF89a (static + animated); BMP/TGA/JPEG/
+  PSD/HDR/PNM etc. via `stb_image` for import/preview. JPEG output is not
+  offered.
+- [x] Tests: round-trip reference PNG/GIF (including animation, transparency,
+  disposal, loop counts), malformed-file handling, pixel-op/document unit tests,
+  synthetic-input GUI painting scenarios on WSLg, ASan/UBSan runs, native
+  Windows build and offscreen renders.
 
 ## Desktop utility apps
 
@@ -318,8 +336,9 @@ APIs should be part of `prettyui` so all apps get them consistently.
   X11/clipboard layer with protocol tests; BX currently has no INCR support,
   so Xorg/Xephyr is needed for those tests.
 - [x] **Stop renderer/X11 copy drift.** `gfx.c`, `font.c`, the X11 client and
-  the stb headers now live once in `shared/prettyui/`; all three existing apps
-  link them. Still open: a CI/check step that rejects new duplicate copies.
+  the stb headers now live once in `shared/prettyui/`; the existing apps link
+  them, and paintpretty also links `pui`/`pui_modal`/`prettycore`. Still open: a
+  CI/check step that rejects new duplicate copies.
 - [x] **Editpretty visual polish (first pass):**
   - [x] Give the Compile button more room so the F9 shortcut badge no longer
     crowds the label.
@@ -348,14 +367,14 @@ APIs should be part of `prettyui` so all apps get them consistently.
 
 ## Suggested order
 
-1. **Foundation + paintpretty (in progress)**: shared `prettyui`/`prettycore`
-   (low-level modules, `pui` shell and modals) and existing-app migration are
-   done. Finish the launch-grade test harness/config/recent helper, then add
-   the high-DPI and damage-rectangle hooks while starting **paintpretty**.
+1. **Foundation + paintpretty (done)**: shared `prettyui`/`prettycore`
+   (low-level modules, `pui` shell and modals), existing-app migration and
+   **paintpretty** are complete. Next: launch-grade test harness/config/recent
+   helper and high-DPI/damage-rectangle hooks in `prettyui`.
 2. Unified conventions and test harness, shared config/recent files + "Open
    with…", start-menu/installer skeleton; finish high-DPI and partial redraws
    in `prettyui`.
-3. **diffpretty**, **filepretty**, **hexpretty**, **searchpretty**, **dupretty**.
+3. **filepretty**, **diffpretty**, **hexpretty**, **searchpretty**, **dupretty**.
 4. **prettybox** v1 (scripting utilities) and `tablepretty` (table mode).
 5. **tablepretty** spreadsheet mode; **sedpretty**, **logpretty**,
    **checksumpretty**, **toppretty**.

@@ -16,6 +16,10 @@
 /shrinkpretty/shrinkpretty.exe
 /shrinkpretty/build/
 /shrinkpretty/.sysroot/
+/paintpretty/paintpretty
+/paintpretty/paintpretty.exe
+/paintpretty/build/
+/paintpretty/.sysroot/
 
 # Demo / test artifacts
 /editpretty/examples/hello

@@ -553,7 +553,8 @@ static int picker_load_dir(PuiApp *a, const char *dir)
     while (tn > 1 && p->picker_dir[tn - 1] == '/' && !pc_path_is_root(p->picker_dir))
         p->picker_dir[--tn] = '\0';
     if (!pc_dir_exists(p->picker_dir)) {
-        snprintf(p->picker_msg, sizeof(p->picker_msg), "Cannot open folder: %s", p->picker_dir);
+        snprintf(p->picker_msg, sizeof(p->picker_msg), "Cannot open folder: %.*s",
+                 (int)sizeof(p->picker_msg) - 22, p->picker_dir);
         return -1;
     }
     p->picker_msg[0] = '\0';

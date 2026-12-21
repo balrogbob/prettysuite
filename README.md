@@ -1,41 +1,42 @@
 # prettysuite
 
-**Tiny, toolkit-free desktop apps for Markdown, code and archives.** Three pure-C programs that draw every pixel themselves — plus a pinned compiler so they can build C projects without a terminal full of setup.
+**Tiny, toolkit-free desktop apps for Markdown, code, archives and painting.** Four pure-C programs that draw every pixel themselves — plus a pinned compiler so they can build C projects without a terminal full of setup.
 
-All three apps run **natively on Windows** as self-contained `.exe` files using AndoC's `x86_64-windows-posix` target, which links the BP (Balrog POSIX) layer and BX (Balrog X server) into each program. No WSL is needed, and there is no separate X server to install. They also still build as 64-bit Linux ELFs and speak the X11 wire protocol directly (no `libX11`, no GTK/Qt/SDL, no browser engine) for WSLg or a real X server.
+All four apps run **natively on Windows** as self-contained `.exe` files using AndoC's `x86_64-windows-posix` target, which links the BP (Balrog POSIX) layer and BX (Balrog X server) into each program. No WSL is needed, and there is no separate X server to install. They also still build as 64-bit Linux ELFs and speak the X11 wire protocol directly (no `libX11`, no GTK/Qt/SDL, no browser engine) for WSLg or a real X server.
 
-| [mdpretty](mdpretty/) | [editpretty](editpretty/) | [shrinkpretty](shrinkpretty/) |
-| :---: | :---: | :---: |
-| ![mdpretty in the light theme](mdpretty/docs/screenshot-light.png) | ![editpretty editing and compiling a C file](editpretty/docs/screenshot-editor.png) | ![shrinkpretty browsing an archive with a source preview](shrinkpretty/docs/screenshot-browse.png) |
-| A calm, typographic Markdown viewer: serif headings, syntax-highlighted code, local images, TOC, themes, picker, zoom. | A small code editor: syntax highlighting for 16 languages, undo/redo, auto-indent, a file picker, a built-in AndoC **Compile** button, and the mdpretty Markdown preview. | A small archive manager: browse ZIP, TAR, TAR.GZ and gzip archives, preview text and images, extract all or marked entries, and create ZIP/TAR/TAR.GZ archives — archive and DEFLATE code written from scratch. |
+| [mdpretty](mdpretty/) | [editpretty](editpretty/) | [shrinkpretty](shrinkpretty/) | [paintpretty](paintpretty/) |
+| :---: | :---: | :---: | :---: |
+| ![mdpretty in the light theme](mdpretty/docs/screenshot-light.png) | ![editpretty editing and compiling a C file](editpretty/docs/screenshot-editor.png) | ![shrinkpretty browsing an archive with a source preview](shrinkpretty/docs/screenshot-browse.png) | ![paintpretty editing a transparent sunset illustration](paintpretty/docs/screenshot-paint.png) |
+| A calm, typographic Markdown viewer: serif headings, syntax-highlighted code, local images, TOC, themes, picker, zoom. | A small code editor: syntax highlighting for 16 languages, undo/redo, auto-indent, a file picker, a built-in AndoC **Compile** button, and the mdpretty Markdown preview. | A small archive manager: browse ZIP, TAR, TAR.GZ and gzip archives, preview text and images, extract all or marked entries, and create ZIP/TAR/TAR.GZ archives — archive and DEFLATE code written from scratch. | A small paint program: RGBA transparency with a checkerboard canvas, brush/fill/shape/text/selection/crop tools, undo/redo, and a from-scratch animated GIF codec with a frame strip and playback. |
 
 ## Repository layout
 
 ```text
 prettysuite/
-├── mdpretty/          Markdown viewer (see mdpretty/README.md)
-├── editpretty/        code editor + compiler front end (see editpretty/README.md)
-├── shrinkpretty/      archive manager (see shrinkpretty/README.md)
+├── mdpretty/           Markdown viewer (see mdpretty/README.md)
+├── editpretty/         code editor + compiler front end (see editpretty/README.md)
+├── shrinkpretty/       archive manager (see shrinkpretty/README.md)
+├── paintpretty/        paint program with transparency and animated GIFs (see paintpretty/README.md)
 ├── shared/
-│   ├── prettyui/      shared renderer, fonts, raw X11, themes, app shell + modals, stb third_party
-│   └── prettycore/    shared buffers, paths, files, formatting and UTF-8 helpers
+│   ├── prettyui/       shared renderer, fonts, raw X11, themes, app shell + modals, stb third_party
+│   └── prettycore/     shared buffers, paths, files, formatting and UTF-8 helpers
 ├── vendor/
-│   └── andoc/         pinned AndoC 0.1.0 (Windows host) + headers + BP/BX libs + LICENSE
-├── README.md          this overview
-├── ROADMAP.md         suite plan, shared architecture and backlog
-├── LICENSE            Apache License 2.0 (all three apps)
-└── NOTICE             attribution, including the vendored AndoC
+│   └── andoc/          pinned AndoC 0.1.0 (Windows host) + headers + BP/BX libs + LICENSE
+├── README.md           this overview
+├── ROADMAP.md          suite plan, shared architecture and backlog
+├── LICENSE             Apache License 2.0 (all four apps)
+└── NOTICE              attribution, including the vendored AndoC
 ```
 
-`mdpretty/`, `editpretty/` and `shrinkpretty/` are standalone projects; each has its own `src/`, `build.ps1`, `build.sh`, `run.ps1`, `run.sh`, `docs/`, `LICENSE` and `NOTICE`. Code shared by the suite lives in `shared/` (see [`shared/README.md`](shared/README.md)):
+`mdpretty/`, `editpretty/`, `shrinkpretty/` and `paintpretty/` are standalone projects; each has its own `src/`, `build.ps1`, `build.sh`, `run.ps1`, `run.sh`, `docs/`, `LICENSE` and `NOTICE`. Code shared by the suite lives in `shared/` (see [`shared/README.md`](shared/README.md)):
 
-- [`shared/prettyui/`](shared/prettyui/README.md) — original Apache-2.0 UI stack: software renderer, TrueType font layer, raw X11 client with clipboard, themes, a reusable app shell with top/status bars and prompt/confirm/file-picker modals, plus the vendored stb headers in `third_party/`. mdpretty, editpretty and shrinkpretty are already migrated to the shared `font`, `gfx`, `x11`, `theme` and stb modules; new apps use the full `pui` shell.
-- [`shared/prettycore/`](shared/prettycore/README.md) — original Apache-2.0 non-UI helpers (`PcBuf`, paths, file I/O, formatting, UTF-8) used by `prettyui` and apps.
+- [`shared/prettyui/`](shared/prettyui/README.md) — original Apache-2.0 UI stack: software renderer, TrueType font layer, raw X11 client with clipboard, themes, a reusable app shell with top/status bars and prompt/confirm/file-picker modals, plus the vendored stb headers in `third_party/`. mdpretty, editpretty and shrinkpretty are migrated to the shared `font`, `gfx`, `x11`, `theme` and stb modules; paintpretty is the first app built on the full `pui` shell and coherent module set.
+- [`shared/prettycore/`](shared/prettycore/README.md) — original Apache-2.0 non-UI helpers (`PcBuf`, paths, file I/O, formatting, UTF-8) used by `prettyui` and apps; paintpretty links `pc.c` for atomic saves and path handling.
 
 The other shared pieces live at the top level:
 
 - `vendor/andoc/` — a **pinned** AndoC Windows build. See [`vendor/andoc/PIN`](vendor/andoc/PIN) for the upstream commit, version (`andoc (AndoC) 0.1.0`), artifact contents and the reason it is bundled. The package includes the BP (Balrog POSIX) runtime and BX X server for `x86_64-windows-posix`, plus AndoC's own [`LICENSE`](vendor/andoc/LICENSE). `SHA256SUMS` pins every file; verify with `cd vendor/andoc && sha256sum -c SHA256SUMS`.
-- `.sysroot/` — *not tracked*. Only needed for the optional Linux ELF build driven from Windows (`build.ps1 -Target linux`). The default native Windows build (`build.ps1`) needs no sysroot and no WSL. The Linux build can create `.sysroot/` from Ubuntu WSL; all three projects automatically reuse `../.sysroot/` when it exists.
+- `.sysroot/` — *not tracked*. Only needed for the optional Linux ELF build driven from Windows (`build.ps1 -Target linux`). The default native Windows build (`build.ps1`) needs no sysroot and no WSL. The Linux build can create `.sysroot/` from Ubuntu WSL; all four projects automatically reuse `../.sysroot/` when it exists.
 
 ## Quick start
 
@@ -54,7 +55,11 @@ cd ..\editpretty
 
 cd ..\shrinkpretty
 .\build.ps1 -Clean              # -> shrinkpretty.exe
-.\run.ps1                       # opens examples\sample.zip
+.\run.ps1                       # opens examples/sample.zip
+
+cd ..\paintpretty
+.\build.ps1 -Clean              # -> paintpretty.exe
+.\run.ps1                       # blank transparent canvas; or -File examples\sunset.png
 ```
 
 `build.ps1` defaults to the native Windows target (single AndoC invocation, GUI subsystem, no sysroot). Use `.\build.ps1 -Target linux` to build the Linux ELF (launch it with `.\run.ps1 -Wsl` on WSLg), or `-Console` for a console-subsystem Windows build. If you do want Linux/WSL:
@@ -63,13 +68,14 @@ cd ..\shrinkpretty
 cd /mnt/f/prettysuite/mdpretty && ./build.sh && ./run.sh docs/demo.md
 cd /mnt/f/prettysuite/editpretty && ./build.sh && ./run.sh examples/hello.c
 cd /mnt/f/prettysuite/shrinkpretty && ./build.sh && ./run.sh examples/sample.zip
+cd /mnt/f/prettysuite/paintpretty && ./build.sh && ./run.sh examples/bounce.gif
 ```
 
 `build.sh` defaults to the Linux ELF; `./build.sh windows` cross-compiles a Windows `.exe` when a native `andoc` (or PowerShell fallback) is available. On native Windows, `editpretty`'s Compile button also uses the Windows-posix target and produces a `.exe` next to the source. Each project's README covers its controls, architecture, tests and limitations in detail; `editpretty` also has a [feature tour](editpretty/docs/tour.md).
 
 ## Roadmap
 
-**[ROADMAP.md](ROADMAP.md)** is the durable todo list and design plan for the suite. The next app is **paintpretty** (paint program with RGBA transparency and animated GIF support). The plan also covers a shared `prettyui` library, cross-app Open with/recent files, one testing pattern, start-menu shortcuts, a BusyBox-style `prettybox` CLI for scripting utilities, a `tablepretty` table/spreadsheet app, small office apps (`docpretty`, `slidepretty`), and growing editpretty into a light IDE workbench around the smaller pretty apps. The aim is a focused, pure-C set of tools that covers ordinary work without video/Photoshop-scale programs.
+**[ROADMAP.md](ROADMAP.md)** is the durable todo list and design plan for the suite. The shared `prettyui`/`prettycore` libraries and **paintpretty** are now implemented. The next apps are the desktop utilities — **filepretty** (dual-pane file manager), **diffpretty**, **hexpretty**, **searchpretty** and **dupretty** — along with the shared testing toolkit, conventions, Open with/recent files, high-DPI/partial-redraw/clipboard-INCR work, a BusyBox-style `prettybox` CLI, `tablepretty` (also a spreadsheet), small office apps (`docpretty`, `slidepretty`), `prettyhub`, and growing editpretty into a light IDE workbench around the smaller pretty apps. The aim is a focused, pure-C set of tools that covers ordinary work without video/Photoshop-scale programs.
 
 ## AndoC, pinned
 
@@ -77,7 +83,7 @@ cd /mnt/f/prettysuite/shrinkpretty && ./build.sh && ./run.sh examples/sample.zip
 - **Version:** `andoc (AndoC) 0.1.0` (binary SHA-256 `77c8c9a0a0872a2ca6bf62365d61da822c06aa459ce5484640ff11f8e27f9c70`).
 - **Source pin:** upstream [`balrogbob/AndoC`](https://github.com/balrogbob/AndoC) commit `3717d7dab922711ebd0a9b70f5953c1bce19a981` (*"docs/BX.md: measured PutImage range"*, PR #12), built by the "Build compiler" workflow run `50727402642`. PR #12 merged into upstream main at `9ba4d4fdd83aa691a5a29416a23063496a877af1`; main has since merged unrelated arm64/fuzz work.
 - **Verify:** `cd vendor/andoc && sha256sum -c SHA256SUMS`.
-- **Override:** `-Andoc <path>` or the `ANDOC` / `MDPRETTY_ANDOC` / `EDITPRETTY_ANDOC` environment variables. `mdpretty/build.ps1`, `editpretty/build.ps1` and `shrinkpretty/build.ps1` find `../vendor/andoc/andoc.exe` automatically; `editpretty` also finds it at runtime for its F9 compiles and falls back to other placements or `PATH`.
+- **Override:** `-Andoc <path>` or the `ANDOC` / `MDPRETTY_ANDOC` / `EDITPRETTY_ANDOC` / `PAINTPRETTY_ANDOC` environment variables. `mdpretty/build.ps1`, `editpretty/build.ps1`, `shrinkpretty/build.ps1` and `paintpretty/build.ps1` find `../vendor/andoc/andoc.exe` automatically; `editpretty` also finds it at runtime for its F9 compiles and falls back to other placements or `PATH`.
 
 **License note:** AndoC is Copyright 2026 Joshua Richards (GitHub: balrogbob) and is distributed under the **AndoC License, version 1.0** — see [`vendor/andoc/LICENSE`](vendor/andoc/LICENSE). That is a **source-available** license, not an OSI open-source license; it restricts distribution of modified AndoC versions but permits redistributing unmodified compiled binaries, runtime components and headers with the LICENSE file. The license requires compiled output to carry the credit **"Compiled with AndoC"**, which prettysuite's LICENSE/NOTICE/docs provide. Prettysuite's own code remains Apache-2.0 and is not relicensed. See [`vendor/andoc/PIN`](vendor/andoc/PIN).
 
@@ -85,15 +91,16 @@ cd /mnt/f/prettysuite/shrinkpretty && ./build.sh && ./run.sh examples/sample.zip
 
 The projects were developed and exercised on Windows 11, first under WSLg and then as native Windows executables with AndoC's BP/BX layers:
 
-- **Native Windows (no WSL):** all three `.exe` files build with the default `build.ps1`; offscreen renders of mdpretty, editpretty and shrinkpretty run and are pixel-readable; mdpretty accepts Windows forward-slash, backslash and relative paths; shrinkpretty's `--list`, `--extract` and `--create` were exercised with native/backslash paths and extracted files match; editpretty's headless `--compile` flow built `examples/hello.exe` with the windows-posix target and the resulting program ran; all three windows open from `run.ps1` (checked via their Win32 window titles). Native fonts fall back to the Windows system fonts (Segoe UI/Consolas/Georgia) when Ubuntu/DejaVu are absent.
+- **Native Windows (no WSL):** all four `.exe` files build with the default `build.ps1`; offscreen renders of mdpretty, editpretty, shrinkpretty and paintpretty run and are pixel-readable; mdpretty accepts Windows forward-slash, backslash and relative paths; shrinkpretty's `--list`, `--extract` and `--create` were exercised with native/backslash paths and extracted files match; editpretty's headless `--compile` flow built `examples/hello.exe` with the windows-posix target and the resulting program ran; paintpretty launches and closes a real native window and writes light/dark renders with Windows system fonts; all windows open from `run.ps1` (checked via their Win32 window titles). Native fonts fall back to the Windows system fonts (Segoe UI/Consolas/Georgia) when Ubuntu/DejaVu are absent.
 - **mdpretty:** rendering at many window sizes and both themes, scrolling, table of contents, picker, zoom, links, image loading, and live WSLg sessions; parser/font/layout unit and leak checks.
 - **editpretty:** editor unit tests (editing, movement, indentation, undo/redo, save/load), offscreen render checks for success/error/picker/preview, live WSLg sessions driven by synthetic X11 input (compile + run, Save As flow, unsaved-changes dialog, resizing), ASan/UBSan offscreen runs, and clipboard copy/paste verified both ways against the Windows clipboard, including Unicode.
 - **shrinkpretty:** the from-scratch archive engine (ZIP Store/Deflate, TAR USTAR/GNU/PAX, TAR.GZ, single-file GZIP, ZIP64 metadata, data descriptors, CP437/UTF-8 names) and its DEFLATE/gzip code were round-tripped against Python's `zipfile`, `tarfile`, `gzip` and `zlib`; GUI flows were driven with synthetic X11 input (extract all, extract marked, create ZIP and TAR.GZ via the picker and Save As prompt, mouse-clicking Open, invalid-extension retry), with ASan/UBSan runs and a fresh-clone build. Archive and UI screenshots are in `shrinkpretty/docs/`.
-- Automated live sessions use `EDITPRETTY_TEST_SYNTHETIC_ONLY=1` (editpretty) or `SHRINKPRETTY_TEST_SYNTHETIC_ONLY=1` (shrinkpretty), which ignore real keyboard/mouse input so stray keypresses cannot contaminate a test.
+- **paintpretty:** from-scratch GIF LZW/quantisation/disposal/loop codec tests (including cross-checks against `stb_image` and system GIFs), document model/undo tests (PNG RGBA, flattened PNG, exact GIF round trips, animated GIF delays/loop/frames, crop/scale/frame operations), pixel-operation tests and malformed-input handling; synthetic-WSLg sessions verified colour prompts, brush/eraser strokes, undo/redo, Save As to GIF, line/rect/ellipse/text/fill, resize, crop, rotate 90 and flip H by inspecting saved files; ASan/UBSan runs of unit tests and offscreen renders; native Windows build, `--version`, window launch and offscreen light/dark renders. Screenshots and examples are in `paintpretty/docs/` and `paintpretty/examples/`.
+- Automated live sessions use `EDITPRETTY_TEST_SYNTHETIC_ONLY=1` (editpretty), `SHRINKPRETTY_TEST_SYNTHETIC_ONLY=1` (shrinkpretty) or the shared `pui` shell's `PRETTY_TEST_SYNTHETIC_ONLY=1` (paintpretty); these ignore real keyboard/mouse input so stray keypresses cannot contaminate a test.
 
 ## License and credits
 
-- `mdpretty`, `editpretty` and `shrinkpretty` — Copyright 2026 balrogbob, **Apache License 2.0** ([LICENSE](LICENSE)).
-- `stb_truetype.h`, `stb_image.h`, `stb_image_write.h` in [`shared/prettyui/third_party/`](shared/prettyui/third_party/) — public domain / MIT (Sean Barrett and contributors); see [`NOTICE`](NOTICE) and [`shared/prettyui/third_party/LICENSE`](shared/prettyui/third_party/LICENSE). shrinkpretty's archive engine, DEFLATE implementation and CRC-32 are original code and link no zlib, libarchive or minizip.
+- `mdpretty`, `editpretty`, `shrinkpretty`, `paintpretty` and the shared `prettyui`/`prettycore` code — Copyright 2026 balrogbob, **Apache License 2.0** ([LICENSE](LICENSE)).
+- `stb_truetype.h`, `stb_image.h`, `stb_image_write.h` in [`shared/prettyui/third_party/`](shared/prettyui/third_party/) — public domain / MIT (Sean Barrett and contributors); see [`NOTICE`](NOTICE) and [`shared/prettyui/third_party/LICENSE`](shared/prettyui/third_party/LICENSE). shrinkpretty's archive engine, DEFLATE implementation and CRC-32 are original code and link no zlib, libarchive or minizip. paintpretty's GIF codec, document model and pixel operations are original code and link no image or GIF library; stb handles PNG/GIF/JPEG/other raster imports and PNG export.
 - **AndoC** — Copyright 2026 Joshua Richards (GitHub: balrogbob), vendored under [`vendor/andoc/`](vendor/andoc/) under the **AndoC License, version 1.0** (source-available; see [`vendor/andoc/LICENSE`](vendor/andoc/LICENSE) and [`vendor/andoc/PIN`](vendor/andoc/PIN)). All prettysuite programs are **Compiled with AndoC**, as required by that license's credit condition; the credit also appears in [`LICENSE`](LICENSE) and [`NOTICE`](NOTICE).
 - Fonts are loaded at runtime from the Windows system Fonts folder on native Windows, or from the system's Ubuntu and DejaVu packages on Linux; none are redistributed.
