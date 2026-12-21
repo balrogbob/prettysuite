@@ -165,11 +165,17 @@ work is marked done; everything else is backlog.
   compatible apps, detached launching, command preview/copy, docs paths,
   session recents, Inspector, headless `--list-apps`/`--launch`; see *Recently
   shipped applications* and `prettyhub/README.md`.
+- [x] **docpretty** (v1) — split Markdown document editor/preview: editable
+  UTF-8 buffer with selection/cursor/clipboard, coalesced 200-snapshot
+  undo/redo, dirty guard, atomic Open/Save/Save As, split preview reusing
+  mdpretty's `md.c`/`layout.c`, Inspector stats/outline/cheatsheet, standalone
+  HTML export and headless `--html`; see *Recently shipped applications* and
+  `docpretty/README.md`.
 - [x] **Vendored AndoC** — pinned 0.1.0 Windows build at `vendor/andoc/` with
   `PIN`, `LICENSE` and `SHA256SUMS`; includes BP (Balrog POSIX) and BX (Balrog
-  X). All twenty projects build natively on Windows with `build.ps1` (no WSL
-  or external X server; nineteen GUI apps with BP/BX and `prettybox.exe` as a
-  console BP-only binary) and editpretty's Compile button builds Windows
+  X). All twenty-one projects build natively on Windows with `build.ps1` (no
+  WSL or external X server; twenty GUI apps with BP/BX and `prettybox.exe` as
+  a console BP-only binary) and editpretty's Compile button builds Windows
   `.exe`s.
 
 ## Settled architecture decisions
@@ -290,11 +296,13 @@ complete; **prettybox v1** (multi-call CLI toolbox), both faces of
 **jsonpretty** (JSON viewer/formatter/query/diff), **datepretty** (calendar +
 date calculator + stopwatch, covering calpretty), **bcpretty** (expression
 calculator + unit converter, covering unitspretty), **netpretty** (socket
-table + plain-HTTP inspector) and **prettyhub** (v1 launcher/dashboard) have
-shipped since, and next are `.xlsx`, the remaining office apps and prettybox
-v2. filepretty, diffpretty, hexpretty, searchpretty, dupretty, prettybox,
+table + plain-HTTP inspector), **prettyhub** (v1 launcher/dashboard) and
+**docpretty** (v1 document editor/preview + HTML export) have shipped since,
+and next are `.xlsx`, **slidepretty**, docpretty v2 and prettybox v2.
+filepretty, diffpretty, hexpretty, searchpretty, dupretty, prettybox,
 tablepretty, checksumpretty, logpretty, toppretty, sedpretty, jsonpretty,
-datepretty, bcpretty, netpretty and prettyhub shipped after paintpretty.
+datepretty, bcpretty, netpretty, prettyhub and docpretty shipped after
+paintpretty.
 
 - [x] Shared `prettyui` shell; paintpretty is the first app built on `pui`
   (plus `pui_modal` and `prettycore`).
@@ -977,6 +985,46 @@ opening, install/update status) remain in the roadmap.
   clickable docs opening, install/update status, multi-file/per-app arguments,
   installer integration.
 
+### docpretty (shipped v1)
+
+Split Markdown document editor/preview and standalone HTML export. See
+[`docpretty/README.md`](docpretty/README.md). v2 items (WYSIWYG formatting,
+`.docx` import/export, print/PDF, find/replace, soft wrap) remain in the
+roadmap.
+
+- [x] Engine (`src/doc.h/.c`): UTF-8 text buffer, selection (copy/cut/replace),
+  cursor/word/line movement with goal column, snapshot undo/redo (200
+  snapshots / 16 MiB, typing coalescing, redo clearing), dirty-vs-saved
+  tracking, line/word/byte and cursor stats, line bounds, Markdown-to-HTML
+  export walking mdpretty's AST (escaped text/attributes, title, headings,
+  strong/em/del/code, lists/tasks, quotes, language-tagged code blocks,
+  tables with alignment, links/images, hr, dark-mode stylesheet).
+- [x] GUI (`src/app.h/.c`, `src/draw.c`): split source editor (line numbers,
+  selection highlight, caret, horizontal/vertical follow, mouse click/drag,
+  wheel, copy/cut/paste, Tab/Enter/backspace/delete, Shift+arrows,
+  Ctrl+Home/End, Ctrl+A/Z/Y, Esc) + mdpretty-rendered scrolling preview +
+  Inspector (path, saved/unsaved, counts, cursor, outline, Markdown
+  cheatsheet, shortcut reference); Open/Save/Save As/New/Export prompts;
+  atomic writes and dirty guards on close/quit/open/new; themes.
+- [x] CLI: headless `--html FILE` (stdout export, missing/read errors exit 1);
+  GUI `--theme`, `--width`/`--height`, `--render`, optional positional FILE,
+  `--version`, `--help` with usage conflicts and exit codes.
+- [x] Tests and builds: 78-check engine suite passing under gcc `-Wall -Wextra`
+  and ASan/UBSan + LeakSanitizer; 78-check native AndoC engine harness; 11-check
+  synthetic-WSLg GUI flow (selection + real clipboard copy, type/undo/redo +
+  save verified on disk, HTML export prompt verified on disk, Save As prompt
+  cancel, dirty title `*`, dirty New confirmation cancel, save after cancel,
+  Ctrl+Q, untitled Ctrl+S prompt saving `untitled.md`, Ctrl+O picker cancel,
+  clean Ctrl+Q) passing on dev gcc, built Linux ELF and ASan/UBSan; 20-check native
+  CLI/render/window suite (headless export and error/usage cases; light/dark/
+  minimum/empty/missing-input/README renders; window). Native `docpretty.exe`
+  about 1.37 MB, Linux ELF about 752 KB (includes mdpretty's md/layout/image
+  code).
+- [ ] v2 backlog: WYSIWYG rich-text formatting and direct block editing,
+  `.docx` import/export, print/PDF, find/replace, spell-check, footnotes,
+  soft-wrap source, multiple tabs, embedded images in HTML export, table cell
+  editing UI.
+
 ## Desktop utility apps
 
 Each item lists the GNU/Unix counterparts it replaces.
@@ -1161,18 +1209,22 @@ roadmap scope.
   - [ ] `.xlsx` (OOXML) read/write using shrinkpretty's ZIP/DEFLATE + XML
     subset; ODS later if worthwhile. No macros, pivot tables, cloud
     collaboration or internet.
-- [ ] **docpretty** — a small word processor: rich-text/Markdown-style
-  documents, headings, lists, tables, images, bold/italic, undo/redo, print/
-  export (HTML/Markdown first), simple `.docx` import/export later if the XML
-  subset is manageable. Reuse mdpretty's parser/layout and the shared
-  renderer.
+- [x] **docpretty** (v1) — Markdown-style document workspace: headings, lists,
+  tables, images, bold/italic (rendered preview via mdpretty's parser/layout),
+  editable source, selection/cursor/clipboard, undo/redo, Inspector/outline,
+  Open/Save/Save As with atomic writes and dirty guards, HTML export (plus
+  headless `--html`), split editor/preview UI. See *Recently shipped
+  applications* and `docpretty/README.md`.
+- [ ] **docpretty** v2 — direct rich-text/WYSIWYG editing and formatting
+  controls, simple `.docx` import/export, print/PDF, find/replace, soft wrap,
+  spell-check/footnotes and further document polish.
 - [ ] **slidepretty** — a simple presentation editor/presenter: slides with
   text, lists, images, basic shapes/theme, slide ordering, full-screen
   presentation, Markdown-slide import and HTML export first; OOXML `.pptx`
   only if it stays small. Not a PowerPoint clone.
-- [ ] **Documents with existing tools:** Markdown writing and preview stay in
-  editpretty + mdpretty; docpretty can reuse those engines rather than
-  duplicating Markdown parsing.
+- [x] **Documents with existing tools:** Markdown writing and preview stay in
+  editpretty + mdpretty; docpretty reuses those engines (mdpretty's
+  `md.c`/`layout.c`) rather than duplicating Markdown parsing.
 - [ ] Out of scope: video editor, professional raster/vector image editor,
   PDF editor/creator, full Microsoft Office compatibility, macros, cloud/real-
   time collaboration.
@@ -1278,12 +1330,12 @@ APIs should be part of `prettyui` so all apps get them consistently.
    table mode and spreadsheet face, shipped), **checksumpretty** (shipped),
    **logpretty** (shipped), **toppretty** (shipped), **sedpretty** (shipped),
    **jsonpretty** (shipped), **datepretty** (shipped; covers calpretty),
-   **bcpretty** (shipped; covers unitspretty), **netpretty** (shipped) and
-   **prettyhub** (v1 shipped) are complete; next are `.xlsx`, prettybox v2 and
-   the office apps.
+   **bcpretty** (shipped; covers unitspretty), **netpretty** (shipped),
+   **prettyhub** (v1 shipped) and **docpretty** (v1 shipped) are complete; next
+   are `.xlsx`, **slidepretty**, docpretty v2 and prettybox v2.
 5. **tablepretty `.xlsx`**; prettybox v2 CLI filter modes; logpretty
    split-pane view and other optional app backlogs.
-6. **docpretty**, **slidepretty**, **editpretty** IDE integrations,
+6. **slidepretty**, docpretty v2, **editpretty** IDE integrations,
    prettyhub v2, full pretty-only install profile.
 7. **All planned fill-in apps shipped** (`bcpretty/unitspretty`,
    `datepretty/calpretty`, `netpretty`); reassess scope based on real usage.
