@@ -5,18 +5,23 @@
 
 # Project binaries and build trees
 /mdpretty/mdpretty
+/mdpretty/mdpretty.exe
 /mdpretty/build/
 /mdpretty/.sysroot/
 /editpretty/editpretty
+/editpretty/editpretty.exe
 /editpretty/build/
 /editpretty/.sysroot/
 /shrinkpretty/shrinkpretty
+/shrinkpretty/shrinkpretty.exe
 /shrinkpretty/build/
 /shrinkpretty/.sysroot/
 
 # Demo / test artifacts
 /editpretty/examples/hello
+/editpretty/examples/hello.exe
 /editpretty/examples/broken
+/editpretty/examples/broken.exe
 /editpretty/.testdrive/
 /editpretty/.clip/
 /editpretty/.shots/

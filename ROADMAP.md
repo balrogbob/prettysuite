@@ -16,8 +16,10 @@ work is marked done; everything else is backlog.
   team (video timelines, advanced image compositing, full office suites) stay
   out of scope.
 - **Pure C, no GUI toolkit.** Apps use our own software renderer and raw X11,
-  built with the vendored AndoC. Runtime dependencies are limited to `libc`,
-  `libm`, system fonts, and WSLg for the window.
+  built with the vendored AndoC. Native Windows `.exe`s use AndoC's
+  `x86_64-windows-posix` target, which links the BP (Balrog POSIX) layer and
+  BX (Balrog X server) in. The optional Linux/WSL builds use `libc`, `libm`,
+  system fonts and WSLg/X11. No GUI toolkit is linked.
 - **Permissive dependencies only.** Original code is Apache-2.0. Third-party
   code must be public domain, MIT, zlib or Apache-2.0 licensed. No GPL code.
   `stb` remains the model for small vendored headers. No libarchive, zlib or
@@ -44,7 +46,9 @@ work is marked done; everything else is backlog.
   TAR.GZ/TGZ and GZIP; extract marked entries; create ZIP, TAR and TAR.GZ;
   from-scratch DEFLATE, gzip, CRC-32, ZIP and TAR engines; CLI modes.
 - [x] **Vendored AndoC** — pinned 0.1.0 Windows build at `vendor/andoc/` with
-  `PIN` and `SHA256SUMS`; all build scripts find it automatically.
+  `PIN`, `LICENSE` and `SHA256SUMS`; includes BP (Balrog POSIX) and BX (Balrog
+  X). All three apps build natively on Windows with `build.ps1` (no WSL or
+  external X server) and editpretty's Compile button builds Windows `.exe`s.
 
 ## Settled architecture decisions
 

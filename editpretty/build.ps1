@@ -1,44 +1,55 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 balrogbob
 #
-# build.ps1 - compile editpretty's C sources with AndoC and link the Linux ELF.
+# build.ps1 - build editpretty on Windows.
 #
-# Usage:
-#   ./build.ps1
-#   ./build.ps1 -Clean
-#   ./build.ps1 -Andoc C:\tools\andoc.exe -Sysroot C:\tools\andoc-sysroot
+# Native Windows (default): AndoC's x86_64-windows-posix target links the BP
+# (Balrog POSIX) layer and BX (Balrog X) server into one self-contained .exe.
+# No WSL, sysroot or separate CRT link step is needed:
+#
+#     .\build.ps1              # editpretty.exe, GUI subsystem
+#     .\build.ps1 -Console     # console subsystem (useful when debugging)
+#     .\build.ps1 -Clean
+#
+# Linux/WSL ELF (optional, for a real Linux host or WSLg):
+#
+#     .\build.ps1 -Target linux [-Clean] [-Sysroot <dir>] [-Distro Ubuntu]
 #
 # prettysuite vendors a pinned AndoC under ../vendor/andoc/. By default this
-# script uses it, then a local andoc-windows-x86_64\andoc.exe (or andoc.exe) in
-# this or the parent folder, then PATH. -Andoc and the EDITPRETTY_ANDOC / ANDOC
-# environment variables override the search. The Linux sysroot is found in
-# .sysroot/ or the shared ../.sysroot/, or created from Ubuntu WSL on first use.
+# script uses it, then legacy local placements, then PATH. -Andoc and the
+# ANDOC / editpretty_ANDOC / EDITPRETTY_ANDOC environment variables override the
+# search.
 param(
     [switch]$Clean,
+    [ValidateSet('windows', 'linux')]
+    [string]$Target = 'windows',
+    [switch]$Console,
     [string]$Andoc = '',
     [string]$Sysroot = '',
     [string]$Distro = 'Ubuntu'
 )
 
 $ErrorActionPreference = 'Stop'
+$app = 'editpretty'
 $root = Split-Path -Parent $MyInvocation.MyCommand.Path
 $src = Join-Path $root 'src'
 $build = Join-Path $root 'build'
+$outExe = Join-Path $root "$app.exe"
+$outLinux = Join-Path $root $app
 
 # --- Locate AndoC -----------------------------------------------------------
 if (-not $Andoc) {
-    $envAndoc = $env:EDITPRETTY_ANDOC
-    if (-not $envAndoc) { $envAndoc = $env:ANDOC }
-    if ($envAndoc -and (Test-Path -LiteralPath $envAndoc)) { $Andoc = $envAndoc }
+    foreach ($name in @('editpretty_ANDOC', 'EDITPRETTY_ANDOC', 'ANDOC')) {
+        $value = [Environment]::GetEnvironmentVariable($name)
+        if ($value -and (Test-Path -LiteralPath $value)) { $Andoc = $value; break }
+    }
 }
 if (-not $Andoc) {
     $candidates = @(
         (Join-Path $root '..\vendor\andoc\andoc.exe'),
         (Join-Path $root '..\..\vendor\andoc\andoc.exe'),
         (Join-Path $root 'andoc-windows-x86_64\andoc.exe'),
-        (Join-Path $root 'andoc.exe'),
-        (Join-Path $root '..\andoc-windows-x86_64\andoc.exe'),
-        (Join-Path $root '..\andoc.exe')
+        (Join-Path $root 'andoc.exe')
     )
     foreach ($candidate in $candidates) {
         if (Test-Path -LiteralPath $candidate) { $Andoc = $candidate; break }
@@ -58,20 +69,61 @@ if (-not $Andoc -or -not (Test-Path -LiteralPath $Andoc)) {
 $Andoc = (Resolve-Path -LiteralPath $Andoc).Path
 Write-Host "[andoc] $Andoc"
 
-# --- Locate or create the Linux sysroot ------------------------------------
+# Let an installed-style AndoC package (or an unpacked source tree) find its
+# bundled headers and runtime libraries even when launched by full path.
+$andocDir = Split-Path -Parent $Andoc
+if (-not $env:ANDOC_RESOURCE_DIR -and
+    (Test-Path -LiteralPath (Join-Path $andocDir 'include')) -and
+    (Test-Path -LiteralPath (Join-Path $andocDir 'lib'))) {
+    $env:ANDOC_RESOURCE_DIR = $andocDir
+}
+
+# --- Windows native: x86_64-windows-posix -----------------------------------
+if ($Target -eq 'windows') {
+    if ($Clean) {
+        if (Test-Path -LiteralPath $build) { Remove-Item -LiteralPath $build -Recurse -Force }
+        if (Test-Path -LiteralPath $outExe) { Remove-Item -LiteralPath $outExe -Force }
+    }
+    $sources = @(Get-ChildItem -LiteralPath $src -Filter *.c |
+        Sort-Object Name |
+        ForEach-Object { $_.FullName })
+    if ($sources.Count -eq 0) {
+        Write-Host "error: no C sources found in $src" -ForegroundColor Red
+        exit 1
+    }
+    $mode = if ($Console) { 'console' } else { 'GUI' }
+    Write-Host ("[andoc] x86_64-windows-posix -> $app.exe ({0} sources, $mode subsystem)" -f $sources.Count)
+    $a = @('--target=x86_64-windows-posix', '-O2', '-std=c11')
+    if (-not $Console) { $a += '-mwindows' }
+    $a += @('-I', $src)
+    $a += $sources
+    $a += @('-o', $outExe, '-lm')
+    & $Andoc @a
+    if ($LASTEXITCODE -ne 0) {
+        Write-Host "error: compile failed: $app.exe" -ForegroundColor Red
+        exit 1
+    }
+    $size = (Get-Item -LiteralPath $outExe).Length
+    Write-Host ("[ok] {0} ({1:N0} bytes)" -f $outExe, $size)
+    Write-Host ("     Launch it with:  .\run.ps1  (native Windows, no WSL)")
+    exit 0
+}
+
+# --- Linux / WSL: compile objects, then link with the Linux sysroot ---------
 $sysrootGiven = [bool]$Sysroot
 if (-not $Sysroot) {
-    $envSysroot = $env:EDITPRETTY_SYSROOT
-    if (-not $envSysroot) { $envSysroot = $env:ANDOC_SYSROOT }
-    if ($envSysroot -and (Test-Path -LiteralPath $envSysroot)) { $Sysroot = $envSysroot }
+    foreach ($name in @('ANDOC_SYSROOT', 'EDITPRETTY_SYSROOT', 'editpretty_SYSROOT')) {
+        $value = [Environment]::GetEnvironmentVariable($name)
+        if ($value -and (Test-Path -LiteralPath $value)) { $Sysroot = $value; break }
+    }
 }
 if (-not $Sysroot) {
     $local = Join-Path $root '.sysroot'
-    $sibling = Join-Path $root '..\.sysroot'
+    $shared = Join-Path $root '..\.sysroot'
     if (Test-Path -LiteralPath (Join-Path $local 'usr\include\stdio.h')) { $Sysroot = $local }
-    elseif (Test-Path -LiteralPath (Join-Path $sibling 'usr\include\stdio.h')) {
-        $Sysroot = $sibling
-        Write-Host "[sysroot] using $((Resolve-Path -LiteralPath $sibling).Path)"
+    elseif (Test-Path -LiteralPath (Join-Path $shared 'usr\include\stdio.h')) {
+        $Sysroot = (Resolve-Path -LiteralPath $shared).Path
+        Write-Host "[sysroot] using $Sysroot"
     } else { $Sysroot = $local }
 }
 $libdir = Join-Path $Sysroot 'usr\lib\x86_64-linux-gnu'
@@ -97,7 +149,10 @@ if (-not (Test-Sysroot $need) -and -not $sysrootGiven) {
         $rootUnix = (& wsl.exe -d $Distro -- wslpath -a -u ($root -replace '\\', '/') 2>$null | Select-Object -First 1)
         if ($rootUnix) {
             & wsl.exe -d $Distro -- bash "$rootUnix/scripts/make-sysroot.sh"
-            if ($LASTEXITCODE -ne 0) { Write-Host 'error: scripts/make-sysroot.sh failed.' -ForegroundColor Red; exit 1 }
+            if ($LASTEXITCODE -ne 0) {
+                Write-Host 'error: scripts/make-sysroot.sh failed.' -ForegroundColor Red
+                exit 1
+            }
         }
     }
 }
@@ -109,11 +164,7 @@ if (-not (Test-Sysroot $need)) {
 }
 $Sysroot = (Resolve-Path -LiteralPath $Sysroot).Path
 $libdir = Join-Path $Sysroot 'usr\lib\x86_64-linux-gnu'
-if (-not $sysrootGiven -and ($Sysroot -like '*\..\.sysroot')) {
-    # informational only; the sibling sysroot is used as-is
-}
 
-# --- Compile ----------------------------------------------------------------
 if ($Clean -and (Test-Path -LiteralPath $build)) { Remove-Item -LiteralPath $build -Recurse -Force }
 New-Item -ItemType Directory -Force -Path $build | Out-Null
 
@@ -128,14 +179,17 @@ foreach ($u in $units) {
     $objects += $objFile
 }
 
-# --- Link -------------------------------------------------------------------
-$out = Join-Path $root 'editpretty'
-Write-Host '[andoc] linking editpretty'
-$linkArgs = @('-nostdlib', '-o', $out, (Join-Path $libdir 'crt1.o'), (Join-Path $libdir 'crti.o')) +
-    $objects + @((Join-Path $libdir 'libc.so.6'), (Join-Path $libdir 'libm.so.6'), (Join-Path $libdir 'crtn.o'))
+$crt1 = Join-Path $libdir 'crt1.o'
+$crti = Join-Path $libdir 'crti.o'
+$crtn = Join-Path $libdir 'crtn.o'
+$libc = Join-Path $libdir 'libc.so.6'
+$libm = Join-Path $libdir 'libm.so.6'
+
+Write-Host "[andoc] linking $app (Linux ELF)"
+$linkArgs = @('-nostdlib', '-o', $outLinux, $crt1, $crti) + $objects + @($libc, $libm, $crtn)
 & $Andoc @linkArgs
 if ($LASTEXITCODE -ne 0) { Write-Host 'error: link failed' -ForegroundColor Red; exit 1 }
 
-$size = (Get-Item -LiteralPath $out).Length
-Write-Host ("[ok] {0} ({1:N0} bytes)" -f $out, $size)
-Write-Host '     Launch it with:  ./run.ps1            (or inside WSL: ./run.sh examples/hello.c)'
+$size = (Get-Item -LiteralPath $outLinux).Length
+Write-Host ("[ok] {0} ({1:N0} bytes)" -f $outLinux, $size)
+Write-Host '     Launch it with:  .\run.ps1 -Wsl   (or inside WSL: ./run.sh)'

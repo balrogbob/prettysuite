@@ -37,6 +37,70 @@
 #define PANEL_HEADER_H 36.0f
 #define SB_HIT_W 24.0f
 
+#if defined(__ANDOC_WINDOWS__)
+#define EDITPRETTY_WINDOWS_PATHS 1
+#define EDITPRETTY_RUN_PREFIX ".\\"
+#else
+#define EDITPRETTY_WINDOWS_PATHS 0
+#define EDITPRETTY_RUN_PREFIX "./"
+#endif
+
+static int ep_path_abs(const char *path) {
+    if (!path || !path[0]) return 0;
+#if EDITPRETTY_WINDOWS_PATHS
+    if (path[0] == '/' || path[0] == '\\') return 1;
+    if (((path[0] >= 'A' && path[0] <= 'Z') || (path[0] >= 'a' && path[0] <= 'z')) &&
+        path[1] == ':')
+        return 1;
+    return 0;
+#else
+    return path[0] == '/';
+#endif
+}
+
+static const char *ep_path_sep(const char *path) {
+    const char *s = strrchr(path, '/');
+#if EDITPRETTY_WINDOWS_PATHS
+    {
+        const char *b = strrchr(path, '\\');
+        if (b && (!s || b > s)) s = b;
+    }
+#endif
+    return s;
+}
+
+static int ep_path_root(const char *path) {
+#if EDITPRETTY_WINDOWS_PATHS
+    if (strcmp(path, "/") == 0) return 1;
+    if (path[0] && path[1] == ':' &&
+        (path[2] == '\0' || (path[2] == '/' && path[3] == '\0')))
+        return 1;
+    return 0;
+#else
+    return strcmp(path, "/") == 0;
+#endif
+}
+
+static void ep_path_slashes(char *path) {
+#if EDITPRETTY_WINDOWS_PATHS
+    for (char *q = path; *q; q++) if (*q == '\\') *q = '/';
+#else
+    (void)path;
+#endif
+}
+
+static void ep_path_join(char *out, size_t cap, const char *dir, const char *name) {
+    size_t dl = strlen(dir), nl = strlen(name);
+    int need_sep = dl > 0 && dir[dl - 1] != '/' && dir[dl - 1] != '\\';
+    if (dl + (size_t)need_sep + nl + 1u > cap) {
+        if (cap) out[0] = '\0';
+        return;
+    }
+    memcpy(out, dir, dl);
+    if (need_sep) out[dl++] = '/';
+    memcpy(out + dl, name, nl + 1u);
+}
+
 /* ------------------------------------------------------------------ */
 /* Small helpers                                                       */
 /* ------------------------------------------------------------------ */
@@ -1411,13 +1475,13 @@ static void picker_scan(App *a) {
         p->msg = 1;
         return;
     }
-    if (strcmp(p->dir, "/") != 0) picker_add(p, "..", 1, 0);
+    if (!ep_path_root(p->dir)) picker_add(p, "..", 1, 0);
     struct dirent *de;
     while ((de = readdir(d)) != NULL) {
         const char *name = de->d_name;
         if (name[0] == '.') continue;
         char full[2048];
-        snprintf(full, sizeof(full), "%s%s%s", p->dir, strcmp(p->dir, "/") == 0 ? "" : "/", name);
+        ep_path_join(full, sizeof(full), p->dir, name);
         struct stat st;
         if (stat(full, &st) != 0) continue;
         if (S_ISDIR(st.st_mode)) {
@@ -1466,11 +1530,12 @@ static void picker_open_at(App *a, const char *dir) {
     if (!getcwd(cwd, sizeof(cwd))) { cwd[0] = '.'; cwd[1] = '\0'; }
     if (!dir || !dir[0] || strcmp(dir, ".") == 0) {
         snprintf(p->dir, sizeof(p->dir), "%s", cwd);
-    } else if (dir[0] == '/') {
+    } else if (ep_path_abs(dir)) {
         snprintf(p->dir, sizeof(p->dir), "%s", dir);
     } else {
         snprintf(p->dir, sizeof(p->dir), "%s/%s", cwd, dir);
     }
+    ep_path_slashes(p->dir);
     picker_scan(a);
     a->dirty = 1;
 }
@@ -1913,8 +1978,7 @@ static void save_prompt_open(App *a, int after_compile) {
         snprintf(s->text, sizeof(s->text), "%s", a->ed.path);
     } else {
         const char *dir = a->ed.dir[0] ? a->ed.dir : ".";
-        if (strcmp(dir, "/") == 0) snprintf(s->text, sizeof(s->text), "/%s", a->ed.name[0] ? a->ed.name : "untitled.c");
-        else snprintf(s->text, sizeof(s->text), "%s/%s", dir, a->ed.name[0] ? a->ed.name : "untitled.c");
+        ep_path_join(s->text, sizeof(s->text), dir, a->ed.name[0] ? a->ed.name : "untitled.c");
     }
     s->len = (int)strlen(s->text);
     s->cursor = s->len;
@@ -1967,9 +2031,13 @@ static void app_run_compile(App *a) {
     for (int i = 0; i < r.n_error_lines; i++) editor_add_error_line(&a->ed, r.error_lines[i]);
 
     a->build_state = r.ok ? BUILD_OK : (r.attempted ? BUILD_FAIL : BUILD_INFO);
-    const char *srcb = strrchr(a->ed.path, '/');
+    const char *srcb = ep_path_sep(a->ed.path);
     srcb = srcb ? srcb + 1 : a->ed.path;
-    const char *outb = r.output[0] ? (strrchr(r.output, '/') ? strrchr(r.output, '/') + 1 : r.output) : "";
+    const char *outb = "";
+    if (r.output[0]) {
+        const char *p = ep_path_sep(r.output);
+        outb = p ? p + 1 : r.output;
+    }
 
     char first[512];
     if (r.ok) {
@@ -1989,7 +2057,7 @@ static void app_run_compile(App *a) {
     char extra[512];
     extra[0] = '\0';
     if (r.ok) {
-        snprintf(extra, sizeof(extra), "\nRun it:  ./%s\n", outb);
+        snprintf(extra, sizeof(extra), "\nRun it:  " EDITPRETTY_RUN_PREFIX "%s\n", outb);
     } else if (r.attempted) {
         if (r.n_error_lines > 0)
             snprintf(extra, sizeof(extra), "\nJumped to line %d. Fix the error and press F9 again.\n", r.error_lines[0]);
@@ -2232,8 +2300,15 @@ static void app_open_path(App *a, const char *path) {
 /* ------------------------------------------------------------------ */
 
 static void picker_dir_up(Picker *p) {
-    char *slash = strrchr(p->dir, '/');
+    char *slash = (char *)ep_path_sep(p->dir);
     if (!slash) return;
+#if EDITPRETTY_WINDOWS_PATHS
+    if (slash == p->dir + 2 && p->dir[1] == ':') {
+        if (slash[1] == '\0') return;
+        slash[1] = '\0';
+        return;
+    }
+#endif
     if (slash == p->dir) p->dir[1] = '\0';
     else *slash = '\0';
 }
@@ -2250,7 +2325,7 @@ static void picker_activate(App *a) {
         return;
     }
     char path[2048];
-    snprintf(path, sizeof(path), "%s%s%s", p->dir, strcmp(p->dir, "/") == 0 ? "" : "/", e->name);
+    ep_path_join(path, sizeof(path), p->dir, e->name);
     if (e->is_dir) {
         snprintf(p->dir, sizeof(p->dir), "%s", path);
         picker_scan(a);
@@ -2269,7 +2344,7 @@ static void picker_key(App *a, unsigned int ks, unsigned int state) {
     if (ks == 0xFF1Bu) { p->open = 0; app_update_hover(a); a->dirty = 1; return; }
     if (ks == 0xFF0Du || ks == 0xFF8Du) { picker_activate(a); a->dirty = 1; return; }
     if (ks == 0xFF08u) {
-        if (strcmp(p->dir, "/") != 0) {
+        if (!ep_path_root(p->dir)) {
             picker_dir_up(p);
             picker_scan(a);
         }
@@ -2283,7 +2358,7 @@ static void picker_key(App *a, unsigned int ks, unsigned int state) {
     else if (ks == 0xFF56u) p->selected += g.rows;
     else if (ks == 0xFF50u) p->selected = 0;
     else if (ks == 0xFF57u) p->selected = p->nentries - 1;
-    else if (ks == 0xFF51u) { /* left: parent directory */ if (strcmp(p->dir, "/") != 0) { picker_dir_up(p); picker_scan(a); } }
+    else if (ks == 0xFF51u) { /* left: parent directory */ if (!ep_path_root(p->dir)) { picker_dir_up(p); picker_scan(a); } }
     else return;
     p->selected = clampi(p->selected, 0, p->nentries - 1);
     picker_ensure_visible(p, g.rows);
@@ -3047,7 +3122,7 @@ int main(int argc, char **argv) {
     font_size = clampi(font_size, 11, 24);
 
     if (font_init(NULL) != 0) {
-        fprintf(stderr, "editpretty: could not load fonts (looked in /usr/share/fonts/truetype/ubuntu and dejavu)\n");
+        fprintf(stderr, "editpretty: could not load fonts (looked in Ubuntu/DejaVu and Windows system font folders)\n");
         return 1;
     }
     if (getenv("EDITPRETTY_TEST_SYNTHETIC_ONLY"))

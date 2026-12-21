@@ -34,34 +34,47 @@ The project lives in the `shrinkpretty/` folder of prettysuite (next to `../mdpr
 
 ```powershell
 cd prettysuite\shrinkpretty
-.\build.ps1                       # AndoC compile + link -> ./shrinkpretty
+.\build.ps1                       # native Windows build -> .\shrinkpretty.exe
 .\run.ps1                         # opens examples\sample.zip
 .\run.ps1 -File examples\sample.tar.gz -Theme dark
 ```
 
-Or inside WSL:
+Or inside WSL (Linux ELF):
 
 ```bash
 cd prettysuite/shrinkpretty
+./build.sh
 ./run.sh examples/sample.zip
 ```
 
-Headless commands work without X11 or fonts:
+Headless commands work without X11 or fonts. On native Windows:
 
-```bash
-./shrinkpretty --list examples/sample.zip
-./shrinkpretty --extract examples/sample.zip /tmp/sample
-./shrinkpretty --create /tmp/new.zip examples/source
-./shrinkpretty --render shot.png --select src/deflate.c examples/sample.zip
-./shrinkpretty --render dark.png --theme dark --select assets/preview.png examples/sample.zip
+```powershell
+.\shrinkpretty.exe --list examples\sample.zip
+.\shrinkpretty.exe --extract examples\sample.zip F:\temp\sample
+.\shrinkpretty.exe --create F:\temp\new.zip examples\source
+.\shrinkpretty.exe --render shot.png --select src/deflate.c examples\sample.zip
+.\shrinkpretty.exe --render dark.png --theme dark --select assets/preview.png examples\sample.zip
 ```
+
+On Linux/WSL use `./shrinkpretty` and POSIX paths. Windows forward-slash, backslash and relative paths all work for archives, inputs and extraction destinations.
 
 ### Requirements
 
-- Windows 10/11 with WSLg and an x86_64 Ubuntu (or similar) WSL distro to show the window. The headless commands need neither a display nor fonts.
-- **AndoC** — the pinned Windows build vendored at [`../vendor/andoc/`](../vendor/andoc/PIN) is found automatically (`..\vendor\andoc\andoc.exe`). Legacy placements (`andoc-windows-x86_64\andoc.exe`, `andoc.exe`) and a native `andoc` on `PATH` also work. Use `-Andoc` / `EDITPRETTY_ANDOC` to override.
-- **A Linux sysroot** — the Windows AndoC links against Ubuntu's CRT, `libc.so.6` and `libm.so.6`. shrinkpretty uses the shared `../.sysroot/` at the prettysuite root when present, otherwise creates `.sysroot/` with [`scripts/make-sysroot.sh`](scripts/make-sysroot.sh) through WSL. `-Sysroot` / `-Distro` override this; a native `andoc` on Linux needs no sysroot.
-- Ubuntu and DejaVu fonts under `/usr/share/fonts/truetype/` at runtime.
+- **Native Windows:** Windows 10/11 x86_64. `shrinkpretty.exe` is self-contained apart from Windows system DLLs; BP provides the POSIX layer and BX the built-in X server, so no WSL and no separate X server are needed. The same sources also build a Linux ELF for WSL or an X desktop (`-Target linux` / `./build.sh`). Headless commands need neither a display nor fonts.
+- **AndoC** — the pinned Windows build with BP/BX vendored at [`../vendor/andoc/`](../vendor/andoc/PIN) is found automatically (`..\vendor\andoc\andoc.exe`). Legacy placements (`andoc-windows-x86_64\andoc.exe`, `andoc.exe`) and a native `andoc` on `PATH` also work. Use `-Andoc` / `SHRINKPRETTY_ANDOC` / `EDITPRETTY_ANDOC` / `ANDOC` to override. The default `build.ps1` target is native Windows and needs **no Linux sysroot**. `-Target linux` keeps the old ELF flow; it uses the shared `../.sysroot/` when present, otherwise creates `.sysroot/` with [`scripts/make-sysroot.sh`](scripts/make-sysroot.sh) through WSL (`-Sysroot` / `-Distro` override this).
+- **Fonts:** on native Windows, Segoe UI, Consolas and Georgia from `%SystemRoot%\Fonts`, with Arial/Courier/Times fallback. On Linux, Ubuntu and DejaVu under `/usr/share/fonts/truetype/`. No fonts are redistributed.
+
+### Build options
+
+```powershell
+.\build.ps1                  # native Windows -> .\shrinkpretty.exe (GUI subsystem)
+.\build.ps1 -Clean           # remove build/ and the old .exe first
+.\build.ps1 -Console         # console-subsystem Windows build for debugging
+.\build.ps1 -Target linux    # Linux ELF -> .\shrinkpretty
+```
+
+`build.sh` builds the Linux ELF by default and accepts `windows` / `--console` for a cross-compiled `.exe`. The Windows `.exe` builds in one AndoC invocation with `--target=x86_64-windows-posix`; BP/BX are linked in and no CRT/sysroot step is involved.
 
 ## Using shrinkpretty
 
@@ -152,8 +165,8 @@ Path safety: names are converted to forward slashes, components `.` are dropped,
 
 ```text
 shrinkpretty/
-├── build.ps1 / build.sh          compile + link with AndoC (7 units)
-├── run.ps1 / run.sh              launch helpers
+├── build.ps1 / build.sh          compile with AndoC (7 units; native Windows default; Linux target optional)
+├── run.ps1 / run.sh              launch helpers (run.ps1 native; -Wsl for Linux ELF/WSLg)
 ├── scripts/make-sysroot.sh       create .sysroot from the running Ubuntu/WSL system
 ├── src/
 │   ├── archive.h / archive.c     ZIP/TAR/gzip catalogue, extraction and creation
@@ -175,10 +188,11 @@ shrinkpretty/
 └── README.md
 ```
 
-This folder is the `shrinkpretty/` project inside [prettysuite](../README.md). Generated locally and ignored by git: `shrinkpretty` (binary), `build/`, `.sysroot/`, extracted demo folders, and test captures.
+This folder is the `shrinkpretty/` project inside [prettysuite](../README.md). Generated locally and ignored by git: `shrinkpretty`, `shrinkpretty.exe` (binaries), `build/`, `.sysroot/`, extracted demo folders, and test captures.
 
 ## Testing performed
 
+- **Native Windows:** built with `build.ps1` using the Windows-posix target; `--list` accepted forward-slash and backslash archive paths; `--extract` created nested folders/files under a Windows destination and extracted the sample archive correctly; `--create` accepted Windows drive paths as inputs and produced ZIP/TAR.GZ archives that listed correctly; offscreen renders opened the GUI state and a picker on Windows paths; `run.ps1` opened a real window. The native font fallback (Segoe UI/Consolas/Georgia) and UTF-8 names (`café-notes.txt`) rendered and round-tripped.
 - **DEFLATE and gzip:** 20 sample buffers (empty, repetitive text, real source files, random bytes up to 300 KB) were round-tripped against Python's `zlib` raw-deflate at levels 0/1/6/9 and `gzip`; our inflater accepted every stream and our deflater/gzip output was accepted by Python. All checks pass.
 - **Archive interoperability (Python `zipfile`, `tarfile`, `gzip` as the reference):** ZIP Store and Deflate archives; TAR in USTAR, GNU and PAX formats; TAR.GZ; single-file GZIP; extraction and mode preservation on a Linux filesystem; Unicode names and CP437 (legacy, no UTF-8 flag); GNU long paths (>100 characters) in both directions; forced ZIP64 local metadata and a hand-built ZIP64 EOCD archive; streaming ZIP with data descriptors; empty archives; unsafe paths, symlinks and BZip2 entries skipped or reported; mode preservation. Archives created by shrinkpretty (ZIP, TAR, TAR.GZ, including an empty folder) opened cleanly with Python and extracted back identically. All checks pass.
 - **Synthetic-input GUI runs** (WSLg, `SHRINKPRETTY_TEST_SYNTHETIC_ONLY=1` so real keystrokes cannot interfere): extract-all via F9 + default destination; mark two files with Space and extract only those; Ctrl+N create a ZIP from marked picker entries through the Save As prompt; mouse-click the **Open** button and open an archive from the picker; create a TAR.GZ with an invalid-extension retry. All five scenarios pass. Captured frames were also used to verify the extraction prompt, the output drawer, F8 closing/reopening it, the creation picker with marks, the Save As prompt, and the open-failure state.
@@ -196,7 +210,7 @@ This folder is the `shrinkpretty/` project inside [prettysuite](../README.md). G
 - A standalone `.gz` file can be read/previewed/extracted, but only `.tar.gz`/`.tgz` archives can be created; creating a plain single-file gzip is not implemented.
 - Preview is intentionally bounded: text up to 256 KB, images up to 32 MB (PNG/JPEG/GIF/BMP/TGA/PSD/HDR/PNM recognized by extension), and image previews over 16 million pixels are refused. No PDF, office, media or binary hex preview.
 - The picker hides dotfiles and does not accept a typed path; paths are typed only in the prompt used for extraction destinations and new archive output. Overwriting existing archives/extracted files proceeds after the prompt warning rather than a separate confirmation dialog.
-- No zoom control; only light/dark themes. The UI font chain is Ubuntu and DejaVu; glyphs absent from both (for example many CJK characters in file names) are not rendered.
+- No zoom control; only light/dark themes. The UI font chain is Ubuntu and DejaVu on Linux, and Segoe UI/Consolas/Georgia on native Windows; glyphs absent from all loaded fonts (for example many CJK characters in file names) are not rendered.
 - AndoC is a build tool only; see the repository-level [vendor/andoc/PIN](../vendor/andoc/PIN) for its pinned provenance and licensing status.
 
 ## License and credits
@@ -204,6 +218,6 @@ This folder is the `shrinkpretty/` project inside [prettysuite](../README.md). G
 Copyright 2026 balrogbob. The source, documentation, example archives and bundled assets in this project are licensed under the **Apache License, Version 2.0** — see [`LICENSE`](LICENSE) and [`NOTICE`](NOTICE).
 
 - [`stb_truetype.h`](third_party/stb_truetype.h), [`stb_image.h`](third_party/stb_image.h) and [`stb_image_write.h`](third_party/stb_image_write.h) are Sean Barrett / stb contributors' public-domain / MIT dual-licensed headers (see [`third_party/LICENSE`](third_party/LICENSE)). They render glyphs, decode preview images and write PNG screenshots.
-- The archive engine, DEFLATE implementation, CRC-32 and all UI code are original Apache-2.0 code in this repository. **No zlib, libarchive, minizip or GUI toolkit is linked**; the binary links only `libc.so.6` and `libm.so.6`.
-- **AndoC** ([github.com/balrogbob/AndoC](https://github.com/balrogbob/AndoC)) is the compiler used to build shrinkpretty; prettysuite vendors a pinned AndoC 0.1.0 Windows build at [`../vendor/andoc/`](../vendor/andoc/PIN). It is not part of shrinkpretty's Apache-2.0 sources and has no separate upstream license file at the pinned commit.
-- Fonts are loaded at runtime from the system Ubuntu and DejaVu packages; none are redistributed. The example archive's `assets/preview.png` is a screenshot of editpretty from this suite.
+- The archive engine, DEFLATE implementation, CRC-32 and all UI code are original Apache-2.0 code in this repository. **No zlib, libarchive, minizip or GUI toolkit is linked**. The Linux build links only `libc.so.6` and `libm.so.6`; the native Windows build links the BP/BX runtime through AndoC and only Windows system DLLs.
+- **AndoC** ([github.com/balrogbob/AndoC](https://github.com/balrogbob/AndoC)) is the compiler used to build shrinkpretty; prettysuite vendors a pinned AndoC 0.1.0 Windows build with BP/BX at [`../vendor/andoc/`](../vendor/andoc/PIN). It is required to build shrinkpretty and is distributed under the AndoC License, version 1.0 (source-available; see `vendor/andoc/LICENSE`), not under shrinkpretty's Apache-2.0 license. shrinkpretty is **Compiled with AndoC**, as required by that license's credit condition.
+- Fonts are loaded at runtime from the Windows system Fonts folder on native Windows, or from the system's Ubuntu and DejaVu packages on Linux; none are redistributed. The example archive's `assets/preview.png` is a screenshot of editpretty from this suite.

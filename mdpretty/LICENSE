@@ -200,3 +200,14 @@
    WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
    See the License for the specific language governing permissions and
    limitations under the License.
+
+================================================================================
+
+Compiled with AndoC
+
+This software is compiled with AndoC (https://github.com/balrogbob/andoc).
+AndoC is Copyright 2026 Joshua Richards (GitHub: balrogbob) and is distributed
+under the AndoC License, version 1.0, which is not the Apache License. See
+vendor/andoc/LICENSE in the prettysuite repository (or the AndoC repository)
+for that license. The AndoC License requires the credit "Compiled with AndoC"
+for compiled output; it does not change the license of this project's source.

@@ -230,12 +230,59 @@ static void clear_history(Editor *ed) {
     ed->coalesce = 0;
 }
 
+#if defined(__ANDOC_WINDOWS__)
+#define EDITPRETTY_WINDOWS_PATHS 1
+#else
+#define EDITPRETTY_WINDOWS_PATHS 0
+#endif
+
+static int ep_path_is_absolute(const char *path) {
+    if (!path || !path[0]) return 0;
+#if EDITPRETTY_WINDOWS_PATHS
+    if (path[0] == '/' || path[0] == '\\') return 1;
+    if (((path[0] >= 'A' && path[0] <= 'Z') || (path[0] >= 'a' && path[0] <= 'z')) &&
+        path[1] == ':')
+        return 1;
+    return 0;
+#else
+    return path[0] == '/';
+#endif
+}
+
+static const char *ep_last_path_sep(const char *path) {
+    const char *s = strrchr(path, '/');
+#if EDITPRETTY_WINDOWS_PATHS
+    {
+        const char *b = strrchr(path, '\\');
+        if (b && (!s || b > s)) s = b;
+    }
+#endif
+    return s;
+}
+
+static void ep_path_slashes(char *path) {
+#if EDITPRETTY_WINDOWS_PATHS
+    for (char *q = path; *q; q++) if (*q == '\\') *q = '/';
+#else
+    (void)path;
+#endif
+}
+
 static void set_path_fields(Editor *ed, const char *abs) {
     snprintf(ed->path, sizeof(ed->path), "%s", abs);
-    const char *slash = strrchr(ed->path, '/');
+    ep_path_slashes(ed->path);
+    const char *slash = ep_last_path_sep(ed->path);
     if (slash) {
         size_t dlen = (size_t)(slash - ed->path);
         if (dlen == 0) { ed->dir[0] = '/'; ed->dir[1] = '\0'; }
+#if EDITPRETTY_WINDOWS_PATHS
+        else if (dlen == 2 && ed->path[1] == ':') {
+            ed->dir[0] = ed->path[0];
+            ed->dir[1] = ':';
+            ed->dir[2] = '/';
+            ed->dir[3] = '\0';
+        }
+#endif
         else {
             if (dlen >= sizeof(ed->dir)) dlen = sizeof(ed->dir) - 1;
             memcpy(ed->dir, ed->path, dlen);
@@ -252,7 +299,7 @@ static void set_path_fields(Editor *ed, const char *abs) {
 static int make_abs(const char *path, char *out, size_t cap) {
     char tmp[2048];
     if (!path || !path[0]) return -1;
-    if (path[0] == '/') {
+    if (ep_path_is_absolute(path)) {
         snprintf(tmp, sizeof(tmp), "%s", path);
     } else {
         char cwd[1024];
@@ -267,6 +314,7 @@ static int make_abs(const char *path, char *out, size_t cap) {
     }
     out[o] = '\0';
     while (o > 1 && out[o - 1] == '/') out[--o] = '\0';
+    ep_path_slashes(out);
     return 0;
 }
 

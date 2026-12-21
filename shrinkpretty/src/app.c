@@ -294,9 +294,59 @@ static char *xstrdup(const char *s) {
     return p;
 }
 
+#if defined(__ANDOC_WINDOWS__)
+#define SHRINKPRETTY_APP_WINDOWS_PATHS 1
+#else
+#define SHRINKPRETTY_APP_WINDOWS_PATHS 0
+#endif
+
+static int sp_path_is_absolute(const char *path) {
+    if (!path || !path[0]) return 0;
+#if SHRINKPRETTY_APP_WINDOWS_PATHS
+    if (path[0] == '/' || path[0] == '\\') return 1;
+    if (((path[0] >= 'A' && path[0] <= 'Z') || (path[0] >= 'a' && path[0] <= 'z')) &&
+        path[1] == ':')
+        return 1;
+    return 0;
+#else
+    return path[0] == '/';
+#endif
+}
+
+static const char *sp_last_path_sep(const char *path) {
+    const char *s = strrchr(path, '/');
+#if SHRINKPRETTY_APP_WINDOWS_PATHS
+    {
+        const char *b = strrchr(path, '\\');
+        if (b && (!s || b > s)) s = b;
+    }
+#endif
+    return s;
+}
+
+static int sp_path_is_root(const char *path) {
+#if SHRINKPRETTY_APP_WINDOWS_PATHS
+    if (strcmp(path, "/") == 0) return 1;
+    if (path[0] && path[1] == ':' &&
+        (path[2] == '\0' || (path[2] == '/' && path[3] == '\0')))
+        return 1;
+    return 0;
+#else
+    return strcmp(path, "/") == 0;
+#endif
+}
+
+static void sp_path_slashes(char *path) {
+#if SHRINKPRETTY_APP_WINDOWS_PATHS
+    for (char *q = path; *q; q++) if (*q == '\\') *q = '/';
+#else
+    (void)path;
+#endif
+}
+
 static const char *base_name(const char *path) {
     if (!path) return "";
-    const char *slash = strrchr(path, '/');
+    const char *slash = sp_last_path_sep(path);
     return slash ? slash + 1 : path;
 }
 
@@ -328,9 +378,10 @@ static int get_cwd(char *buf, size_t cap) {
 
 static int resolve_path(const char *in, char *out, size_t cap) {
     if (!in || !in[0] || !out || cap == 0) return -1;
-    if (in[0] == '/') {
+    if (sp_path_is_absolute(in)) {
         if (strlen(in) + 1u > cap) return -1;
         memcpy(out, in, strlen(in) + 1u);
+        sp_path_slashes(out);
         return 0;
     }
     char cwd[1024];
@@ -341,6 +392,7 @@ static int resolve_path(const char *in, char *out, size_t cap) {
     memcpy(out, cwd, cl);
     if (cwd[cl - 1] != '/') out[cl++] = '/';
     memcpy(out + cl, in, il + 1u);
+    sp_path_slashes(out);
     return 0;
 }
 
@@ -2182,7 +2234,7 @@ static void picker_scan(App *a) {
         p->msg = 1;
         return;
     }
-    if (strcmp(p->dir, "/") != 0) picker_add(p, "..", 1, 0);
+    if (!sp_path_is_root(p->dir)) picker_add(p, "..", 1, 0);
     struct dirent *de;
     while ((de = readdir(d)) != NULL) {
         const char *name = de->d_name;
@@ -2217,11 +2269,17 @@ static void picker_ensure_visible(Picker *p, int rows) {
 }
 
 static void picker_dir_up(Picker *p) {
-    if (strcmp(p->dir, "/") == 0) return;
+    if (sp_path_is_root(p->dir)) return;
     size_t n = strlen(p->dir);
-    while (n > 1 && p->dir[n - 1] == '/') p->dir[--n] = '\0';
-    char *slash = strrchr(p->dir, '/');
+    while (n > 1 && (p->dir[n - 1] == '/' || p->dir[n - 1] == '\\')) p->dir[--n] = '\0';
+    char *slash = (char *)sp_last_path_sep(p->dir);
     if (!slash) { snprintf(p->dir, sizeof(p->dir), "/"); return; }
+#if SHRINKPRETTY_APP_WINDOWS_PATHS
+    if (slash == p->dir + 2 && p->dir[1] == ':') {
+        slash[1] = '\0';
+        return;
+    }
+#endif
     if (slash == p->dir) p->dir[1] = '\0';
     else *slash = '\0';
 }
@@ -2239,10 +2297,11 @@ static void picker_open_at(App *a, const char *dir, int mode) {
     if (get_cwd(cwd, sizeof(cwd)) != 0) cwd[0] = '\0';
     if (!dir || !dir[0] || strcmp(dir, ".") == 0)
         snprintf(tmp, sizeof(tmp), "%s", cwd[0] ? cwd : ".");
-    else if (dir[0] == '/')
+    else if (sp_path_is_absolute(dir))
         snprintf(tmp, sizeof(tmp), "%s", dir);
     else
         snprintf(tmp, sizeof(tmp), "%s/%s", cwd[0] ? cwd : ".", dir);
+    sp_path_slashes(tmp);
     picker_free_entries(p);
     picker_clear_marks(p);
     p->open = 1;
@@ -2250,7 +2309,7 @@ static void picker_open_at(App *a, const char *dir, int mode) {
     if (realpath(tmp, resolved)) snprintf(p->dir, sizeof(p->dir), "%s", resolved);
     else snprintf(p->dir, sizeof(p->dir), "%s", tmp);
     size_t l = strlen(p->dir);
-    while (l > 1 && p->dir[l - 1] == '/') p->dir[--l] = '\0';
+    while (l > 1 && p->dir[l - 1] == '/' && !sp_path_is_root(p->dir)) p->dir[--l] = '\0';
     picker_scan(a);
     a->dirty = 1;
 }
@@ -2594,7 +2653,7 @@ static void picker_key(App *a, unsigned int ks, unsigned int state) {
         return;
     }
     if (ks == 0xFF08u) {
-        if (strcmp(p->dir, "/") != 0) {
+        if (!sp_path_is_root(p->dir)) {
             picker_dir_up(p);
             picker_scan(a);
         }
@@ -2622,7 +2681,7 @@ static void picker_key(App *a, unsigned int ks, unsigned int state) {
         return;
     }
     if (ks == 0xFF51u) { /* Left: parent folder */
-        if (strcmp(p->dir, "/") != 0) {
+        if (!sp_path_is_root(p->dir)) {
             picker_dir_up(p);
             picker_scan(a);
         }
@@ -2867,10 +2926,13 @@ static void app_start_open_picker(App *a) {
     char dir[1024], cwd[1024];
     if (get_cwd(cwd, sizeof(cwd)) != 0) cwd[0] = '\0';
     if (app_has_archive(a) && a->arc.path[0]) {
-        const char *slash = strrchr(a->arc.path, '/');
+        const char *slash = sp_last_path_sep(a->arc.path);
         if (slash) {
-            if (slash == a->arc.path) snprintf(dir, sizeof(dir), "/");
-            else snprintf(dir, sizeof(dir), "%.*s", (int)(slash - a->arc.path), a->arc.path);
+            size_t n = (size_t)(slash - a->arc.path);
+            if (n == 0) snprintf(dir, sizeof(dir), "/");
+            else if (n == 2 && a->arc.path[1] == ':')
+                snprintf(dir, sizeof(dir), "%c:/", a->arc.path[0]);
+            else snprintf(dir, sizeof(dir), "%.*s", (int)n, a->arc.path);
         } else {
             snprintf(dir, sizeof(dir), "%s", cwd[0] ? cwd : ".");
         }
@@ -3416,7 +3478,7 @@ int main(int argc, char **argv) {
     height = clampi(height, 560, 10000);
 
     if (font_init(NULL) != 0) {
-        fprintf(stderr, "shrinkpretty: could not load fonts (looked in /usr/share/fonts/truetype/ubuntu and dejavu)\n");
+        fprintf(stderr, "shrinkpretty: could not load fonts (looked in Ubuntu/DejaVu and Windows system font folders)\n");
         return 1;
     }
     if (getenv("SHRINKPRETTY_TEST_SYNTHETIC_ONLY")) g_synthetic_only = 1;

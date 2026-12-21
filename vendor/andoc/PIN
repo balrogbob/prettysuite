@@ -1,39 +1,67 @@
 prettysuite vendored dependency: AndoC
 ======================================
 
-Package:     andoc-windows-x86_64 (Windows x86_64 host build)
+Package:     andoc-windows-x86_64 (Windows x86_64 host build, with BP/BX)
 Version:     andoc (AndoC) 0.1.0
 Upstream:    https://github.com/balrogbob/AndoC
-Pinned at:   226742547c4f192949806aaef70dd83902b9ae8f
-             "CI: build the compiler for Linux, macOS and Windows on x86_64 and arm64"
-             2026-12-20 10:04:27 +0000
+Source pin:  3717d7dab922711ebd0a9b70f5953c1bce19a981
+             "docs/BX.md: measured PutImage range"
+             2026-12-21 04:00:23 +0000
+             (PR #12, merged into upstream main by
+              9ba4d4fdd83aa691a5a29416a23063496a877af1,
+              "Merge pull request #12", 2026-12-20 21:25:17 -0700)
+Prebuilt:    andoc-windows-x86_64 artifact from the upstream "Build compiler"
+             GitHub Actions workflow, run 50727402642 (head 3717d7da).
 Vendored:    2026-12-20
+
+At vendoring time upstream main was b6a0e92e17462b066c33e4e9f37ae71baf29a6a2
+(Merge pull request #13).  PR #13 is an arm64/fuzz compiler follow-up; the
+prebuilt package above was produced from PR #12's head and contains the BP/BX
+Windows-posix work needed by prettysuite.
 
 Artifact contents:
   andoc.exe            the compiler, assembler and linker (Windows x86_64)
-  include/             AndoC's bundled headers (freestanding C library headers)
-  lib/                 AndoC's bundled runtime libraries
+  include/             AndoC's bundled headers, including include/posix/
+  lib/x86_64/libandoc_rt.a
+                       Linux x86_64 runtime
+  lib/aarch64/libandoc_rt.a
+                       Linux arm64 runtime
+  lib/x86_64-windows/  Windows x86_64 runtime, .def import lists and CRT
+  lib/x86_64-windows-posix/libandoc_posix.a
+                       BP (Balrog POSIX) and BX (Balrog X), linked into
+                       --target=x86_64-windows-posix executables
+  LICENSE              AndoC License, version 1.0
   README.md            upstream README from the package
-  SHA256SUMS           checksums of the package files (andoc.exe, include/,
-                       lib/ and README.md)
+  SHA256SUMS           checksums of the package files (andoc.exe, LICENSE,
+                       include/, lib/ and README.md)
 
 Provenance:
   This is the andoc-windows-x86_64 package produced by upstream's
-  "Build compiler" GitHub Actions workflow. The README.md in this package is
-  git blob a926efc57e2a20d7d5da2c11ba357e8d79fac220, which is the README.md
-  at the pinned commit above. andoc.exe reports version 0.1.0.
+  "Build compiler" GitHub Actions workflow for PR #12's head commit above.
+  andoc.exe (895,110 bytes) reports "andoc (AndoC) 0.1.0"; its SHA-256 is
+  77c8c9a0a0872a2ca6bf62365d61da822c06aa459ce5484640ff11f8e27f9c70.
 
 Licensing:
-  Upstream AndoC has no LICENSE file at the pinned commit. It is vendored
-  here by the prettysuite author (the upstream owner) as a build tool and is
-  not relicensed by prettysuite's Apache-2.0 LICENSE. If you redistribute
-  AndoC separately, add a license upstream first.
+  AndoC is Copyright 2026 Joshua Richards (GitHub: balrogbob) and is
+  distributed under the AndoC License, version 1.0, which is included here as
+  LICENSE.  That is a source-available license, not an OSI open-source or FSF
+  free-software license; it restricts distribution of modified versions.
+  Section 5.1 permits redistribution of unmodified compiled AndoC binaries,
+  its runtime components and its headers, and section 5.2 requires including
+  the LICENSE file.  The unmodified package is vendored here for that reason.
+  Section 3.2 requires compiled output to carry the credit "Compiled with
+  AndoC"; prettysuite's own LICENSE, NOTICE and READMEs include that credit.
+  prettysuite's own source remains under Apache-2.0 and is not relicensed by
+  AndoC's license.
 
 Verify:
   cd vendor/andoc && sha256sum -c SHA256SUMS
 
 How it is found:
-  mdpretty/build.ps1, editpretty/build.ps1 and shrinkpretty/build.ps1 look for
-  ../vendor/andoc/andoc.exe automatically. editpretty also locates
-  ../vendor/andoc/andoc.exe relative to its executable at runtime for F9
-  compiles. Pass -Andoc <path> or set ANDOC / EDITPRETTY_ANDOC to override.
+  mdpretty/build.ps1, editpretty/build.ps1 and shrinkpretty/build.ps1 find
+  ../vendor/andoc/andoc.exe automatically.  The default build.ps1 target is
+  now native Windows (x86_64-windows-posix, no WSL or sysroot); -Target linux
+  keeps the Linux ELF flow.  editpretty locates ../vendor/andoc/andoc.exe at
+  runtime for its F9/style Compile button and compiles the open .c file with
+  the same Windows-posix target.  Pass -Andoc <path> or set ANDOC /
+  MDPRETTY_ANDOC / EDITPRETTY_ANDOC to override.

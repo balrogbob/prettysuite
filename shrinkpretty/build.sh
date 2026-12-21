@@ -4,15 +4,58 @@
 #
 # build.sh - build shrinkpretty from WSL/Linux.
 #
-# Uses a native `andoc` on PATH when available; otherwise it calls build.ps1
-# through PowerShell interop (bundled Windows AndoC). A native andoc uses the
-# host C library by default; if .sysroot/ exists or ANDOC_SYSROOT is set it is
-# passed to AndoC instead.
+# Usage: ./build.sh [linux|windows] [--console]
+#   linux      (default) build the native Linux ELF. Uses a native `andoc` on
+#              PATH when available, otherwise falls back to build.ps1 through
+#              PowerShell interop (which uses the bundled Windows AndoC).
+#   windows    cross-compile <app>.exe with AndoC's x86_64-windows-posix
+#              target. A native `andoc` that supports the target is required;
+#              without one this falls back to build.ps1 -Target windows.
+#   --console  for windows, build the console subsystem instead of GUI
+#              (-mwindows is omitted).
 set -euo pipefail
 cd "$(dirname "$0")"
+APP=shrinkpretty
+TARGET=linux
+CONSOLE=0
+for arg in "$@"; do
+    case "$arg" in
+        linux|windows) TARGET="$arg" ;;
+        --console) CONSOLE=1 ;;
+        *) echo "usage: $0 [linux|windows] [--console]" >&2; exit 2 ;;
+    esac
+done
+ANDOC="${ANDOC:-andoc}"
 
-if command -v andoc >/dev/null 2>&1; then
-    ANDOC="${ANDOC:-andoc}"
+if [ "$TARGET" = "windows" ]; then
+    if command -v "$ANDOC" >/dev/null 2>&1; then
+        args=(--target=x86_64-windows-posix -O2 -std=c11 -I src)
+        if [ "$CONSOLE" -eq 0 ]; then args+=(-mwindows); fi
+        args+=(src/*.c -o "$APP.exe" -lm)
+        echo "[andoc] x86_64-windows-posix -> $APP.exe"
+        "$ANDOC" "${args[@]}"
+        echo "[ok] $APP.exe ($(stat -c%s "$APP.exe") bytes)"
+        exit 0
+    fi
+    if command -v powershell.exe >/dev/null 2>&1; then
+        ps_args=(-NoProfile -ExecutionPolicy Bypass -File "$(wslpath -w "$PWD/build.ps1")" -Target windows)
+        if [ "$CONSOLE" -eq 1 ]; then ps_args+=(-Console); fi
+        powershell.exe "${ps_args[@]}"
+        exit 0
+    fi
+    if command -v pwsh >/dev/null 2>&1; then
+        ps_args=(-NoProfile -File "$PWD/build.ps1" -Target windows)
+        if [ "$CONSOLE" -eq 1 ]; then ps_args+=(-Console); fi
+        pwsh "${ps_args[@]}"
+        exit 0
+    fi
+    echo "error: no native andoc and no PowerShell available for the Windows build" >&2
+    echo "       install AndoC (https://github.com/balrogbob/AndoC) or run build.ps1 from Windows" >&2
+    exit 1
+fi
+
+# --- Linux ELF --------------------------------------------------------------
+if command -v "$ANDOC" >/dev/null 2>&1; then
     SYSROOT="${ANDOC_SYSROOT:-}"
     if [ -z "$SYSROOT" ]; then
         if [ -d "$PWD/.sysroot/usr" ]; then SYSROOT="$PWD/.sysroot"
@@ -20,7 +63,9 @@ if command -v andoc >/dev/null 2>&1; then
     fi
     mkdir -p build
     sysroot_flag=()
-    if [ -n "$SYSROOT" ]; then sysroot_flag=("--sysroot=$SYSROOT"); fi
+    if [ -n "$SYSROOT" ]; then
+        sysroot_flag=("--sysroot=$SYSROOT")
+    fi
     units=(archive deflate font gfx x11 highlight app)
     objs=()
     for u in "${units[@]}"; do
@@ -31,16 +76,19 @@ if command -v andoc >/dev/null 2>&1; then
     lib="/usr/lib/x86_64-linux-gnu"
     if [ -n "$SYSROOT" ]; then lib="$SYSROOT/usr/lib/x86_64-linux-gnu"; fi
     for f in crt1.o crti.o crtn.o libc.so.6 libm.so.6; do
-        if [ ! -e "$lib/$f" ]; then echo "error: missing $lib/$f (run scripts/make-sysroot.sh)" >&2; exit 1; fi
+        if [ ! -e "$lib/$f" ]; then
+            echo "error: missing $lib/$f (run scripts/make-sysroot.sh if using the Windows AndoC)" >&2
+            exit 1
+        fi
     done
-    echo "[andoc] linking shrinkpretty"
-    "$ANDOC" -nostdlib -o shrinkpretty "$lib/crt1.o" "$lib/crti.o" "${objs[@]}" \
+    echo "[andoc] linking $APP"
+    "$ANDOC" -nostdlib -o "$APP" "$lib/crt1.o" "$lib/crti.o" "${objs[@]}" \
         "$lib/libc.so.6" "$lib/libm.so.6" "$lib/crtn.o"
-    echo "[ok] shrinkpretty ($(stat -c%s shrinkpretty) bytes)"
+    echo "[ok] $APP ($(stat -c%s "$APP") bytes)"
 elif command -v powershell.exe >/dev/null 2>&1; then
-    powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$(wslpath -w "$PWD/build.ps1")"
+    powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$(wslpath -w "$PWD/build.ps1")" -Target linux
 elif command -v pwsh >/dev/null 2>&1; then
-    pwsh -NoProfile -File "$PWD/build.ps1"
+    pwsh -NoProfile -File "$PWD/build.ps1" -Target linux
 else
     echo "error: no andoc on PATH and no PowerShell interop available" >&2
     echo "       install AndoC (https://github.com/balrogbob/AndoC) or run build.ps1 from Windows" >&2

@@ -152,6 +152,42 @@ static const char *const kFallbackNames[FB_COUNT] = {
     "DejaVuSansMono-Bold.ttf"
 };
 
+/* Windows system fonts, used when the Linux Ubuntu/DejaVu packages are not
+ * installed (for example in a native x86_64-windows-posix build).  Segoe UI,
+ * Consolas and Georgia are the Win10/11 defaults; the classic Arial/Courier/
+ * Times files are a last resort.  Windows' font directory is case-insensitive.
+ * The is_bold mapping in kFaceIsBold applies to these real bold files too;
+ * real_bold is read from each font's OS/2 weight so they are not emboldened
+ * a second time. */
+static const char *const kFaceWindowsNames[FONT_FACE_COUNT] = {
+    "segoeui.ttf",
+    "segoeuib.ttf",
+    "segoeuii.ttf",
+    "segoeuiz.ttf",
+    "consola.ttf",
+    "consolab.ttf",
+    "georgia.ttf",
+    "georgiab.ttf"
+};
+
+static const char *const kFaceWindowsFallbackNames[FONT_FACE_COUNT] = {
+    "arial.ttf",
+    "arialbd.ttf",
+    "ariali.ttf",
+    "arialbi.ttf",
+    "lucon.ttf",
+    "courbd.ttf",
+    "times.ttf",
+    "timesbd.ttf"
+};
+
+static const char *const kFallbackWindowsNames[FB_COUNT] = {
+    "segoeui.ttf",
+    "segoeuib.ttf",
+    "consola.ttf",
+    "consolab.ttf"
+};
+
 /* Glyph fallback chains (slots tried in order; -1 ends the list).
  * The bold faces of the last-resort chains prefer the bold DejaVu variant. */
 static const int kFaceFallbackChain[FONT_FACE_COUNT][4] = {
@@ -272,7 +308,26 @@ static int font_load(Font *f, const char *path)
     return 1;
 }
 
-/* Search font_dir (when given), then the system Ubuntu and DejaVu dirs. */
+/* Windows system font directory (%SystemRoot%\Fonts, usually C:/Windows/Fonts). */
+static int find_in_windows_fonts(Font *f, const char *name)
+{
+    char dir[1024];
+    char path[1024];
+    const char *sysroot = getenv("SystemRoot");
+
+    if (sysroot == NULL || sysroot[0] == '\0')
+        sysroot = getenv("WINDIR");
+    if (sysroot == NULL || sysroot[0] == '\0')
+        sysroot = "C:/Windows";
+    if (!make_path(dir, sizeof(dir), sysroot, "Fonts"))
+        return 0;
+    if (!make_path(path, sizeof(path), dir, name))
+        return 0;
+    return font_load(f, path);
+}
+
+/* Search font_dir (when given), then the system Ubuntu and DejaVu dirs, then
+ * the Windows system fonts (only present on a native Windows build). */
 static int find_and_load(Font *f, const char *font_dir, const char *name)
 {
     char path[1024];
@@ -288,6 +343,8 @@ static int find_and_load(Font *f, const char *font_dir, const char *name)
             font_load(f, path))
             return 1;
     }
+    if (find_in_windows_fonts(f, name))
+        return 1;
     return 0;
 }
 
@@ -607,13 +664,16 @@ int font_init(const char *font_dir)
 
     font_shutdown();
     for (i = 0; i < FONT_FACE_COUNT; i++) {
-        if (!find_and_load(&g_faces[i], font_dir, kFaceNames[i]) &&
-            !find_and_load(&g_faces[i], font_dir, kFaceFallbackNames[i]))
-            (void)find_and_load(&g_faces[i], font_dir,
-                                kFaceFallbackNames2[i]);
+        if (find_and_load(&g_faces[i], font_dir, kFaceNames[i])) continue;
+        if (find_and_load(&g_faces[i], font_dir, kFaceFallbackNames[i])) continue;
+        if (find_and_load(&g_faces[i], font_dir, kFaceFallbackNames2[i])) continue;
+        if (find_and_load(&g_faces[i], font_dir, kFaceWindowsNames[i])) continue;
+        (void)find_and_load(&g_faces[i], font_dir, kFaceWindowsFallbackNames[i]);
     }
-    for (i = 0; i < FB_COUNT; i++)
-        (void)find_and_load(&g_fallbacks[i], font_dir, kFallbackNames[i]);
+    for (i = 0; i < FB_COUNT; i++) {
+        if (!find_and_load(&g_fallbacks[i], font_dir, kFallbackNames[i]))
+            (void)find_and_load(&g_fallbacks[i], font_dir, kFallbackWindowsNames[i]);
+    }
     return (g_faces[FONT_SANS].loaded && g_faces[FONT_SANS_BOLD].loaded) ? 0
                                                                          : -1;
 }

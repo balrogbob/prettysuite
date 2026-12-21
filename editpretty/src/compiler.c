@@ -16,6 +16,12 @@
 #include <time.h>
 #include <unistd.h>
 
+#if defined(__ANDOC_WINDOWS__) && defined(__ANDOC_POSIX__)
+#define EDITPRETTY_WINDOWS_TARGET 1
+#else
+#define EDITPRETTY_WINDOWS_TARGET 0
+#endif
+
 static char g_andoc[1024];
 static char g_sysroot[1024];
 static int g_ready = -1;
@@ -59,16 +65,17 @@ static const char *base_name(const char *path) {
 }
 
 static void dir_name(const char *path, char *out, size_t cap) {
-    const char *slash = strrchr(path, '/');
-    if (!slash) {
+    const char *slash = base_name(path);
+    slash = slash > path ? slash - 1 : path;
+    if (slash <= path && *slash != '/' && *slash != '\\') {
         snprintf(out, cap, ".");
         return;
     }
-    size_t n = (size_t)(slash - path);
-    if (n == 0) {
-        snprintf(out, cap, "/");
+    if (slash == path) {
+        snprintf(out, cap, "%c", *slash);
         return;
     }
+    size_t n = (size_t)(slash - path);
     if (n >= cap) n = cap - 1;
     memcpy(out, path, n);
     out[n] = '\0';
@@ -193,6 +200,14 @@ void compiler_init(void) {
         g_ready = 0;
         return;
     }
+#if EDITPRETTY_WINDOWS_TARGET
+    /* On the native Windows target the started AndoC compiles the open file
+     * to a Windows .exe with the x86_64-windows-posix target.  No Linux
+     * sysroot or crt object list is involved. */
+    g_native = 1;
+    g_ready = 1;
+    return;
+#else
     if (!ci_ends_with(g_andoc, ".exe")) {
         g_native = 1;
         g_ready = 1;
@@ -219,6 +234,7 @@ void compiler_init(void) {
         }
     }
     g_ready = ok ? 1 : 0;
+#endif
 }
 
 int compiler_available(void) { return g_ready == 1; }
@@ -425,8 +441,8 @@ int compiler_compile_c(const char *source, BuildResult *res) {
     if (!g_ready || !g_andoc[0]) {
         fail_message(res,
                      "AndoC was not found.\n"
-                     "Put the AndoC Windows build in andoc-windows-x86_64/andoc.exe next to editpretty,\n"
-                     "or install a native `andoc` on PATH, or set EDITPRETTY_ANDOC to the executable.");
+                     "Put the AndoC build in vendor/andoc/andoc.exe next to the repository,\n"
+                     "or install `andoc` on PATH, or set EDITPRETTY_ANDOC to the executable.");
         return -1;
     }
     if (!g_native && !g_sysroot[0]) {
@@ -436,12 +452,56 @@ int compiler_compile_c(const char *source, BuildResult *res) {
         return -1;
     }
 
+#if EDITPRETTY_WINDOWS_TARGET
+    snprintf(res->output, sizeof(res->output), "%.*s.exe", (int)(slen - 2), source);
+#else
     snprintf(res->output, sizeof(res->output), "%.*s", (int)(slen - 2), source);
-    if (!res->output[0] || res->output[strlen(res->output) - 1] == '/') {
+#endif
+    if (!res->output[0] || res->output[strlen(res->output) - 1] == '/' ||
+        res->output[strlen(res->output) - 1] == '\\') {
         fail_message(res, "Cannot work out an output file name for %s.", source);
         return -1;
     }
     char src_dir[1024], obj_path[1200];
+    dir_name(source, src_dir, sizeof(src_dir));
+
+#if EDITPRETTY_WINDOWS_TARGET
+    {
+        res->attempted = 1;
+        double t0 = now_sec();
+        unlink(res->output);
+        StrBuf log;
+        memset(&log, 0, sizeof(log));
+        sb_addf(&log, "[1/1] andoc --target=x86_64-windows-posix -O2 -std=c11 -I %s %s -o %s -lm\n",
+                src_dir, base_name(source), base_name(res->output));
+        {
+            char *argv[16];
+            int ac = 0;
+            argv[ac++] = g_andoc;
+            argv[ac++] = (char *)"--target=x86_64-windows-posix";
+            argv[ac++] = (char *)"-O2";
+            argv[ac++] = (char *)"-std=c11";
+            argv[ac++] = (char *)"-I";
+            argv[ac++] = src_dir;
+            argv[ac++] = (char *)source;
+            argv[ac++] = (char *)"-o";
+            argv[ac++] = res->output;
+            argv[ac++] = (char *)"-lm";
+            argv[ac] = NULL;
+            run_proc(argv, &log, &res->exit_code);
+        }
+        sb_nl(&log);
+        res->ok = (res->exit_code == 0);
+        res->seconds = now_sec() - t0;
+        res->log = sb_take(&log, &res->log_len);
+        parse_diagnostics(res, base_name(source));
+        if (res->attempted && !res->ok && res->error_count == 0) res->error_count = 1;
+        snprintf(res->command, sizeof(res->command),
+                 "andoc --target=x86_64-windows-posix -O2 -std=c11 %s -o %s -lm",
+                 base_name(source), base_name(res->output));
+        return res->ok ? 0 : -1;
+    }
+#endif
     dir_name(source, src_dir, sizeof(src_dir));
     snprintf(obj_path, sizeof(obj_path), "%s.editpretty.o", res->output);
 

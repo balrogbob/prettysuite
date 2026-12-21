@@ -17,12 +17,20 @@ following third-party and vendored components:
   TAR, gzip, DEFLATE and CRC-32 code in this repository under the Apache
   License, Version 2.0. No zlib, libarchive or minizip is linked.
 
-* vendor/andoc/: a pinned Windows x86_64 build of AndoC 0.1.0, from
-  https://github.com/balrogbob/AndoC at commit
-  226742547c4f192949806aaef70dd83902b9ae8f. Upstream AndoC has no LICENSE file
-  at that commit. It is vendored here by the author as a build tool and is not
-  relicensed by this repository's Apache-2.0 LICENSE. See vendor/andoc/PIN and
+* vendor/andoc/: a pinned, unmodified Windows x86_64 build of AndoC 0.1.0
+  from https://github.com/balrogbob/AndoC at source commit
+  3717d7dab922711ebd0a9b70f5953c1bce19a981, including BP (Balrog POSIX) and
+  BX (Balrog X). AndoC is Copyright 2026 Joshua Richards (GitHub: balrogbob)
+  and is distributed under the AndoC License, version 1.0 (included at
+  vendor/andoc/LICENSE). That is a source-available license, not an OSI
+  open-source license; it restricts distribution of modified versions and
+  permits redistribution of unmodified compiled binaries, runtime components
+  and headers with the LICENSE file. The AndoC License requires compiled
+  output to carry the credit "Compiled with AndoC". Prettysuite is compiled
+  with AndoC. Prettysuite's own code remains under the Apache License, Version
+  2.0, and is not relicensed by AndoC's license. See vendor/andoc/PIN and
   vendor/andoc/SHA256SUMS for provenance and checksums.
 
-Fonts loaded at runtime come from the Ubuntu and DejaVu system packages; no
-font files are redistributed.
+Fonts loaded at runtime come from the Ubuntu and DejaVu system packages on
+Linux, or from the Windows system Fonts folder on native Windows. No font
+files are redistributed.

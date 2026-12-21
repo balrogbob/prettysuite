@@ -555,15 +555,67 @@ static char *read_entire_file(const char *path, size_t *out_len) {
     return buf;
 }
 
+#if defined(__ANDOC_WINDOWS__)
+#define MDPRETTY_WINDOWS_PATHS 1
+#else
+#define MDPRETTY_WINDOWS_PATHS 0
+#endif
+
+static int path_is_absolute(const char *path) {
+    if (!path || !path[0]) return 0;
+#if MDPRETTY_WINDOWS_PATHS
+    if (path[0] == '/' || path[0] == '\\') return 1;
+    if (((path[0] >= 'A' && path[0] <= 'Z') || (path[0] >= 'a' && path[0] <= 'z')) &&
+        path[1] == ':')
+        return 1;
+    return 0;
+#else
+    return path[0] == '/';
+#endif
+}
+
+static const char *last_path_sep(const char *path) {
+    const char *s = strrchr(path, '/');
+#if MDPRETTY_WINDOWS_PATHS
+    {
+        const char *b = strrchr(path, '\\');
+        if (b && (!s || b > s)) s = b;
+    }
+#endif
+    return s;
+}
+
+static int path_is_root(const char *path) {
+#if MDPRETTY_WINDOWS_PATHS
+    if (strcmp(path, "/") == 0) return 1;
+    if (path[0] && path[1] == ':' &&
+        (path[2] == '\0' || (path[2] == '/' && path[3] == '\0')))
+        return 1;
+    return 0;
+#else
+    return strcmp(path, "/") == 0;
+#endif
+}
+
+static void path_slashes(char *path) {
+#if MDPRETTY_WINDOWS_PATHS
+    for (char *q = path; *q; q++) if (*q == '\\') *q = '/';
+#else
+    (void)path;
+#endif
+}
+
 static void path_absolute(const char *path, char *out, size_t cap) {
-    if (path[0] == '/') {
+    if (path_is_absolute(path)) {
         snprintf(out, cap, "%s", path);
+        path_slashes(out);
         return;
     }
     char cwd[1024];
     if (!getcwd(cwd, sizeof(cwd))) cwd[0] = '\0';
     if (cwd[0]) snprintf(out, cap, "%s/%s", cwd, path);
     else snprintf(out, cap, "%s", path);
+    path_slashes(out);
 }
 
 static void set_path_fields(App *a, const char *path) {
@@ -583,9 +635,17 @@ static void set_path_fields(App *a, const char *path) {
     }
     norm[o] = '\0';
     memcpy(a->file_path, norm, o + 1);
-    const char *slash = strrchr(a->file_path, '/');
+    const char *slash = last_path_sep(a->file_path);
     if (slash) {
         size_t dlen = (size_t)(slash - a->file_path);
+#if MDPRETTY_WINDOWS_PATHS
+        if (dlen == 2 && a->file_path[1] == ':') {
+            a->base_dir[0] = a->file_path[0];
+            a->base_dir[1] = ':';
+            a->base_dir[2] = '/';
+            a->base_dir[3] = '\0';
+        } else
+#endif
         if (dlen == 0) { a->base_dir[0] = '/'; a->base_dir[1] = '\0'; }
         else { if (dlen >= sizeof(a->base_dir)) dlen = sizeof(a->base_dir) - 1; memcpy(a->base_dir, a->file_path, dlen); a->base_dir[dlen] = '\0'; }
         snprintf(a->display_name, sizeof(a->display_name), "%s", slash + 1);
@@ -758,7 +818,7 @@ static void picker_scan(App *a) {
         p->msg = 1;
         return;
     }
-    if (strcmp(p->dir, "/") != 0) {
+    if (!path_is_root(p->dir)) {
         PickerEntry e;
         memset(&e, 0, sizeof(e));
         snprintf(e.name, sizeof(e.name), "..");
@@ -775,7 +835,11 @@ static void picker_scan(App *a) {
         const char *name = de->d_name;
         if (name[0] == '.') continue;
         char full[2048];
-        snprintf(full, sizeof(full), "%s%s%s", p->dir, strcmp(p->dir, "/") == 0 ? "" : "/", name);
+        {
+            size_t dl = strlen(p->dir);
+            int need_sep = dl > 0 && p->dir[dl - 1] != '/' && p->dir[dl - 1] != '\\';
+            snprintf(full, sizeof(full), "%s%s%s", p->dir, need_sep ? "/" : "", name);
+        }
         struct stat st;
         if (stat(full, &st) != 0) continue;
         int is_dir = S_ISDIR(st.st_mode);
@@ -805,6 +869,7 @@ static void picker_open_at(App *a, const char *dir) {
     Picker *p = &a->picker;
     p->open = 1;
     snprintf(p->dir, sizeof(p->dir), "%s", (dir && dir[0]) ? dir : ".");
+    path_slashes(p->dir);
     picker_scan(a);
     a->dirty = 1;
 }
@@ -817,8 +882,15 @@ static void picker_close(App *a) {
 }
 
 static void picker_dir_up(Picker *p) {
-    char *slash = strrchr(p->dir, '/');
+    char *slash = (char *)last_path_sep(p->dir);
     if (!slash) return;
+#if MDPRETTY_WINDOWS_PATHS
+    if (slash == p->dir + 2 && p->dir[1] == ':') {
+        if (slash[1] == '\0') return;
+        slash[1] = '\0';
+        return;
+    }
+#endif
     if (slash == p->dir) {
         p->dir[1] = '\0';
     } else {
@@ -1770,7 +1842,7 @@ int main(int argc, char **argv) {
     if (height < 360) height = 360;
     signal(SIGCHLD, SIG_IGN);
     if (font_init(NULL) != 0) {
-        fprintf(stderr, "mdpretty: could not load fonts (looked in /usr/share/fonts/truetype/ubuntu and dejavu)\n");
+        fprintf(stderr, "mdpretty: could not load fonts (looked in Ubuntu/DejaVu and Windows system font folders)\n");
         return 1;
     }
 

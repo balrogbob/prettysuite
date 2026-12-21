@@ -10,3 +10,9 @@ licensed under the Apache License, Version 2.0.
 The archive engine (ZIP, TAR, gzip, DEFLATE and CRC-32) is implemented in
 this project's src/archive.c and src/deflate.c and links no compression or
 archive library.
+
+shrinkpretty is compiled with AndoC (https://github.com/balrogbob/andoc).
+AndoC is Copyright 2026 Joshua Richards (GitHub: balrogbob) and is distributed
+under the AndoC License, version 1.0 (see prettysuite's vendor/andoc/LICENSE).
+That source-available license is not the Apache License and does not relicense
+shrinkpretty's own sources.

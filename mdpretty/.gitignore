@@ -1,6 +1,7 @@
 # Build outputs
 /build/
 /mdpretty
+/mdpretty.exe
 *.o
 
 # Local build dependencies (not part of the source repository)

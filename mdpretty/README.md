@@ -26,57 +26,62 @@
 
 ## How to build and run
 
-The project is set up for **Windows + Ubuntu WSL**. AndoC is a Windows executable that produces 64-bit x86_64 **Linux ELF** binaries, so the viewer runs inside WSL and its window is shown by WSLg.
+The project builds natively on **Windows** with AndoC's `x86_64-windows-posix` target. Each `.exe` links BP (Balrog POSIX) and BX (Balrog X server) in, so no WSL and no separate X server are required. The same sources also build a 64-bit **Linux ELF** for WSLg or a real X server.
 
 ### Requirements
 
-- Windows 10/11 with WSLg (Ubuntu 22.04+ or similar, x86_64).
-- **AndoC** — vendored at [`../vendor/andoc/andoc.exe`](../vendor/andoc/PIN) in prettysuite (pinned AndoC 0.1.0; see [`../vendor/andoc/PIN`](../vendor/andoc/PIN)). `build.ps1` finds it automatically; you can also pass `-Andoc <path-to-andoc.exe>`, set `ANDOC` / `EDITPRETTY_ANDOC`, or put `andoc-windows-x86_64/` beside `build.ps1`. Keep `andoc.exe`, `include/` and `lib/` together when supplying your own copy.
-- **A Linux sysroot** — the Windows AndoC needs your Ubuntu headers, CRT objects, `libc.so.6` and `libm.so.6` to link the ELF. The build checks `mdpretty/.sysroot/` first, then the shared `../.sysroot/` at the prettysuite root; if neither exists it creates the project `.sysroot/` by running [`scripts/make-sysroot.sh`](scripts/make-sysroot.sh) through WSL. To do it by hand or for another distro: `wsl -d Ubuntu -- bash scripts/make-sysroot.sh`, or pass `-Sysroot <dir>` / `-Distro <name>`.
-- Fonts: Ubuntu and DejaVu families under `/usr/share/fonts/truetype/`. If Ubuntu is missing, DejaVu is used automatically. (On the Ubuntu package in this environment, the `Ubuntu-*.ttf` names are variable-font symlinks; see *Fonts & bold* below.)
+- Windows 10/11 x86_64 for the native build. For the optional Linux ELF, an x86_64 Linux or WSLg environment.
+- **AndoC** — vendored at [`../vendor/andoc/andoc.exe`](../vendor/andoc/PIN) in prettysuite (pinned AndoC 0.1.0 with BP/BX; see [`../vendor/andoc/PIN`](../vendor/andoc/PIN)). `build.ps1` finds it automatically; you can also pass `-Andoc <path-to-andoc.exe>`, set `ANDOC` / `MDPRETTY_ANDOC` / `EDITPRETTY_ANDOC`, or put `andoc-windows-x86_64/` beside `build.ps1`. Keep `andoc.exe`, `include/` and `lib/` together when supplying your own copy.
+- **Fonts:** on native Windows, Segoe UI, Consolas and Georgia from `%SystemRoot%\Fonts` are used, with Arial/Courier/Times as a last resort. On Linux, Ubuntu and DejaVu families under `/usr/share/fonts/truetype/` are used (DejaVu automatically when Ubuntu is missing). No font files are redistributed.
+- **Only for the optional Linux ELF built from Windows:** a Linux sysroot (`-Target linux`). The default Windows build needs neither WSL nor a sysroot. The build checks `mdpretty/.sysroot/`, then `../.sysroot/` at the prettysuite root, and can create the project `.sysroot/` by running [`scripts/make-sysroot.sh`](scripts/make-sysroot.sh) through WSL. `-Sysroot <dir>` / `-Distro <name>` override this.
 
 ### Build
 
 ```powershell
 # From PowerShell in this folder (AndoC found in ..\vendor\andoc\andoc.exe)
-./build.ps1
+.\build.ps1                     # -> mdpretty.exe (native Windows, GUI subsystem)
+.\build.ps1 -Clean
+.\build.ps1 -Console            # console subsystem for debugging
 
-# Or point at AndoC wherever you keep it
-./build.ps1 -Andoc C:\tools\andoc\andoc.exe
+# Optional: build the Linux ELF (WSLg / X11) instead
+.\build.ps1 -Target linux
 
-# Other options: -Clean, -Sysroot <dir>, -Distro <wsl-distro>
+# Point at AndoC wherever you keep it
+.\build.ps1 -Andoc C:\tools\andoc\andoc.exe
 ```
 
-This runs AndoC over `src/md.c`, `src/font.c`, `src/gfx.c`, `src/layout.c`, `src/x11.c` and `src/app.c`, then links `./mdpretty` with AndoC's built-in linker. Inside WSL you can also run `./build.sh`: it uses a native `andoc` on `PATH` if there is one (no Windows AndoC or sysroot needed on a Linux host), otherwise it calls `build.ps1` through `powershell.exe`. With AndoC vendored, Ubuntu WSL is the only setup step.
+The native build runs AndoC in one invocation over `src/md.c`, `src/font.c`, `src/gfx.c`, `src/layout.c`, `src/x11.c` and `src/app.c`, producing a self-contained `./mdpretty.exe` that imports only Windows system DLLs. The optional Linux target compiles objects and links `./mdpretty` with AndoC's built-in linker and a sysroot. Inside WSL, `./build.sh` builds the Linux ELF (native `andoc` if present, else `build.ps1 -Target linux` through `powershell.exe`); `./build.sh windows` cross-compiles `mdpretty.exe` when a native `andoc` or PowerShell fallback is available.
 
-`./mdpretty`, `build/` and `.sysroot/` are build artifacts ignored by git; the pinned AndoC lives in the repository-level [`../vendor/andoc/`](../vendor/andoc/PIN) directory. This folder is the `mdpretty/` project inside [prettysuite](../README.md).
+`mdpretty.exe`, `mdpretty`, `build/` and `.sysroot/` are build artifacts ignored by git; the pinned AndoC lives in the repository-level [`../vendor/andoc/`](../vendor/andoc/PIN) directory. This folder is the `mdpretty/` project inside [prettysuite](../README.md).
 
 ### Run
 
 ```powershell
-./run.ps1                              # built-in welcome document
-./run.ps1 -File docs/demo.md           # the showcase document
-./run.ps1 -File C:\notes\todo.md -Theme dark
+.\run.ps1                              # built-in welcome document
+.\run.ps1 -File docs/demo.md           # the showcase document
+.\run.ps1 -File C:\notes\todo.md -Theme dark
 ```
 
-Or from inside WSL:
+`run.ps1` starts `mdpretty.exe` directly; no WSL is involved. Or from inside WSL after building the Linux target:
 
 ```bash
 ./run.sh docs/demo.md
 ./mdpretty --help
 ```
 
-`run.ps1` converts your Windows file path for WSL and starts the viewer in a new process; WSLg displays the window on your desktop.
+The legacy WSLg launch is still available with `.\run.ps1 -Wsl` after `.\build.ps1 -Target linux`; WSLg then displays the Linux ELF's window.
 
 ### Offscreen rendering
 
 No display is needed to produce a PNG — the exact same renderer paints into a memory canvas first:
 
-```bash
-./mdpretty --render shot.png --width 1180 --height 820 docs/demo.md
-./mdpretty --render dark.png --theme dark docs/demo.md
-./mdpretty --render picker.png --picker docs docs/demo.md
+```powershell
+.\mdpretty.exe --render shot.png --width 1180 --height 820 docs\demo.md
+.\mdpretty.exe --render dark.png --theme dark docs\demo.md
+.\mdpretty.exe --render picker.png --picker docs docs\demo.md
 ```
+
+On Linux/WSL, use `./mdpretty` in place of `.\mdpretty.exe`. A Windows forward-slash path, backslash path or relative path all work.
 
 Options: `--theme light|dark`, `--zoom PERCENT`, `--width N`, `--height N`, `--scroll N`, `--picker DIR`, `--render OUT.png`, `--version`, `--help`.
 
@@ -147,27 +152,29 @@ AndoC is shared from the prettysuite root at `../vendor/andoc/`; the sibling `..
 
 `stb_truetype` does not apply variable-font axes. On current Ubuntu packages `Ubuntu-R.ttf`, `Ubuntu-B.ttf`, `Ubuntu-RI.ttf` and `UbuntuMono-R.ttf` are symlinks to variable fonts whose default instance is Regular, so loading `Ubuntu-B.ttf` would silently give regular text. `font.c` therefore loads the Regular/Italic Ubuntu files for every weight and **synthesizes bold** with a subpixel horizontal dilation (which is why headings and `<strong>` look properly heavy). DejaVu Serif Bold and the DejaVu fallback fonts are real static bold files and are not emboldened. Missing glyphs fall back to DejaVu Sans / DejaVu Sans Mono, then to a drawn replacement box.
 
+On native Windows, when the Ubuntu/DejaVu files are absent, `font.c` loads the Windows system fonts instead: Segoe UI (regular/bold/italic/bold-italic) for UI/body text, Consolas for code, Georgia for serif headings, with Arial/Courier/Times as the final fallback. Windows bold faces carry their own bold outlines (`real_bold` is read from the OS/2 weight), so they are not emboldened a second time. The layout adapts to their metrics; no fonts are bundled or redistributed.
+
 ### X11 notes
 
 `x11.c` implements just the protocol it needs: setup/handshake (with an `~/.Xauthority` cookie retry), `CreateWindow`, `MapWindow`, atoms and properties, `WM_DELETE_WINDOW`, `WM_NORMAL_HINTS`, `PutImage`, keyboard-mapping lookup, cursor glyphs, and event decoding for keys, buttons, motion, leave, resize and client messages. Transport is the local Unix socket (`/tmp/.X11-unix/XN`); TCP and non-TrueColor visuals are not supported. Keysyms are looked up from the server's keyboard map using the Shift state, so the shortcuts work on remapped layouts.
 
 ## Verification notes
 
-- Built and linked with AndoC (Windows build driving WSL's toolchain); the resulting ELF runs under Ubuntu WSL.
+- Built with AndoC's `x86_64-windows-posix` target as a self-contained Windows `.exe` (BP/BX linked in) and also with the legacy Linux ELF flow. Native Windows checks: offscreen renders with Segoe UI/Georgia, forward-slash and backslash paths, and a live window opened through `run.ps1` (Win32 window title `mdpretty — demo.md`).
 - Offscreen renders at multiple widths (560, 600, 1180 px), scroll positions, themes, zoom levels, error pages and picker overlays were inspected.
 - The live window was exercised through synthetic X11 events from a second client: theme toggle, page scrolling, `Ctrl+O` picker, `T`/`Space`/arrow input, clicking a TOC entry and an in-document anchor, resizing to 860×700 and 560×720 (frames captured with `GetImage`), quitting with `Q`, and closing via `WM_DELETE_WINDOW`.
 - Parser suite: 165 checks, ASan/UBSan clean, ~9 ms for a 230 KB document. Font wrapper: 6,303 checks including fallback and allocation-failure paths. Full-app offscreen runs passed under AddressSanitizer/UBSan.
 
-Known limitations: x86_64 Linux ELF only (that is what AndoC emits), local X11 socket only, no remote image fetching, and no live editing of the document.
+Known limitations: the renderer supports the local X11 socket only (under native Windows that socket is answered in-process by BX's embedded X server; remote X servers are not used), no remote image fetching, and no live editing of the document. Native Windows fonts are the Windows system faces rather than the Ubuntu/DejaVu faces used on Linux, so text metrics differ slightly from the Linux screenshots.
 
 ## Third-party
 
 - [`stb_truetype.h`](third_party/stb_truetype.h), [`stb_image.h`](third_party/stb_image.h), [`stb_image_write.h`](third_party/stb_image_write.h) — Sean Barrett / stb contributors, dual public domain / MIT (see [`third_party/LICENSE`](third_party/LICENSE)). These stay under their own permissive license and are not relicensed under Apache 2.0.
-- **AndoC** is the compiler, assembler and linker used to build this project: [github.com/balrogbob/AndoC](https://github.com/balrogbob/AndoC). It is fetched separately and is not part of this repository.
-- Fonts are loaded at runtime from the system's Ubuntu and DejaVu packages; no font files are redistributed.
+- **AndoC** is the compiler, assembler and linker used to build this project: [github.com/balrogbob/AndoC](https://github.com/balrogbob/AndoC). prettysuite vendors a pinned, unmodified AndoC 0.1.0 Windows build (including BP/BX) at [`../vendor/andoc/`](../vendor/andoc/PIN). It is required to build mdpretty and is distributed under the AndoC License, version 1.0 (source-available; see `vendor/andoc/LICENSE`), not under mdpretty's Apache-2.0 license. mdpretty is **Compiled with AndoC**, as required by that license's credit condition.
+- Fonts are loaded at runtime from the Windows system Fonts folder on native Windows, or from the system's Ubuntu and DejaVu packages on Linux; no font files are redistributed.
 
 ## License
 
 Copyright 2026 balrogbob.
 
-The source code, documentation and bundled assets in this repository are licensed under the **Apache License, Version 2.0** — see [`LICENSE`](LICENSE) and [`NOTICE`](NOTICE). The vendored `third_party/stb_*.h` headers remain under their own public-domain / MIT terms (see [`third_party/LICENSE`](third_party/LICENSE)).
+The source code, documentation and bundled assets in this repository are licensed under the **Apache License, Version 2.0** — see [`LICENSE`](LICENSE) and [`NOTICE`](NOTICE). The vendored `third_party/stb_*.h` headers remain under their own public-domain / MIT terms (see [`third_party/LICENSE`](third_party/LICENSE)). mdpretty is compiled with AndoC; see `LICENSE`'s *Compiled with AndoC* notice and [`../vendor/andoc/PIN`](../vendor/andoc/PIN).

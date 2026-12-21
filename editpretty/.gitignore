@@ -1,6 +1,7 @@
 # Build outputs
 /build/
 /editpretty
+/editpretty.exe
 *.o
 
 # Local build dependencies (fetched or shared, not source)
@@ -10,7 +11,9 @@
 
 # Demo / test artifacts
 /examples/hello
+/examples/hello.exe
 /examples/broken
+/examples/broken.exe
 .testdrive/
 .clip/
 .shots/

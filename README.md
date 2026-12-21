@@ -1,13 +1,13 @@
 # prettysuite
 
-**Tiny, toolkit-free desktop apps for Markdown, code and archives.** Three pure-C programs that draw every pixel themselves and link only against `libc`/`libm` — plus a pinned compiler so they can build C projects without a terminal full of setup.
+**Tiny, toolkit-free desktop apps for Markdown, code and archives.** Three pure-C programs that draw every pixel themselves — plus a pinned compiler so they can build C projects without a terminal full of setup.
+
+All three apps run **natively on Windows** as self-contained `.exe` files using AndoC's `x86_64-windows-posix` target, which links the BP (Balrog POSIX) layer and BX (Balrog X server) into each program. No WSL is needed, and there is no separate X server to install. They also still build as 64-bit Linux ELFs and speak the X11 wire protocol directly (no `libX11`, no GTK/Qt/SDL, no browser engine) for WSLg or a real X server.
 
 | [mdpretty](mdpretty/) | [editpretty](editpretty/) | [shrinkpretty](shrinkpretty/) |
 | :---: | :---: | :---: |
 | ![mdpretty in the light theme](mdpretty/docs/screenshot-light.png) | ![editpretty editing and compiling a C file](editpretty/docs/screenshot-editor.png) | ![shrinkpretty browsing an archive with a source preview](shrinkpretty/docs/screenshot-browse.png) |
 | A calm, typographic Markdown viewer: serif headings, syntax-highlighted code, local images, TOC, themes, picker, zoom. | A small code editor: syntax highlighting for 16 languages, undo/redo, auto-indent, a file picker, a built-in AndoC **Compile** button, and the mdpretty Markdown preview. | A small archive manager: browse ZIP, TAR, TAR.GZ and gzip archives, preview text and images, extract all or marked entries, and create ZIP/TAR/TAR.GZ archives — archive and DEFLATE code written from scratch. |
-
-All three apps run as 64-bit Linux ELFs under WSLg and speak the X11 wire protocol directly (no `libX11`, no GTK/Qt/SDL, no browser engine).
 
 ## Repository layout
 
@@ -17,7 +17,7 @@ prettysuite/
 ├── editpretty/        code editor + compiler front end (see editpretty/README.md)
 ├── shrinkpretty/      archive manager (see shrinkpretty/README.md)
 ├── vendor/
-│   └── andoc/         pinned AndoC 0.1.0 Windows x86_64 build + include/ + lib/
+│   └── andoc/         pinned AndoC 0.1.0 (Windows host) + headers + BP/BX libs + LICENSE
 ├── README.md          this overview
 ├── ROADMAP.md         suite plan, shared architecture and backlog
 ├── LICENSE            Apache License 2.0 (all three apps)
@@ -26,38 +26,38 @@ prettysuite/
 
 `mdpretty/`, `editpretty/` and `shrinkpretty/` are standalone projects; each has its own `src/`, `build.ps1`, `build.sh`, `run.ps1`, `run.sh`, `third_party/`, `docs/`, `LICENSE` and `NOTICE`. The shared bits live at the top level:
 
-- `vendor/andoc/` — a **pinned** AndoC Windows build. See [`vendor/andoc/PIN`](vendor/andoc/PIN) for the upstream commit, version (`andoc (AndoC) 0.1.0`), artifact description and the reason it is bundled. `SHA256SUMS` pins every file; verify with `cd vendor/andoc && sha256sum -c SHA256SUMS`.
-- `.sysroot/` — *not tracked*. The first Windows-AndoC build creates it from your Ubuntu WSL's headers, CRT objects, glibc and libm. All three projects automatically reuse `../.sysroot/` when it exists. Building from WSL with a native `andoc` on `PATH` does not need a sysroot.
+- `vendor/andoc/` — a **pinned** AndoC Windows build. See [`vendor/andoc/PIN`](vendor/andoc/PIN) for the upstream commit, version (`andoc (AndoC) 0.1.0`), artifact contents and the reason it is bundled. The package includes the BP (Balrog POSIX) runtime and BX X server for `x86_64-windows-posix`, plus AndoC's own [`LICENSE`](vendor/andoc/LICENSE). `SHA256SUMS` pins every file; verify with `cd vendor/andoc && sha256sum -c SHA256SUMS`.
+- `.sysroot/` — *not tracked*. Only needed for the optional Linux ELF build driven from Windows (`build.ps1 -Target linux`). The default native Windows build (`build.ps1`) needs no sysroot and no WSL. The Linux build can create `.sysroot/` from Ubuntu WSL; all three projects automatically reuse `../.sysroot/` when it exists.
 
 ## Quick start
 
-Requirements: Windows 10/11 with WSLg and an x86_64 Ubuntu (or similar) WSL distro; Ubuntu/DejaVu fonts under `/usr/share/fonts/truetype/` at runtime. No separate AndoC download is needed — it is vendored.
+Requirements: Windows 10/11 x86_64. **No WSL and no X server are needed.** The apps use the Windows system fonts (Segoe UI, Consolas and Georgia; classic Arial/Courier/Times as fallback). No separate AndoC download is needed — it is vendored.
 
 From PowerShell:
 
 ```powershell
 cd prettysuite\mdpretty
-.\build.ps1 -Clean              # uses ..\vendor\andoc\andoc.exe
+.\build.ps1 -Clean              # uses ..\vendor\andoc\andoc.exe -> mdpretty.exe
 .\run.ps1                       # optional: .\run.ps1 -File docs\demo.md
 
 cd ..\editpretty
-.\build.ps1 -Clean
-.\run.ps1                       # opens examples\hello.c; press F9 to compile
+.\build.ps1 -Clean              # -> editpretty.exe
+.\run.ps1                       # opens examples\hello.c; press F9 to compile to hello.exe
 
 cd ..\shrinkpretty
-.\build.ps1 -Clean
+.\build.ps1 -Clean              # -> shrinkpretty.exe
 .\run.ps1                       # opens examples\sample.zip
 ```
 
-From WSL:
+`build.ps1` defaults to the native Windows target (single AndoC invocation, GUI subsystem, no sysroot). Use `.\build.ps1 -Target linux` to build the Linux ELF (launch it with `.\run.ps1 -Wsl` on WSLg), or `-Console` for a console-subsystem Windows build. If you do want Linux/WSL:
 
 ```bash
-cd /mnt/f/prettysuite/mdpretty && ./run.sh docs/demo.md
-cd /mnt/f/prettysuite/editpretty && ./run.sh examples/hello.c
-cd /mnt/f/prettysuite/shrinkpretty && ./run.sh examples/sample.zip
+cd /mnt/f/prettysuite/mdpretty && ./build.sh && ./run.sh docs/demo.md
+cd /mnt/f/prettysuite/editpretty && ./build.sh && ./run.sh examples/hello.c
+cd /mnt/f/prettysuite/shrinkpretty && ./build.sh && ./run.sh examples/sample.zip
 ```
 
-`build.sh` inside WSL uses a native `andoc` on `PATH` if present, otherwise delegates to `build.ps1` via `powershell.exe`. Each project's README covers its controls, architecture, tests and limitations in detail; `editpretty` also has a [feature tour](editpretty/docs/tour.md).
+`build.sh` defaults to the Linux ELF; `./build.sh windows` cross-compiles a Windows `.exe` when a native `andoc` (or PowerShell fallback) is available. On native Windows, `editpretty`'s Compile button also uses the Windows-posix target and produces a `.exe` next to the source. Each project's README covers its controls, architecture, tests and limitations in detail; `editpretty` also has a [feature tour](editpretty/docs/tour.md).
 
 ## Roadmap
 
@@ -65,18 +65,19 @@ cd /mnt/f/prettysuite/shrinkpretty && ./run.sh examples/sample.zip
 
 ## AndoC, pinned
 
-- **Vendored:** `vendor/andoc/andoc.exe` (Windows x86_64) plus AndoC's `include/`, `lib/` and `README.md`.
-- **Version:** `andoc (AndoC) 0.1.0`.
-- **Source pin:** upstream [`balrogbob/AndoC`](https://github.com/balrogbob/AndoC) commit `226742547c4f192949806aaef70dd83902b9ae8f` (*"CI: build the compiler for Linux, macOS and Windows on x86_64 and arm64"*). The README shipped in this package matches that commit's README (git blob `a926efc57e2a20d7d5da2c11ba357e8d79fac220`).
-- **Verify:** `cd vendor/andoc && sha256sum -c SHA256SUMS` — the main binary is `D5CAB16882C74079742BFA091FB6FE1981DC572872B7149F703A0A4942C9873D`.
-- **Override:** `-Andoc <path>` or the `ANDOC` / `EDITPRETTY_ANDOC` environment variables. `mdpretty/build.ps1`, `editpretty/build.ps1` and `shrinkpretty/build.ps1` find `../vendor/andoc/andoc.exe` automatically; `editpretty` also finds it at runtime for its F9 compiles and falls back to other placements or `PATH`.
+- **Vendored:** `vendor/andoc/andoc.exe` (Windows x86_64) plus AndoC's `include/`, `lib/`, `LICENSE` and `README.md`. The runtime library includes BP (Balrog POSIX) and BX for `--target=x86_64-windows-posix`.
+- **Version:** `andoc (AndoC) 0.1.0` (binary SHA-256 `77c8c9a0a0872a2ca6bf62365d61da822c06aa459ce5484640ff11f8e27f9c70`).
+- **Source pin:** upstream [`balrogbob/AndoC`](https://github.com/balrogbob/AndoC) commit `3717d7dab922711ebd0a9b70f5953c1bce19a981` (*"docs/BX.md: measured PutImage range"*, PR #12), built by the "Build compiler" workflow run `50727402642`. PR #12 merged into upstream main at `9ba4d4fdd83aa691a5a29416a23063496a877af1`; main has since merged unrelated arm64/fuzz work.
+- **Verify:** `cd vendor/andoc && sha256sum -c SHA256SUMS`.
+- **Override:** `-Andoc <path>` or the `ANDOC` / `MDPRETTY_ANDOC` / `EDITPRETTY_ANDOC` environment variables. `mdpretty/build.ps1`, `editpretty/build.ps1` and `shrinkpretty/build.ps1` find `../vendor/andoc/andoc.exe` automatically; `editpretty` also finds it at runtime for its F9 compiles and falls back to other placements or `PATH`.
 
-**License note:** upstream AndoC has no `LICENSE` file at the pinned commit. It is included here by the prettysuite author (the upstream owner) as the build tool for these projects and is not relicensed under prettysuite's Apache-2.0 license. See [`vendor/andoc/PIN`](vendor/andoc/PIN). If you distribute AndoC by itself, add a license upstream first.
+**License note:** AndoC is Copyright 2026 Joshua Richards (GitHub: balrogbob) and is distributed under the **AndoC License, version 1.0** — see [`vendor/andoc/LICENSE`](vendor/andoc/LICENSE). That is a **source-available** license, not an OSI open-source license; it restricts distribution of modified AndoC versions but permits redistributing unmodified compiled binaries, runtime components and headers with the LICENSE file. The license requires compiled output to carry the credit **"Compiled with AndoC"**, which prettysuite's LICENSE/NOTICE/docs provide. Prettysuite's own code remains Apache-2.0 and is not relicensed. See [`vendor/andoc/PIN`](vendor/andoc/PIN).
 
 ## Testing
 
-The projects were developed and exercised on Windows 11 + WSLg:
+The projects were developed and exercised on Windows 11, first under WSLg and then as native Windows executables with AndoC's BP/BX layers:
 
+- **Native Windows (no WSL):** all three `.exe` files build with the default `build.ps1`; offscreen renders of mdpretty, editpretty and shrinkpretty run and are pixel-readable; mdpretty accepts Windows forward-slash, backslash and relative paths; shrinkpretty's `--list`, `--extract` and `--create` were exercised with native/backslash paths and extracted files match; editpretty's headless `--compile` flow built `examples/hello.exe` with the windows-posix target and the resulting program ran; all three windows open from `run.ps1` (checked via their Win32 window titles). Native fonts fall back to the Windows system fonts (Segoe UI/Consolas/Georgia) when Ubuntu/DejaVu are absent.
 - **mdpretty:** rendering at many window sizes and both themes, scrolling, table of contents, picker, zoom, links, image loading, and live WSLg sessions; parser/font/layout unit and leak checks.
 - **editpretty:** editor unit tests (editing, movement, indentation, undo/redo, save/load), offscreen render checks for success/error/picker/preview, live WSLg sessions driven by synthetic X11 input (compile + run, Save As flow, unsaved-changes dialog, resizing), ASan/UBSan offscreen runs, and clipboard copy/paste verified both ways against the Windows clipboard, including Unicode.
 - **shrinkpretty:** the from-scratch archive engine (ZIP Store/Deflate, TAR USTAR/GNU/PAX, TAR.GZ, single-file GZIP, ZIP64 metadata, data descriptors, CP437/UTF-8 names) and its DEFLATE/gzip code were round-tripped against Python's `zipfile`, `tarfile`, `gzip` and `zlib`; GUI flows were driven with synthetic X11 input (extract all, extract marked, create ZIP and TAR.GZ via the picker and Save As prompt, mouse-clicking Open, invalid-extension retry), with ASan/UBSan runs and a fresh-clone build. Archive and UI screenshots are in `shrinkpretty/docs/`.
@@ -86,5 +87,5 @@ The projects were developed and exercised on Windows 11 + WSLg:
 
 - `mdpretty`, `editpretty` and `shrinkpretty` — Copyright 2026 balrogbob, **Apache License 2.0** ([LICENSE](LICENSE)).
 - `stb_truetype.h`, `stb_image.h`, `stb_image_write.h` in each project's `third_party/` — public domain / MIT (Sean Barrett and contributors); see the project `NOTICE` and `third_party/LICENSE`. shrinkpretty's archive engine, DEFLATE implementation and CRC-32 are original code and link no zlib, libarchive or minizip.
-- **AndoC** — Copyright 2026 balrogbob, vendored under [`vendor/andoc/`](vendor/andoc/); no separate license file upstream at the pinned commit (see [`vendor/andoc/PIN`](vendor/andoc/PIN)).
-- Fonts are loaded at runtime from the system's Ubuntu and DejaVu packages; none are redistributed.
+- **AndoC** — Copyright 2026 Joshua Richards (GitHub: balrogbob), vendored under [`vendor/andoc/`](vendor/andoc/) under the **AndoC License, version 1.0** (source-available; see [`vendor/andoc/LICENSE`](vendor/andoc/LICENSE) and [`vendor/andoc/PIN`](vendor/andoc/PIN)). All prettysuite programs are **Compiled with AndoC**, as required by that license's credit condition; the credit also appears in [`LICENSE`](LICENSE) and [`NOTICE`](NOTICE).
+- Fonts are loaded at runtime from the Windows system Fonts folder on native Windows, or from the system's Ubuntu and DejaVu packages on Linux; none are redistributed.

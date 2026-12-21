@@ -13,7 +13,7 @@ typedef struct {
     int error_count;
     int warning_count;
     char source[1024];
-    char output[1024];      /* resulting executable path (Linux path) */
+    char output[1024];      /* resulting executable path (foo, or foo.exe on Windows) */
     char command[1024];     /* short summary of what was run */
     char *log;              /* owned; free with compiler_free_result() */
     size_t log_len;
@@ -31,9 +31,9 @@ const char *compiler_sysroot(void);
 
 void compiler_free_result(BuildResult *res);
 
-/* Compile + link a single .c file into an executable next to it (foo.c -> foo).
- * Always fills res (log may be NULL on allocation failure). Returns 0 when the
- * build succeeded, -1 otherwise. */
+/* Compile + link a single .c file into an executable next to it (foo.c -> foo
+ * on Linux, foo.exe on the native Windows target). Always fills res (log may be
+ * NULL on allocation failure). Returns 0 when the build succeeded, -1 otherwise. */
 int compiler_compile_c(const char *source_linux_path, BuildResult *res);
 
 #endif /* EDITPRETTY_COMPILER_H */

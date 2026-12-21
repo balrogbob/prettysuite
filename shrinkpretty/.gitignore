@@ -1,6 +1,7 @@
 # Build outputs
 /build/
 /shrinkpretty
+/shrinkpretty.exe
 *.o
 
 # Local build dependencies (shared from prettysuite root, not source here)

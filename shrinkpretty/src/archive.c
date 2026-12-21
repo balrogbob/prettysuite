@@ -24,6 +24,26 @@
 #include <time.h>
 #include <unistd.h>
 
+#if defined(__ANDOC_WINDOWS__)
+#define SHRINKPRETTY_WINDOWS_PATHS 1
+#else
+#define SHRINKPRETTY_WINDOWS_PATHS 0
+#endif
+
+/* Filesystem paths in archive headers and log lines use forward slashes. On
+ * native Windows callers may pass C:\... paths; normalise them before using
+ * them for file operations or building child paths. */
+static void normalize_fs_path(const char *in, char *out, size_t cap) {
+    if (!out || cap == 0) return;
+    if (!in) { out[0] = '\0'; return; }
+    snprintf(out, cap, "%s", in);
+#if SHRINKPRETTY_WINDOWS_PATHS
+    for (char *p = out; *p; p++) if (*p == '\\') *p = '/';
+#else
+    (void)in;
+#endif
+}
+
 /* ------------------------------------------------------------------ */
 /* Small byte buffer                                                   */
 /* ------------------------------------------------------------------ */
@@ -403,6 +423,18 @@ static int join_path(char *out, size_t cap, const char *base, const char *rel) {
 
 /* Create all leading directories of path (the path itself is not required to
  * be a directory). Returns 0 if every component exists as a directory. */
+/* Where to start scanning path components when creating directories.  On
+ * Windows a drive root such as F:/ already exists and must not be mkdir'd
+ * (mkdir("F:") is not the drive root). */
+static char *mkdir_scan_start(char *path) {
+#if SHRINKPRETTY_WINDOWS_PATHS
+    if (((path[0] >= 'A' && path[0] <= 'Z') || (path[0] >= 'a' && path[0] <= 'z')) &&
+        path[1] == ':' && (path[2] == '/' || path[2] == '\\'))
+        return path + 3;
+#endif
+    return path + 1;
+}
+
 static int mkdir_parents(const char *path) {
     char tmp[4096];
     size_t n = strlen(path);
@@ -412,7 +444,11 @@ static int mkdir_parents(const char *path) {
     if (!slash) return 0;
     if (slash == tmp) return 0;
     *slash = '\0';
-    for (char *p = tmp + 1; *p; p++) {
+#if SHRINKPRETTY_WINDOWS_PATHS
+    if (tmp[0] && tmp[1] == ':' && (tmp[2] == '\0' || (tmp[2] == '/' && tmp[3] == '\0')))
+        return 0;
+#endif
+    for (char *p = mkdir_scan_start(tmp); *p; p++) {
         if (*p != '/') continue;
         *p = '\0';
         if (mkdir(tmp, 0755) != 0 && errno != EEXIST) return -1;
@@ -436,7 +472,7 @@ static int mkdir_p(const char *path) {
     if (n >= sizeof(tmp)) return -1;
     memcpy(tmp, path, n + 1u);
     if (tmp[n - 1] == '/') tmp[n - 1] = '\0';
-    for (char *p = tmp + 1; *p; p++) {
+    for (char *p = mkdir_scan_start(tmp); *p; p++) {
         if (*p != '/') continue;
         *p = '\0';
         if (mkdir(tmp, 0755) != 0 && errno != EEXIST) return -1;
@@ -1291,10 +1327,12 @@ int archive_open(const char *path, Archive *arc) {
         seterr(arc->error, sizeof(arc->error), "No archive path was given");
         return -1;
     }
-    snprintf(arc->path, sizeof(arc->path), "%s", path);
-    snprintf(arc->name, sizeof(arc->name), "%s", path_basename(path));
+    char fs_path[4096];
+    normalize_fs_path(path, fs_path, sizeof(fs_path));
+    snprintf(arc->path, sizeof(arc->path), "%s", fs_path);
+    snprintf(arc->name, sizeof(arc->name), "%s", path_basename(fs_path));
     char err[512] = "";
-    if (read_file_all(path, ARCHIVE_MAX_FILE, &arc->raw, &arc->raw_len, err, sizeof(err)) != 0) {
+    if (read_file_all(fs_path, ARCHIVE_MAX_FILE, &arc->raw, &arc->raw_len, err, sizeof(err)) != 0) {
         seterr(arc->error, sizeof(arc->error), "%s", err);
         arc->raw = NULL;
         return -1;
@@ -1437,6 +1475,9 @@ int archive_extract(const Archive *arc, const char *dest_dir, const unsigned cha
     if (!arc || !dest_dir || !dest_dir[0] || !res) return -1;
     archive_result_reset(res);
     double t0 = now_mono();
+    char dest_norm[4096];
+    normalize_fs_path(dest_dir, dest_norm, sizeof(dest_norm));
+    dest_dir = dest_norm;
     size_t selected = 0;
     for (size_t i = 0; i < arc->nentries; i++)
         if (!marks || marks[i]) selected++;
@@ -1725,17 +1766,17 @@ static ArchiveKind create_kind_for_path(const char *out_path) {
 
 static int input_basename(const char *input, char *out, size_t cap, char *err, size_t errcap) {
     char tmp[4096];
-    size_t n = strlen(input);
+    normalize_fs_path(input, tmp, sizeof(tmp));
+    size_t n = strlen(tmp);
     if (n == 0 || n >= sizeof(tmp)) {
         seterr(err, errcap, "invalid input path");
         return -1;
     }
-    memcpy(tmp, input, n + 1u);
     while (n > 1u && tmp[n - 1] == '/') tmp[--n] = '\0';
     const char *base = path_basename(tmp);
     if (base[0] == '\0' || strcmp(base, ".") == 0 || strcmp(base, "..") == 0) {
         char resolved[4096];
-        if (!realpath(input, resolved)) {
+        if (!realpath(tmp, resolved)) {
             seterr(err, errcap, "cannot resolve %s: %s", input, strerror(errno));
             return -1;
         }
@@ -2028,6 +2069,9 @@ int archive_create(const char *out_path, const char *const *inputs, int ninputs,
     archive_result_reset(res);
     double t0 = now_mono();
     char err[512] = "";
+    char out_norm[4096];
+    normalize_fs_path(out_path, out_norm, sizeof(out_norm));
+    out_path = out_norm;
     SrcList list;
     memset(&list, 0, sizeof(list));
     Buf zip_buf, zip_central, tar_buf;
@@ -2056,10 +2100,12 @@ int archive_create(const char *out_path, const char *const *inputs, int ninputs,
             seterr(err, sizeof(err), "empty input path");
             goto fail;
         }
+        char in_norm[4096];
+        normalize_fs_path(inputs[i], in_norm, sizeof(in_norm));
         char base[256];
-        if (input_basename(inputs[i], base, sizeof(base), err, sizeof(err)) != 0)
+        if (input_basename(in_norm, base, sizeof(base), err, sizeof(err)) != 0)
             goto fail;
-        if (collect_path(&list, inputs[i], base, 0, res, err, sizeof(err)) != 0)
+        if (collect_path(&list, in_norm, base, 0, res, err, sizeof(err)) != 0)
             goto fail;
     }
     if (kind == ARCHIVE_ZIP) {
