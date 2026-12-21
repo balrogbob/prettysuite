@@ -72,6 +72,10 @@
 /datepretty/datepretty.exe
 /datepretty/build/
 /datepretty/.sysroot/
+/bcpretty/bcpretty
+/bcpretty/bcpretty.exe
+/bcpretty/build/
+/bcpretty/.sysroot/
 
 # Demo / test artifacts
 /editpretty/examples/hello

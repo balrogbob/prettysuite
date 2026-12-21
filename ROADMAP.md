@@ -150,10 +150,15 @@ work is marked done; everything else is backlog.
   calendar-clamped durations, differences, history), stopwatch with laps,
   Inspector, headless `--eval`; see *Recently shipped applications* and
   `datepretty/README.md`.
+- [x] **bcpretty / unitspretty** — one app covering both: from-scratch
+  expression calculator with history/variables/`ans` and function library;
+  curated 14-dimension unit converter with conversion/arithmetic, affine
+  temperatures and aliases; Inspector, headless `--eval`/`--convert`; see
+  *Recently shipped applications* and `bcpretty/README.md`.
 - [x] **Vendored AndoC** — pinned 0.1.0 Windows build at `vendor/andoc/` with
   `PIN`, `LICENSE` and `SHA256SUMS`; includes BP (Balrog POSIX) and BX (Balrog
-  X). All seventeen projects build natively on Windows with `build.ps1` (no WSL
-  or external X server; sixteen GUI apps with BP/BX and `prettybox.exe` as a
+  X). All eighteen projects build natively on Windows with `build.ps1` (no WSL
+  or external X server; seventeen GUI apps with BP/BX and `prettybox.exe` as a
   console BP-only binary) and editpretty's Compile button builds Windows
   `.exe`s.
 
@@ -270,12 +275,13 @@ complete; **prettybox v1** (multi-call CLI toolbox), both faces of
 **tablepretty** (table mode and spreadsheet workbook), **checksumpretty**
 (hash/manifest verifier), **logpretty** (live log viewer), **toppretty**
 (process/system overview), **sedpretty** (dry-run find/replace + bulk rename),
-**jsonpretty** (JSON viewer/formatter/query/diff) and **datepretty**
-(calendar + date calculator + stopwatch, covering calpretty) have shipped
-since, and next are `.xlsx`, the remaining small apps and prettybox v2.
-filepretty, diffpretty, hexpretty, searchpretty, dupretty, prettybox,
-tablepretty, checksumpretty, logpretty, toppretty, sedpretty, jsonpretty and
-datepretty shipped after paintpretty.
+**jsonpretty** (JSON viewer/formatter/query/diff), **datepretty** (calendar +
+date calculator + stopwatch, covering calpretty) and **bcpretty** (expression
+calculator + unit converter, covering unitspretty) have shipped since, and next
+are `.xlsx`, the remaining small apps and prettybox v2. filepretty, diffpretty,
+hexpretty, searchpretty, dupretty, prettybox, tablepretty, checksumpretty,
+logpretty, toppretty, sedpretty, jsonpretty, datepretty and bcpretty shipped
+after paintpretty.
 
 - [x] Shared `prettyui` shell; paintpretty is the first app built on `pui`
   (plus `pui_modal` and `prettycore`).
@@ -827,6 +833,51 @@ timers; it serves the roadmap's `datepretty`/`calpretty` slot (no separate
   year/multi-month view, persisted history/settings, verbal date expressions,
   fractional seconds, leap-second tables.
 
+### bcpretty / unitspretty (shipped)
+
+One app on the shared `pui` shell covering expression calculation and unit
+conversion; it serves the roadmap's `bcpretty`/`unitspretty` slot (no separate
+`unitspretty` binary). Implemented and verified; see
+[`bcpretty/README.md`](bcpretty/README.md).
+
+- [x] Engine (`src/calc.h/.c`): Calculator recursive-descent parser/evaluator
+  (decimal/scientific numbers, precedence, right-associative `^`, unary signs,
+  parentheses, `+ - * / %`, functions, constants, one assignment per input,
+  `ans`, reserved-name checks, domain/arity/finite errors, 12-significant-digit
+  formatting); Units table of 14 dimensions with aliases and affine
+  temperatures, parser supporting quantity literals/signs, same-dimension
+  `+`/`-`, scalar `*`/`/`, final `to` conversion, scalar arithmetic, proper
+  error messages and result fields (dimension, unit, value, canonical base).
+- [x] GUI (`src/app.h/.c`, `src/draw.c`): topbar Reset/Copy; Calculator and
+  Units chips (keys 1/2, Ctrl+1/2) with hints; focusable expression row with
+  Clear/Evaluate; result card showing selected history entry, primary result,
+  assignment/ans or dimension/base details, and empty/error states; 20-entry
+  virtualized selectable history per view with scrollbar and wheel scrolling;
+  Inspector with selected expression/result/details, Calculator variable list
+  and function/constant/operator reference, Units dimension/base and full unit
+  list; clipboard copy; Reset clears active view (history/input; Calculator
+  also variables/ans); editable field with UTF-8, cursor keys, history loading.
+- [x] CLI: headless `--eval EXPR` (Calculator) and `--convert EXPR` (Units) with
+  0/1/2 exit codes and conflict checks; GUI `--view calc|units`, `--expr EXPR`,
+  `--theme`, `--width`/`--height`, `--render`, `--version`, `--help`.
+- [x] Examples/docs: `examples/calculations.txt`; Calculator and Units
+  screenshots.
+- [x] Tests and builds: 231-check engine suite (gcc clean under `-Wall -Wextra`,
+  ASan/UBSan + LeakSanitizer clean), 231-check native AndoC engine harness,
+  26-check synthetic-WSLg GUI flow (Calculator typing/Enter/Evaluate,
+  precedence/power/sqrt, assignments/`ans`, formatting, constant pi, division
+  error, history click/Down/Home, Enter load/re-evaluate; Units km→mi, F→C,
+  same-dimension add, compound speed, binary units, incompatible error, history
+  click/Down, reset; view-switch variable persistence; reset clearing
+  variables/ans; Ctrl+Q) passing on dev gcc, built Linux ELF and ASan/UBSan,
+  and 51-check native CLI/render/window suite; native `bcpretty.exe` about
+  1.09 MB and Linux ELF about 474 KB.
+- [ ] Optional backlog: hex/binary/octal and bitwise ops, RPN/`dc` mode,
+  statement lists, user-defined functions, arbitrary-precision arithmetic,
+  complex numbers, currencies/live rates, full compound-unit algebra (beyond
+  built-in speed units), auto-prefix selection, calendar-aware month/year
+  conversions, configurable precision.
+
 ## Desktop utility apps
 
 Each item lists the GNU/Unix counterparts it replaces.
@@ -912,8 +963,24 @@ Each item lists the GNU/Unix counterparts it replaces.
   `--check`/`--format`/`--compact`/`--query`; see *Recently shipped
   applications* and `jsonpretty/README.md`. Backlog: YAML/TOML, JSON5,
   jq-style expressions, key sorting, editing/save, Expand-all, whole-doc copy.
-- [ ] **bcpretty / unitspretty** — calculator (`bc`, `dc`, `expr`) with history,
-  variables and units conversion (`units`); may be one app with modes.
+- [x] **bcpretty / unitspretty** — one app serving the calculator/units slot:
+  from-scratch recursive-descent expression parser/evaluator (decimals/scientific
+  literals, `+ - * / % ^`, unary signs, parentheses, right-associative power
+  binding tighter than unary minus, constants pi/e/tau/phi, `ans`, 27 one-argument
+  and 5 two-argument functions with domain/arity/finite checks, case-sensitive
+  variable assignment up to 64 variables, 12-digit formatting); curated
+  14-dimension unit table with aliases (length, mass, time, temperature,
+  information, area, volume, speed, angle, pressure, energy, power, force,
+  frequency), affine temperature conversions, same-dimension `+`/`-` keeping
+  the left unit, scalar `*`/`/`, `to` conversions and explicit errors; Calculator
+  and Units views with focused expression row, result card, 20-entry selectable
+  history/scrolling, variables/unit Inspector, clipboard copy and Reset;
+  headless `--eval`/`--convert`, GUI `--view`/`--expr`/`--render`; see *Recently
+  shipped applications* and `bcpretty/README.md`. Covers both `bcpretty` and
+  `unitspretty` functionality in one app (no separate `unitspretty` binary).
+  Backlog: hex/binary/RPN modes, statement lists, user functions, arbitrary
+  precision, complex/bitwise ops, currencies/live rates, full compound-unit
+  algebra and auto-prefix selection, configurable month/year factors.
 - [x] **datepretty / calpretty** — one app serving the calendar/date-calculation
   slot: UTC month calendar with ISO week numbers, day/week/month/year navigation,
   wheel month changes and Inspector details; from-scratch date expression
@@ -1089,14 +1156,14 @@ APIs should be part of `prettyui` so all apps get them consistently.
 4. **prettybox v1** (scripting utilities, shipped), **tablepretty** (both
    table mode and spreadsheet face, shipped), **checksumpretty** (shipped),
    **logpretty** (shipped), **toppretty** (shipped), **sedpretty** (shipped),
-   **jsonpretty** (shipped) and **datepretty** (shipped; covers calpretty) are
-   complete; next are `.xlsx` and prettybox v2.
+   **jsonpretty** (shipped), **datepretty** (shipped; covers calpretty) and
+   **bcpretty** (shipped; covers unitspretty) are complete; next are `.xlsx`
+   and prettybox v2.
 5. **tablepretty `.xlsx`**; prettybox v2 CLI filter modes; logpretty
    split-pane view and other optional app backlogs.
 6. **docpretty**, **slidepretty**, **editpretty** IDE integrations,
    **prettyhub**, full pretty-only install profile.
-7. **bcpretty/unitspretty** and **netpretty** as remaining fill-ins;
-   reassess scope based on real usage.
+7. **netpretty** as the remaining fill-in; reassess scope based on real usage.
 
 ## Not in scope (for now)
 
