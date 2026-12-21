@@ -68,6 +68,10 @@
 /jsonpretty/jsonpretty.exe
 /jsonpretty/build/
 /jsonpretty/.sysroot/
+/datepretty/datepretty
+/datepretty/datepretty.exe
+/datepretty/build/
+/datepretty/.sysroot/
 
 # Demo / test artifacts
 /editpretty/examples/hello

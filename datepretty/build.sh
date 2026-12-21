@@ -1,0 +1,100 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 balrogbob
+#
+# build.sh - build datepretty from WSL/Linux.
+#
+# Usage: ./build.sh [linux|windows] [--console]
+set -euo pipefail
+cd "$(dirname "$0")"
+APP=datepretty
+TARGET=linux
+CONSOLE=0
+SHARED_ROOT="$(cd ../shared/prettyui && pwd)"
+SHARED_SRC="$SHARED_ROOT/src"
+SHARED_TP="$SHARED_ROOT/third_party"
+PC_SRC="$(cd ../shared/prettycore/src && pwd)"
+for arg in "$@"; do
+    case "$arg" in
+        linux|windows) TARGET="$arg" ;;
+        --console) CONSOLE=1 ;;
+        *) echo "usage: $0 [linux|windows] [--console]" >&2; exit 2 ;;
+    esac
+done
+ANDOC="${ANDOC:-andoc}"
+SHARED_SOURCES=("$SHARED_SRC/font.c" "$SHARED_SRC/gfx.c" "$SHARED_SRC/x11.c" "$SHARED_SRC/pui.c" "$SHARED_SRC/pui_modal.c")
+
+if [ "$TARGET" = "windows" ]; then
+    if command -v "$ANDOC" >/dev/null 2>&1; then
+        args=(--target=x86_64-windows-posix -O2 -std=c11 -I src -I "$SHARED_SRC" -I "$SHARED_TP" -I "$PC_SRC")
+        if [ "$CONSOLE" -eq 0 ]; then args+=(-mwindows); fi
+        args+=(src/*.c "${SHARED_SOURCES[@]}" "$PC_SRC/pc.c" -o "$APP.exe" -lm)
+        echo "[andoc] x86_64-windows-posix -> $APP.exe"
+        "$ANDOC" "${args[@]}"
+        echo "[ok] $APP.exe ($(stat -c%s "$APP.exe") bytes)"
+        exit 0
+    fi
+    if command -v powershell.exe >/dev/null 2>&1; then
+        ps_args=(-NoProfile -ExecutionPolicy Bypass -File "$(wslpath -w "$PWD/build.ps1")" -Target windows)
+        if [ "$CONSOLE" -eq 1 ]; then ps_args+=(-Console); fi
+        powershell.exe "${ps_args[@]}"
+        exit 0
+    fi
+    if command -v pwsh >/dev/null 2>&1; then
+        ps_args=(-NoProfile -File "$PWD/build.ps1" -Target windows)
+        if [ "$CONSOLE" -eq 1 ]; then ps_args+=(-Console); fi
+        pwsh "${ps_args[@]}"
+        exit 0
+    fi
+    echo "error: no native andoc and no PowerShell available for the Windows build" >&2
+    exit 1
+fi
+
+if command -v "$ANDOC" >/dev/null 2>&1; then
+    SYSROOT="${ANDOC_SYSROOT:-}"
+    if [ -z "$SYSROOT" ]; then
+        if [ -d "$PWD/.sysroot/usr" ]; then SYSROOT="$PWD/.sysroot"
+        elif [ -d "$PWD/../.sysroot/usr" ]; then SYSROOT="$(cd "$PWD/.." && pwd)/.sysroot"; fi
+    fi
+    mkdir -p build
+    sysroot_flag=()
+    if [ -n "$SYSROOT" ]; then
+        sysroot_flag=("--sysroot=$SYSROOT")
+    fi
+    units=(date app draw)
+    shared_units=(font gfx x11 pui pui_modal)
+    objs=()
+    for u in "${units[@]}"; do
+        echo "[andoc] src/$u.c -> build/$u.o"
+        "$ANDOC" -O2 -std=c11 -I src -I "$SHARED_SRC" -I "$SHARED_TP" -I "$PC_SRC" "${sysroot_flag[@]}" -c "src/$u.c" -o "build/$u.o"
+        objs+=("build/$u.o")
+    done
+    echo "[andoc] shared/prettycore/src/pc.c -> build/pc.o"
+    "$ANDOC" -O2 -std=c11 -I src -I "$SHARED_SRC" -I "$SHARED_TP" -I "$PC_SRC" "${sysroot_flag[@]}" -c "$PC_SRC/pc.c" -o build/pc.o
+    objs+=(build/pc.o)
+    for u in "${shared_units[@]}"; do
+        echo "[andoc] shared/prettyui/src/$u.c -> build/$u.o"
+        "$ANDOC" -O2 -std=c11 -I src -I "$SHARED_SRC" -I "$SHARED_TP" -I "$PC_SRC" "${sysroot_flag[@]}" -c "$SHARED_SRC/$u.c" -o "build/$u.o"
+        objs+=("build/$u.o")
+    done
+    lib="/usr/lib/x86_64-linux-gnu"
+    if [ -n "$SYSROOT" ]; then lib="$SYSROOT/usr/lib/x86_64-linux-gnu"; fi
+    for f in crt1.o crti.o crtn.o libc.so.6 libm.so.6; do
+        if [ ! -e "$lib/$f" ]; then
+            echo "error: missing $lib/$f (run scripts/make-sysroot.sh if using the Windows AndoC)" >&2
+            exit 1
+        fi
+    done
+    echo "[andoc] linking $APP"
+    "$ANDOC" -nostdlib -o "$APP" "$lib/crt1.o" "$lib/crti.o" "${objs[@]}" \
+        "$lib/libc.so.6" "$lib/libm.so.6" "$lib/crtn.o"
+    echo "[ok] $APP ($(stat -c%s "$APP") bytes)"
+elif command -v powershell.exe >/dev/null 2>&1; then
+    powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$(wslpath -w "$PWD/build.ps1")" -Target linux
+elif command -v pwsh >/dev/null 2>&1; then
+    pwsh -NoProfile -File "$PWD/build.ps1" -Target linux
+else
+    echo "error: no andoc on PATH and no PowerShell interop available" >&2
+    exit 1
+fi
+

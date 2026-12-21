@@ -1,0 +1,34 @@
+Date Math examples for datepretty
+=================================
+
+Atoms
+  2026-01-05
+  2026-01-05 10:00
+  2026-01-05T10:00:30Z
+  2026-01-05 10:00+02:00
+  2026-01-05-05:00
+  now
+  today
+
+Add and subtract
+  2026-01-31 + 1 month
+  2024-01-31 + 1 month
+  2026-01-31 + 1 month + 1 day
+  2026-01-05 + 2 weeks 3 days
+  2026-01-05 23:30 + 45 minutes
+  2026-01-01 00:00 + 1 year 2 months 3 days 4 hours 5 minutes 6 seconds
+  2026-03-31 - 1 month
+
+Differences (signed)
+  2026-01-05 to 2026-01-10
+  2026-01-10 - 2026-01-05
+  2026-01-05 to 2026-01-05 12:30
+  now to 2026-12-31
+
+Offsets (fixed, no DST)
+  2026-01-05 10:00+02:00 + 3 hours
+  2026-01-05 10:00+02:00 to 2026-01-05 10:00Z
+
+Try them in Date Math or headless:
+  datepretty --eval "2026-01-31 + 1 month"
+  datepretty --eval "2026-01-05 to 2026-01-10"

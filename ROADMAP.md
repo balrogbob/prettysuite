@@ -145,10 +145,15 @@ work is marked done; everything else is backlog.
   compact-JSON clipboard copy, structural Diff (Added/Removed/Changed, 5000-row
   cap), Inspector and headless `--check`/`--format`/`--compact`/`--query` CLI;
   see *Recently shipped applications* and `jsonpretty/README.md`.
+- [x] **datepretty / calpretty** — one app covering both: UTC month calendar
+  with ISO weeks and navigation, date expression calculator (fixed offsets,
+  calendar-clamped durations, differences, history), stopwatch with laps,
+  Inspector, headless `--eval`; see *Recently shipped applications* and
+  `datepretty/README.md`.
 - [x] **Vendored AndoC** — pinned 0.1.0 Windows build at `vendor/andoc/` with
   `PIN`, `LICENSE` and `SHA256SUMS`; includes BP (Balrog POSIX) and BX (Balrog
-  X). All sixteen projects build natively on Windows with `build.ps1` (no WSL
-  or external X server; fifteen GUI apps with BP/BX and `prettybox.exe` as a
+  X). All seventeen projects build natively on Windows with `build.ps1` (no WSL
+  or external X server; sixteen GUI apps with BP/BX and `prettybox.exe` as a
   console BP-only binary) and editpretty's Compile button builds Windows
   `.exe`s.
 
@@ -264,12 +269,13 @@ support, in the prettysuite style. Implemented and verified; see
 complete; **prettybox v1** (multi-call CLI toolbox), both faces of
 **tablepretty** (table mode and spreadsheet workbook), **checksumpretty**
 (hash/manifest verifier), **logpretty** (live log viewer), **toppretty**
-(process/system overview), **sedpretty** (dry-run find/replace + bulk rename)
-and **jsonpretty** (JSON viewer/formatter/query/diff) have shipped since, and
-next are `.xlsx`, the remaining small apps and prettybox v2. filepretty,
-diffpretty, hexpretty, searchpretty, dupretty, prettybox, tablepretty,
-checksumpretty, logpretty, toppretty, sedpretty and jsonpretty shipped after
-paintpretty.
+(process/system overview), **sedpretty** (dry-run find/replace + bulk rename),
+**jsonpretty** (JSON viewer/formatter/query/diff) and **datepretty**
+(calendar + date calculator + stopwatch, covering calpretty) have shipped
+since, and next are `.xlsx`, the remaining small apps and prettybox v2.
+filepretty, diffpretty, hexpretty, searchpretty, dupretty, prettybox,
+tablepretty, checksumpretty, logpretty, toppretty, sedpretty, jsonpretty and
+datepretty shipped after paintpretty.
 
 - [x] Shared `prettyui` shell; paintpretty is the first app built on `pui`
   (plus `pui_modal` and `prettycore`).
@@ -773,6 +779,54 @@ shared `pui` shell. Implemented and verified; see
   diff color highlighting within values, UTF-8 validation, per-node search in
   large documents.
 
+### datepretty / calpretty (shipped)
+
+One app on the shared `pui` shell covering calendar, date/time arithmetic and
+timers; it serves the roadmap's `datepretty`/`calpretty` slot (no separate
+`calpretty` binary). Implemented and verified; see
+[`datepretty/README.md`](datepretty/README.md).
+
+- [x] Engine (`src/date.h/.c`): proleptic Gregorian civil math (leap years,
+  month lengths, date validity, days-from-civil/civil-from-days including
+  negative days), Monday-based weekdays, day-of-year, ISO week/year around year
+  boundaries, quarters, strict date/time parse/format, fixed-offset instant
+  conversion both ways, signed duration formatting, and a from-scratch date
+  expression parser/evaluator: `now`, `today`, dates with optional `T`/space
+  times, `Z`/`UTC`/attached `±HH:MM` offsets, duration `+`/`-` with
+  s/min/h/d/w/mo/y aliases and multi-term chains, calendar month/year addition
+  with day clamping, offset-preserving arithmetic, `A to B` (B-A) and `A - B`
+  (A-B) differences, and range/overflow/error handling (years 1..9999, fixed
+  offsets ±23:59; UTC only, no DST/IANA/tzdata).
+- [x] GUI (`src/app.h/.c`, `src/draw.c`): topbar Today/Copy; Calendar / Date
+  Math / Timer chips (keys 1/2/3) and view hints; Calendar month grid (Monday
+  first, ISO week gutter, `<`/`>` arrows, selected/today/hover cells,
+  day/week/month/year keyboard navigation, End, Home/Today, day-cell clicks,
+  wheel month change) with UTC Inspector (now/epoch, selected date, weekday,
+  day-of-year, quarter, ISO week-date, leap, month length, midnight epoch,
+  relative days); Date Math expression field + Clear/Evaluate, result card,
+  virtualized 20-entry history with selectable rows and scrollbar, syntax
+  help/error Inspector; Timer large elapsed display, Start/Pause, Lap, Reset,
+  lap table with splits/totals (20 most recent, original numbering), keys
+  Space/L/R, pointer buttons and stopwatch Inspector; 100 ms tick; empty/error
+  states; clipboard copy for date/result/elapsed.
+- [x] CLI: headless `--eval EXPR` printing one instant or signed-duration line
+  with documented exit codes (0/1/2); GUI `--view calendar|math|timer`,
+  `--date YYYY-MM-DD`, `--expr EXPR`, `--theme`, `--width`/`--height`,
+  `--render`, `--version`, `--help`.
+- [x] Examples/docs: `examples/expressions.txt`; calendar/Date Math/timer
+  screenshots.
+- [x] Tests and builds: 126-check engine suite (gcc clean under `-Wall
+  -Wextra`, ASan/UBSan + LeakSanitizer clean), 126-check native AndoC engine
+  harness, 36-check synthetic-WSLg GUI flow (calendar navigation/clicks/wheel/
+  Today/Ctrl+G, Date Math clamps/offsets/differences/error/history/Clear/Copy,
+  timer start/pause/laps/reset/paused stability/mouse/Ctrl+Q) passing on dev
+  gcc, built Linux ELF and ASan/UBSan, and 37-check native CLI/render/window
+  suite; native `datepretty.exe` about 1.10 MB and Linux ELF about 431 KB.
+- [ ] Optional backlog: local/IANA timezone database and DST rules, local-time
+  display, countdown/alarm timers, events/holidays, configurable week start,
+  year/multi-month view, persisted history/settings, verbal date expressions,
+  fractional seconds, leap-second tables.
+
 ## Desktop utility apps
 
 Each item lists the GNU/Unix counterparts it replaces.
@@ -860,8 +914,18 @@ Each item lists the GNU/Unix counterparts it replaces.
   jq-style expressions, key sorting, editing/save, Expand-all, whole-doc copy.
 - [ ] **bcpretty / unitspretty** — calculator (`bc`, `dc`, `expr`) with history,
   variables and units conversion (`units`); may be one app with modes.
-- [ ] **datepretty / calpretty** — calendar and date/time-zone arithmetic
-  (`cal`, `date`, timers), possibly one app.
+- [x] **datepretty / calpretty** — one app serving the calendar/date-calculation
+  slot: UTC month calendar with ISO week numbers, day/week/month/year navigation,
+  wheel month changes and Inspector details; from-scratch date expression
+  evaluator (`now`, `today`, strict dates/times, fixed offsets, duration `+`/`-`
+  with calendar-clamped months/years, `A to B` and `A - B` differences, 20-entry
+  history, error states, headless `--eval`); monotonic stopwatch with
+  Start/Pause/Lap/Reset, splits and total laps; CLI `--view`/`--date`/`--expr`/
+  `--render`; see *Recently shipped applications* and `datepretty/README.md`.
+  Covers both `datepretty` and `calpretty` functionality in one app (no separate
+  `calpretty` binary). Backlog: local/IANA zones + DST, countdown/alarm, events/
+  holidays, week-start option, multi-month year view, history persistence,
+  verbal date parsing, fractional seconds.
 - [ ] **netpretty** — network utilities (`ss`/`netstat` view, simple HTTP
   fetch/header inspection, ping/DNS diagnostics if feasible). Lower priority;
   permission/network-environment caveats apply.
@@ -1024,15 +1088,15 @@ APIs should be part of `prettyui` so all apps get them consistently.
    remaining small-app phase starts with step 4.
 4. **prettybox v1** (scripting utilities, shipped), **tablepretty** (both
    table mode and spreadsheet face, shipped), **checksumpretty** (shipped),
-   **logpretty** (shipped), **toppretty** (shipped), **sedpretty** (shipped)
-   and **jsonpretty** (shipped) are complete; next are `.xlsx` and prettybox
-   v2.
+   **logpretty** (shipped), **toppretty** (shipped), **sedpretty** (shipped),
+   **jsonpretty** (shipped) and **datepretty** (shipped; covers calpretty) are
+   complete; next are `.xlsx` and prettybox v2.
 5. **tablepretty `.xlsx`**; prettybox v2 CLI filter modes; logpretty
    split-pane view and other optional app backlogs.
 6. **docpretty**, **slidepretty**, **editpretty** IDE integrations,
    **prettyhub**, full pretty-only install profile.
-7. **bcpretty/unitspretty**, **datepretty/calpretty**,
-   **netpretty** as fill-ins; reassess scope based on real usage.
+7. **bcpretty/unitspretty** and **netpretty** as remaining fill-ins;
+   reassess scope based on real usage.
 
 ## Not in scope (for now)
 
