@@ -18,7 +18,7 @@
 - **Syntax-highlighted code blocks.** A dark terminal-style panel with a language label and highlighting for C-like languages, Python, shell, JSON, HTML, CSS, Markdown, YAML and SQL.
 - **Local images really render.** PNG, JPEG, GIF, BMP and friends are decoded with `stb_image` and drawn with rounded corners and bilinear scaling. Remote images gracefully fall back to a labelled placeholder.
 - **Light and dark themes**, live zoom (`85%`–`145%`), and a responsive layout: the sidebar folds away and margins tighten as the window narrows.
-- **Tiny stack.** The viewer links only `libc` and `libm`; there is no `libX11`, SDL, GTK, Cairo or browser underneath. `third_party/` holds three vendored public-domain/MIT `stb` headers.
+- **Tiny stack.** The viewer links only `libc` and `libm`; there is no `libX11`, SDL, GTK, Cairo or browser underneath. The three public-domain/MIT `stb` headers come from the shared `../shared/prettyui/third_party/` folder.
 
 | Code | File picker |
 | :---: | :---: |
@@ -50,7 +50,7 @@ The project builds natively on **Windows** with AndoC's `x86_64-windows-posix` t
 .\build.ps1 -Andoc C:\tools\andoc\andoc.exe
 ```
 
-The native build runs AndoC in one invocation over `src/md.c`, `src/font.c`, `src/gfx.c`, `src/layout.c`, `src/x11.c` and `src/app.c`, producing a self-contained `./mdpretty.exe` that imports only Windows system DLLs. The optional Linux target compiles objects and links `./mdpretty` with AndoC's built-in linker and a sysroot. Inside WSL, `./build.sh` builds the Linux ELF (native `andoc` if present, else `build.ps1 -Target linux` through `powershell.exe`); `./build.sh windows` cross-compiles `mdpretty.exe` when a native `andoc` or PowerShell fallback is available.
+The native build runs AndoC in one invocation over the app's sources and the shared `font.c`, `gfx.c` and `x11.c` units, producing a self-contained `./mdpretty.exe` that imports only Windows system DLLs. The optional Linux target compiles objects and links `./mdpretty` with AndoC's built-in linker and a sysroot. Inside WSL, `./build.sh` builds the Linux ELF (native `andoc` if present, else `build.ps1 -Target linux` through `powershell.exe`); `./build.sh windows` cross-compiles `mdpretty.exe` when a native `andoc` or PowerShell fallback is available.
 
 `mdpretty.exe`, `mdpretty`, `build/` and `.sysroot/` are build artifacts ignored by git; the pinned AndoC lives in the repository-level [`../vendor/andoc/`](../vendor/andoc/PIN) directory. This folder is the `mdpretty/` project inside [prettysuite](../README.md).
 
@@ -122,16 +122,11 @@ mdpretty/
 ├── run.ps1 / run.sh          launch helpers
 ├── scripts/make-sysroot.sh   create .sysroot from the running Ubuntu/WSL system
 ├── LICENSE                   Apache License 2.0
-├── NOTICE                    third-party attribution (stb)
+├── NOTICE                    attribution (stb is shared via ../shared/prettyui/third_party)
 ├── src/
 │   ├── md.h / md.c           arena-allocated Markdown parser → AST
-│   ├── font.h / font.c       stb_truetype wrapper, fallback chain, synthetic bold, glyph cache
-│   ├── gfx.h / gfx.c         RGBA canvas: SDF rounded rects, shadows, gradients, images, text
 │   ├── layout.h / layout.c   AST → display list (wrapping, tables, code highlighting, TOC, links)
-│   ├── x11.h / x11.c         raw X11 wire-protocol client (no libX11)
-│   ├── theme.h               light / dark palettes
 │   └── app.c                 window chrome, sidebar, picker, scrolling, event loop, CLI
-├── third_party/              vendored stb headers + LICENSE (public domain / MIT)
 ├── docs/                     demo document, illustrations, screenshots
 └── tools/make_cover.py       dev helper that drew docs/cover.png (needs Python + Pillow)
 
@@ -139,7 +134,7 @@ Generated locally (ignored by git):
   mdpretty, build/, .sysroot/
 ```
 
-AndoC is shared from the prettysuite root at `../vendor/andoc/`; the sibling `../editpretty/` is the code editor in the same suite.
+The shared `font`, `gfx`, `x11`, `theme` and stb modules come from `../shared/prettyui/` (compiled directly into the app by the build scripts); AndoC comes from `../vendor/andoc/`. The sibling `../editpretty/` is the code editor in the same suite.
 
 ### How a frame gets made
 
@@ -169,7 +164,7 @@ Known limitations: the renderer supports the local X11 socket only (under native
 
 ## Third-party
 
-- [`stb_truetype.h`](third_party/stb_truetype.h), [`stb_image.h`](third_party/stb_image.h), [`stb_image_write.h`](third_party/stb_image_write.h) — Sean Barrett / stb contributors, dual public domain / MIT (see [`third_party/LICENSE`](third_party/LICENSE)). These stay under their own permissive license and are not relicensed under Apache 2.0.
+- [`stb_truetype.h`](../shared/prettyui/third_party/stb_truetype.h), [`stb_image.h`](../shared/prettyui/third_party/stb_image.h), [`stb_image_write.h`](../shared/prettyui/third_party/stb_image_write.h) — Sean Barrett / stb contributors, dual public domain / MIT (see [`../shared/prettyui/third_party/LICENSE`](../shared/prettyui/third_party/LICENSE)). They are shared with the other prettysuite apps via `shared/prettyui/third_party/` and are not relicensed under Apache 2.0.
 - **AndoC** is the compiler, assembler and linker used to build this project: [github.com/balrogbob/AndoC](https://github.com/balrogbob/AndoC). prettysuite vendors a pinned, unmodified AndoC 0.1.0 Windows build (including BP/BX) at [`../vendor/andoc/`](../vendor/andoc/PIN). It is required to build mdpretty and is distributed under the AndoC License, version 1.0 (source-available; see `vendor/andoc/LICENSE`), not under mdpretty's Apache-2.0 license. mdpretty is **Compiled with AndoC**, as required by that license's credit condition.
 - Fonts are loaded at runtime from the Windows system Fonts folder on native Windows, or from the system's Ubuntu and DejaVu packages on Linux; no font files are redistributed.
 
@@ -177,4 +172,4 @@ Known limitations: the renderer supports the local X11 socket only (under native
 
 Copyright 2026 balrogbob.
 
-The source code, documentation and bundled assets in this repository are licensed under the **Apache License, Version 2.0** — see [`LICENSE`](LICENSE) and [`NOTICE`](NOTICE). The vendored `third_party/stb_*.h` headers remain under their own public-domain / MIT terms (see [`third_party/LICENSE`](third_party/LICENSE)). mdpretty is compiled with AndoC; see `LICENSE`'s *Compiled with AndoC* notice and [`../vendor/andoc/PIN`](../vendor/andoc/PIN).
+The source code, documentation and bundled assets in this repository are licensed under the **Apache License, Version 2.0** — see [`LICENSE`](LICENSE) and [`NOTICE`](NOTICE). The shared `../shared/prettyui/third_party/stb_*.h` headers remain under their own public-domain / MIT terms (see [`../shared/prettyui/third_party/LICENSE`](../shared/prettyui/third_party/LICENSE)). mdpretty is compiled with AndoC; see `LICENSE`'s *Compiled with AndoC* notice and [`../vendor/andoc/PIN`](../vendor/andoc/PIN).

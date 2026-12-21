@@ -27,37 +27,8 @@
  * DejaVuSansMono-Bold.ttf, is never synthesized.
  */
 #define STB_TRUETYPE_IMPLEMENTATION
-/* gcc resolves a quoted include relative to this file, but AndoC resolves it
- * relative to the process working directory.  Pick whichever spelling of the
- * vendored header actually exists so both toolchains work without -I. */
-#if defined(__has_include)
-# if __has_include("../third_party/stb_truetype.h")
-#  include "../third_party/stb_truetype.h"
-# elif __has_include("third_party/stb_truetype.h")
-#  include "third_party/stb_truetype.h"
-# elif __has_include("../../third_party/stb_truetype.h")
-#  include "../../third_party/stb_truetype.h"
-# else
-#  include "../third_party/stb_truetype.h"
-# endif
-#else
-# include "../third_party/stb_truetype.h"
-#endif
-
-/* Same cwd-vs-source-dir issue as the stb header above for our own header. */
-#if defined(__has_include)
-# if __has_include("font.h")
-#  include "font.h"
-# elif __has_include("../src/font.h")
-#  include "../src/font.h"
-# elif __has_include("src/font.h")
-#  include "src/font.h"
-# else
-#  include "font.h"
-# endif
-#else
-# include "font.h"
-#endif
+#include "stb_truetype.h"
+#include "font.h"
 
 #include <math.h>
 #include <stdio.h>

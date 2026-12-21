@@ -143,8 +143,8 @@ editpretty reuses mdpretty's complete rendering stack for the preview and builds
 
 | File | Role |
 | :--- | :--- |
-| `md.h`, `md.c`, `layout.h`, `layout.c`, `theme.h` | Copied from mdpretty: Markdown parser, layout/display-list builder, palettes. Used by the Markdown preview. |
-| `font.h`, `font.c`, `gfx.h`, `gfx.c`, `x11.h`, `x11.c` | Copied from mdpretty: `stb_truetype` wrapper with synthetic bold, RGBA canvas primitives, raw X11 protocol client. editpretty's `x11.c` additionally implements the `CLIPBOARD` selection (ownership, `TARGETS`, `UTF8_STRING`, `text/plain;charset=utf-8`, `STRING`, `TEXT`, `text/plain`, `TIMESTAMP`, serving `SelectionRequest` events, and synchronous `ConvertSelection`/`GetProperty` reads), plus a test hook that ignores non-synthetic input when `EDITPRETTY_TEST_SYNTHETIC_ONLY=1`. |
+| `md.h`, `md.c`, `layout.h`, `layout.c` | Markdown parser and layout/display-list builder, used by the Markdown preview (same sources as mdpretty). |
+| `../shared/prettyui/src/` (`font.*`, `gfx.*`, `x11.*`, `theme.h`) | Shared UI stack discussed below: TrueType font layer, RGBA canvas primitives, raw X11 client, palettes. editpretty links the shared `x11.c`, which implements the `CLIPBOARD` selection (ownership, `TARGETS`, `UTF8_STRING`, `text/plain;charset=utf-8`, `STRING`, `TEXT`, `text/plain`, `TIMESTAMP`, serving `SelectionRequest` events, and synchronous `ConvertSelection`/`GetProperty` reads). |
 | `highlight.h`, `highlight.c` | **New.** Line-oriented syntax highlighter: takes a language, source line and multi-line state, returns styled spans (`HC_TEXT`, `HC_COMMENT`, `HC_KEYWORD`, `HC_STRING`, `HC_NUMBER`, `HC_FUNC`, `HC_TYPE`, `HC_PUNCT`, `HC_TAG`, `HC_CONST`). |
 | `editor.h`, `editor.c` | **New.** The text buffer: line table, UTF-8 caret movement, selections, undo/redo snapshots, auto-indent/newline/brace behaviour, indentation commands, copy/cut/paste, caret/column conversions (tabs and UTF-8 aware), file load/save and error-line bookkeeping. |
 | `compiler.h`, `compiler.c` | **New.** Locates AndoC and (for Linux) the sysroot, converts `/mnt/<drive>/` paths to Windows paths when cross-host compiling, runs the platform-appropriate command via `fork`/`execv` with pipes, parses `file:line:col: error:` diagnostics, and returns a log and timing. On native Windows it runs one `--target=x86_64-windows-posix` compile+link step to `<name>.exe`. |
@@ -211,8 +211,7 @@ editpretty/
 ├── run.ps1 / run.sh           launch helpers (run.ps1 native; -Wsl for Linux ELF/WSLg)
 ├── scripts/
 │   └── make-sysroot.sh        build .sysroot/ from the running x86_64 Linux/WSL distro
-├── src/                       9 translation units (see Architecture)
-├── third_party/               vendored stb_truetype.h, stb_image.h, stb_image_write.h + LICENSE
+├── src/                       6 app units (+ shared prettyui font/gfx/x11; see Architecture)
 ├── examples/
 │   ├── hello.c                a small, complete C program to edit and compile
 │   └── broken.c               deliberately missing semicolons for the error-view demo
@@ -220,11 +219,11 @@ editpretty/
 │   ├── tour.md                Markdown preview demo (and rationale of the shortcuts)
 │   └── screenshot-*.png       editor, dark theme, errors, picker, preview
 ├── LICENSE                    Apache License 2.0
-├── NOTICE                     third-party attribution for stb
+├── NOTICE                     attribution (stb is shared via ../shared/prettyui/third_party)
 └── README.md
 ```
 
-This folder is the `editpretty/` project inside [prettysuite](../README.md). Its repository-level siblings are `../mdpretty/` (the Markdown viewer it came from) and `../vendor/andoc/` (the pinned AndoC toolchain).
+This folder is the `editpretty/` project inside [prettysuite](../README.md). Its repository-level siblings are `../mdpretty/` (the Markdown viewer it came from), `../shared/prettyui/` (shared renderer/font/X11/theme/clipboard/stb code) and `../vendor/andoc/` (the pinned AndoC toolchain).
 
 Generated locally and ignored by git: `editpretty`, `editpretty.exe`, `build/`, `.sysroot/`, `examples/hello`, `examples/hello.exe` (compiled demos), and test captures.
 
@@ -232,7 +231,7 @@ Generated locally and ignored by git: `editpretty`, `editpretty.exe`, `build/`, 
 
 Copyright 2026 balrogbob. The source, documentation and bundled assets in this project are licensed under the **Apache License, Version 2.0** — see [`LICENSE`](LICENSE) and [`NOTICE`](NOTICE).
 
-- [`stb_truetype.h`](third_party/stb_truetype.h), [`stb_image.h`](third_party/stb_image.h) and [`stb_image_write.h`](third_party/stb_image_write.h) are Sean Barrett / stb contributors' public-domain / MIT dual-licensed headers; they remain under those terms (see [`third_party/LICENSE`](third_party/LICENSE)).
+- [`stb_truetype.h`](../shared/prettyui/third_party/stb_truetype.h), [`stb_image.h`](../shared/prettyui/third_party/stb_image.h) and [`stb_image_write.h`](../shared/prettyui/third_party/stb_image_write.h) are Sean Barrett / stb contributors' public-domain / MIT dual-licensed headers; they remain under those terms (see [`../shared/prettyui/third_party/LICENSE`](../shared/prettyui/third_party/LICENSE)).
 - **AndoC** ([github.com/balrogbob/AndoC](https://github.com/balrogbob/AndoC)) is the compiler, assembler and linker used to build and run-compile projects. prettysuite vendors a pinned AndoC 0.1.0 Windows build with BP/BX at [`../vendor/andoc/`](../vendor/andoc/PIN); it is required to build editpretty and is distributed under the AndoC License, version 1.0 (source-available; see `vendor/andoc/LICENSE`), not under editpretty's Apache-2.0 license. editpretty is **Compiled with AndoC**, as required by that license's credit condition.
 - Fonts are loaded at runtime from the Windows system Fonts folder on native Windows, or from the system's Ubuntu and DejaVu packages on Linux; no font files are redistributed.
 - editpretty is derived from mdpretty, also by balrogbob and Apache-2.0 licensed.

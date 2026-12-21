@@ -12,7 +12,7 @@
 #define STBI_NO_SIMD
 #define STBI_NO_THREAD_LOCALS
 #define STB_IMAGE_IMPLEMENTATION
-#include "../third_party/stb_image.h"
+#include "stb_image.h"
 
 /* ------------------------------------------------------------------ */
 /* Small utilities                                                     */

@@ -28,7 +28,7 @@
 #include <unistd.h>
 
 #define STB_IMAGE_WRITE_IMPLEMENTATION
-#include "../third_party/stb_image_write.h"
+#include "stb_image_write.h"
 
 #define TOPBAR_H 62.0f
 #define STATUS_H 28.0f
@@ -3175,6 +3175,7 @@ int main(int argc, char **argv) {
         }
         printf("rendered %dx%d -> %s\n", app->win_w, app->win_h, render_out);
     } else {
+        x11_set_wm_class("editpretty");
         if (x11_open(app->win_w, app->win_h, 460, 380, "editpretty") != 0) {
             fprintf(stderr, "editpretty: could not open the X11 display (is DISPLAY set?)\n");
             return 1;

@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 /* Copyright 2026 balrogbob */
-/* x11.c - minimal raw X11 protocol client for mdpretty.
+/* x11.c - minimal raw X11 protocol client for the prettysuite shared
+ * prettyui library.
  *
  * Implements the public interface in x11.h by speaking the X11 wire protocol
  * directly over the DISPLAY Unix socket. No libX11, only libc.
@@ -10,21 +11,7 @@
  */
 #define _POSIX_C_SOURCE 200809L
 
-/* x11.h lives next to this file.  GCC searches the including file's directory
- * for quoted includes; AndoC searches the current directory instead.  Pick
- * whichever form resolves so the file builds either way (e.g. AndoC invoked
- * from the project root without an explicit -I for src). */
-#if defined(__has_include)
-#  if __has_include("x11.h")
-#    include "x11.h"
-#  elif __has_include("src/x11.h")
-#    include "src/x11.h"
-#  else
-#    include "x11.h"
-#  endif
-#else
-#  include "x11.h"
-#endif
+#include "x11.h"
 
 #include <errno.h>
 #include <poll.h>
@@ -47,17 +34,31 @@
 #define OP_MAP_WINDOW                 8
 #define OP_INTERN_ATOM                16
 #define OP_CHANGE_PROPERTY            18
+#define OP_DELETE_PROPERTY            19
+#define OP_GET_PROPERTY               20
+#define OP_SET_SELECTION_OWNER        22
+#define OP_GET_SELECTION_OWNER        23
+#define OP_CONVERT_SELECTION          24
+#define OP_SEND_EVENT                 25
 #define OP_OPEN_FONT                  45
 #define OP_CREATE_GC                  55
 #define OP_PUT_IMAGE                  72
 #define OP_CREATE_GLYPH_CURSOR        94
 #define OP_GET_KEYBOARD_MAPPING       101
 
+#define EVENT_SELECTION_CLEAR         29
+#define EVENT_SELECTION_REQUEST       30
+#define EVENT_SELECTION_NOTIFY        31
+
 /* Predefined atoms. */
 #define ATOM_ATOM                     4
+#define ATOM_INTEGER                  19
 #define ATOM_STRING                   31
 #define ATOM_WM_NAME                  39
 #define ATOM_WM_SIZE_HINTS            41
+
+/* Maximum clipboard bytes served directly through one ChangeProperty request. */
+#define CLIPBOARD_TIMEOUT_MS          2500
 
 /* CreateWindow value masks. */
 #define CW_BACK_PIXEL                 0x0002u
@@ -133,6 +134,19 @@ typedef struct {
     uint32_t atom_utf8_string;
     uint32_t atom_wm_class;
     uint32_t atom_wm_normal_hints;
+    uint32_t atom_clipboard;
+    uint32_t atom_targets;
+    uint32_t atom_text;
+    uint32_t atom_text_plain;
+    uint32_t atom_text_plain_utf8;
+    uint32_t atom_incr;
+    uint32_t atom_timestamp;
+    uint32_t atom_sel_prop;
+
+    /* CLIPBOARD selection owned by this client. */
+    char *clipboard;
+    size_t clipboard_len;
+    int clipboard_owned;
 
     uint32_t window;
     uint32_t gc;
@@ -157,6 +171,16 @@ typedef struct {
 } X11State;
 
 static X11State S;
+static char g_wm_class[64] = "prettyapp";
+
+void x11_set_wm_class(const char *name)
+{
+    if (!name || !name[0]) name = "prettyapp";
+    size_t n = strlen(name);
+    if (n >= sizeof(g_wm_class)) n = sizeof(g_wm_class) - 1u;
+    memcpy(g_wm_class, name, n);
+    g_wm_class[n] = '\0';
+}
 
 /* ------------------------------------------------------------------ */
 /* Small byte-order helpers                                            */
@@ -966,24 +990,32 @@ static uint32_t lookup_keysym(unsigned keycode, int shift)
 }
 
 /* ------------------------------------------------------------------ */
+/* CLIPBOARD selection                                                  */
+/* ------------------------------------------------------------------ */
+
+static void handle_selection_request(const unsigned char *pkt);
+static long long now_ms(void);
+
+/* ------------------------------------------------------------------ */
 /* Window / property helpers                                           */
 /* ------------------------------------------------------------------ */
 
-static int send_change_property8(uint32_t property, uint32_t type,
-                                 const char *data, size_t len)
+static int change_property8_to(uint32_t window, uint32_t property, uint32_t type,
+                               const char *data, size_t len)
 {
     unsigned char hdr[24];
     size_t padded = (len + 3u) & ~(size_t)3u;
-    uint32_t units = 6u + (uint32_t)(padded / 4u);
+    size_t bytes = 24u + padded;
+    size_t units = 6u + padded / 4u;
     static const unsigned char zeros[4] = { 0, 0, 0, 0 };
 
-    if (units > 65535u)
+    if (units > 65535u || bytes > S.max_request_bytes)
         return -1;
     memset(hdr, 0, sizeof(hdr));
     hdr[0] = OP_CHANGE_PROPERTY;
     hdr[1] = 0; /* Replace */
     put16(hdr + 2, (uint16_t)units);
-    put32(hdr + 4, S.window);
+    put32(hdr + 4, window);
     put32(hdr + 8, property);
     put32(hdr + 12, type);
     hdr[16] = 8;
@@ -1002,20 +1034,20 @@ static int send_change_property8(uint32_t property, uint32_t type,
     return 0;
 }
 
-static int send_change_property32(uint32_t property, uint32_t type,
-                                  const uint32_t *values, size_t count)
+static int change_property32_to(uint32_t window, uint32_t property, uint32_t type,
+                                const uint32_t *values, size_t count)
 {
     unsigned char hdr[24];
-    uint32_t units = 6u + (uint32_t)count;
+    size_t units = 6u + count;
     size_t i;
 
-    if (units > 65535u)
+    if (units > 65535u || units * 4u > S.max_request_bytes)
         return -1;
     memset(hdr, 0, sizeof(hdr));
     hdr[0] = OP_CHANGE_PROPERTY;
     hdr[1] = 0; /* Replace */
     put16(hdr + 2, (uint16_t)units);
-    put32(hdr + 4, S.window);
+    put32(hdr + 4, window);
     put32(hdr + 8, property);
     put32(hdr + 12, type);
     hdr[16] = 32;
@@ -1032,6 +1064,170 @@ static int send_change_property32(uint32_t property, uint32_t type,
         }
     }
     return 0;
+}
+
+static int send_change_property8(uint32_t property, uint32_t type,
+                                 const char *data, size_t len)
+{
+    return change_property8_to(S.window, property, type, data, len);
+}
+
+static int send_change_property32(uint32_t property, uint32_t type,
+                                  const uint32_t *values, size_t count)
+{
+    return change_property32_to(S.window, property, type, values, count);
+}
+
+static int send_event_to(uint32_t destination, uint32_t mask, const unsigned char event[32])
+{
+    unsigned char req[44];
+    memset(req, 0, sizeof(req));
+    req[0] = OP_SEND_EVENT;
+    put16(req + 2, 11);
+    put32(req + 4, destination);
+    put32(req + 8, mask);
+    memcpy(req + 12, event, 32);
+    return send_req(req, sizeof(req), NULL);
+}
+
+static void selection_notify(uint32_t requestor, uint32_t selection, uint32_t target,
+                             uint32_t property, uint32_t time)
+{
+    unsigned char ev[32];
+    memset(ev, 0, sizeof(ev));
+    ev[0] = EVENT_SELECTION_NOTIFY;
+    put32(ev + 4, time);
+    put32(ev + 8, requestor);
+    put32(ev + 12, selection);
+    put32(ev + 16, target);
+    put32(ev + 20, property);
+    send_event_to(requestor, 0, ev);
+}
+
+/* Convert UTF-8 to ISO-8859-1 (unrepresentable characters become '?'). */
+static char *utf8_to_latin1(const char *utf8, size_t len, size_t *out_len)
+{
+    char *out = (char *)malloc(len + 1);
+    size_t i = 0, o = 0;
+    if (!out)
+        return NULL;
+    while (i < len) {
+        unsigned char c = (unsigned char)utf8[i];
+        uint32_t cp;
+        size_t n = 1;
+        if (c < 0x80) { cp = c; }
+        else if ((c & 0xE0) == 0xC0 && i + 1 < len) { cp = ((uint32_t)(c & 0x1F) << 6) | ((unsigned char)utf8[i + 1] & 0x3F); n = 2; }
+        else if ((c & 0xF0) == 0xE0 && i + 2 < len) { cp = ((uint32_t)(c & 0x0F) << 12) | (((unsigned char)utf8[i + 1] & 0x3F) << 6) | ((unsigned char)utf8[i + 2] & 0x3F); n = 3; }
+        else if ((c & 0xF8) == 0xF0 && i + 3 < len) { cp = 0x100; n = 4; }
+        else { cp = 0x100; }
+        out[o++] = cp <= 0xFF ? (char)cp : '?';
+        i += n;
+    }
+    out[o] = '\0';
+    if (out_len)
+        *out_len = o;
+    return out;
+}
+
+/* Serve one SelectionRequest addressed to our CLIPBOARD ownership. */
+static void handle_selection_request(const unsigned char *pkt)
+{
+    uint32_t time = get32(pkt + 4);
+    uint32_t requestor = get32(pkt + 12);
+    uint32_t selection = get32(pkt + 16);
+    uint32_t target = get32(pkt + 20);
+    uint32_t property = get32(pkt + 24);
+    uint32_t reply_property = 0;
+
+    if (requestor == 0 || selection != S.atom_clipboard) {
+        if (requestor != 0)
+            selection_notify(requestor, selection, target, 0, time);
+        return;
+    }
+    if (property == 0)
+        property = target;
+
+    if ((target == S.atom_utf8_string || target == S.atom_text_plain_utf8) &&
+        S.clipboard != NULL) {
+        if (change_property8_to(requestor, property, target, S.clipboard, S.clipboard_len) == 0)
+            reply_property = property;
+    } else if ((target == ATOM_STRING || target == S.atom_text || target == S.atom_text_plain) &&
+               S.clipboard != NULL) {
+        size_t llen = 0;
+        char *latin = utf8_to_latin1(S.clipboard, S.clipboard_len, &llen);
+        if (latin) {
+            if (change_property8_to(requestor, property, target, latin, llen) == 0)
+                reply_property = property;
+            free(latin);
+        }
+    } else if (target == S.atom_targets) {
+        uint32_t values[8];
+        size_t n = 0;
+        values[n++] = S.atom_targets;
+        values[n++] = S.atom_utf8_string;
+        values[n++] = S.atom_text_plain_utf8;
+        values[n++] = ATOM_STRING;
+        values[n++] = S.atom_text;
+        values[n++] = S.atom_text_plain;
+        values[n++] = S.atom_timestamp;
+        if (change_property32_to(requestor, property, ATOM_ATOM, values, n) == 0)
+            reply_property = property;
+    } else if (target == S.atom_timestamp) {
+        uint32_t t = time;
+        if (change_property32_to(requestor, property, ATOM_INTEGER, &t, 1) == 0)
+            reply_property = property;
+    }
+
+    selection_notify(requestor, selection, target, reply_property, time);
+}
+
+/* Convert an incoming packet that needs internal handling. Returns 1 when the
+ * packet was consumed, 0 when it should be delivered to the application. */
+static int handle_internal_event(const unsigned char *pkt)
+{
+    unsigned type = pkt[0] & 0x7fu;
+    switch (type) {
+    case 12: /* Expose */
+        S.expose_flag = 1;
+        return 1;
+    case EVENT_SELECTION_CLEAR:
+        if (get32(pkt + 12) == S.atom_clipboard)
+            S.clipboard_owned = 0;
+        return 1;
+    case EVENT_SELECTION_REQUEST:
+        handle_selection_request(pkt);
+        return 1;
+    case EVENT_SELECTION_NOTIFY:
+        return 1;
+    default:
+        return 0;
+    }
+}
+
+/* Poll the socket for packets until deadline. Returns 0 when data is ready
+ * (the caller then reads one 32-byte packet), -1 on timeout or socket error. */
+static int wait_readable_until(long long deadline)
+{
+    for (;;) {
+        struct pollfd pfd;
+        long long rem = deadline - now_ms();
+        int wait;
+        int pr;
+        if (rem <= 0)
+            return -1;
+        if (rem > 2147483647LL)
+            rem = 2147483647LL;
+        wait = (int)rem;
+        pfd.fd = S.fd;
+        pfd.events = POLLIN;
+        pfd.revents = 0;
+        pr = poll(&pfd, 1, wait);
+        if (pr < 0 && errno == EINTR)
+            continue;
+        if (pr <= 0)
+            return -1;
+        return 0;
+    }
 }
 
 static int set_title_pair(const char *title)
@@ -1232,7 +1428,15 @@ int x11_open(int width, int height, int min_width, int min_height, const char *t
         intern_atom("_NET_WM_NAME", &S.atom_net_wm_name) != 0 ||
         intern_atom("UTF8_STRING", &S.atom_utf8_string) != 0 ||
         intern_atom("WM_CLASS", &S.atom_wm_class) != 0 ||
-        intern_atom("WM_NORMAL_HINTS", &S.atom_wm_normal_hints) != 0) {
+        intern_atom("WM_NORMAL_HINTS", &S.atom_wm_normal_hints) != 0 ||
+        intern_atom("CLIPBOARD", &S.atom_clipboard) != 0 ||
+        intern_atom("TARGETS", &S.atom_targets) != 0 ||
+        intern_atom("TEXT", &S.atom_text) != 0 ||
+        intern_atom("text/plain", &S.atom_text_plain) != 0 ||
+        intern_atom("text/plain;charset=utf-8", &S.atom_text_plain_utf8) != 0 ||
+        intern_atom("INCR", &S.atom_incr) != 0 ||
+        intern_atom("TIMESTAMP", &S.atom_timestamp) != 0 ||
+        intern_atom("_PRETTYUI_SEL", &S.atom_sel_prop) != 0) {
         fprintf(stderr, "x11: failed to intern atoms\n");
         x11_close();
         return -1;
@@ -1279,11 +1483,16 @@ int x11_open(int width, int height, int min_width, int min_height, const char *t
         }
     }
 
-    /* WM_CLASS = "mdpretty\0mdpretty\0" */
+    /* WM_CLASS = "<name>\0<name>\0" for the program name set before open. */
     {
-        static const char wm_class[] = "mdpretty\0mdpretty\0";
+        char wm_class[132];
+        size_t cl = strlen(g_wm_class);
+        memcpy(wm_class, g_wm_class, cl);
+        wm_class[cl] = '\0';
+        memcpy(wm_class + cl + 1, g_wm_class, cl);
+        wm_class[2u * cl + 1u] = '\0';
         if (send_change_property8(S.atom_wm_class, ATOM_STRING, wm_class,
-                                  sizeof(wm_class) - 1u) != 0) {
+                                  2u * cl + 2u) != 0) {
             fprintf(stderr, "x11: failed to set WM_CLASS\n");
             x11_close();
             return -1;
@@ -1332,6 +1541,8 @@ void x11_close(void)
 {
     if (S.connected && S.fd >= 0)
         close(S.fd);
+    free(S.clipboard);
+    S.clipboard = NULL;
     free(S.stage);
     memset(&S, 0, sizeof(S));
     S.fd = -1;
@@ -1364,6 +1575,10 @@ static int decode_event(const unsigned char *pkt, X11Event *ev)
      * WM_DELETE_WINDOW ClientMessage).  Mask it off. */
     unsigned type = pkt[0] & 0x7fu;
 
+    if (handle_internal_event(pkt))
+        return EVT_IGNORE;
+
+    ev->synthetic = (pkt[0] & 0x80u) ? 1 : 0;
     ev->detail = 0;
     ev->state = 0;
     ev->x = 0;
@@ -1542,6 +1757,215 @@ int x11_poll(X11Event *ev, int timeout_ms)
         if (r == EVT_DEAD)
             return -1;
     }
+}
+
+/* ------------------------------------------------------------------ */
+/* Clipboard public API                                                */
+/* ------------------------------------------------------------------ */
+
+static int delete_own_property(uint32_t property)
+{
+    unsigned char req[12];
+    memset(req, 0, sizeof(req));
+    req[0] = OP_DELETE_PROPERTY;
+    put16(req + 2, 3);
+    put32(req + 4, S.window);
+    put32(req + 8, property);
+    return send_req(req, sizeof(req), NULL);
+}
+
+static int wait_selection_notify(uint32_t target, uint32_t *out_property, long long deadline)
+{
+    for (;;) {
+        unsigned char pkt[32];
+        unsigned type;
+        if (S.dead)
+            return -1;
+        if (wait_readable_until(deadline) != 0)
+            return -1;
+        if (read_full(S.fd, pkt, 32) != 0) {
+            S.dead = 1;
+            return -1;
+        }
+        type = pkt[0] & 0x7fu;
+        if (type == 0)
+            continue;
+        if (type == 1) {
+            uint32_t extra = get32(pkt + 4) * 4u;
+            if (extra && drain_bytes(S.fd, extra) != 0) {
+                S.dead = 1;
+                return -1;
+            }
+            continue;
+        }
+        if (type == EVENT_SELECTION_NOTIFY) {
+            if (get32(pkt + 8) == S.window && get32(pkt + 12) == S.atom_clipboard &&
+                get32(pkt + 16) == target) {
+                *out_property = get32(pkt + 20);
+                return 0;
+            }
+            continue;
+        }
+        if (type == EVENT_SELECTION_REQUEST) {
+            handle_selection_request(pkt);
+            continue;
+        }
+        if (type == EVENT_SELECTION_CLEAR) {
+            if (get32(pkt + 12) == S.atom_clipboard)
+                S.clipboard_owned = 0;
+            continue;
+        }
+        if (type == 12) {
+            S.expose_flag = 1;
+            continue;
+        }
+        queue_push(pkt);
+    }
+}
+
+/* Read the whole selection property as bytes. Rejects INCR transfers. */
+static int read_selection_property(uint32_t property, char **out, size_t *out_len)
+{
+    unsigned char req[24];
+    uint16_t seq;
+    unsigned char *reply = NULL;
+    size_t reply_len = 0;
+    uint32_t format, ptype, nitems, bytes_after;
+    char *data;
+    int r;
+
+    memset(req, 0, sizeof(req));
+    req[0] = OP_GET_PROPERTY;
+    req[1] = 0; /* do not delete yet */
+    put16(req + 2, 6);
+    put32(req + 4, S.window);
+    put32(req + 8, property);
+    put32(req + 12, 0); /* AnyPropertyType */
+    put32(req + 16, 0); /* long-offset */
+    put32(req + 20, MAX_REPLY_BYTES / 4u);
+    if (send_req(req, sizeof(req), &seq) != 0)
+        return -1;
+    r = await_reply(seq, &reply, &reply_len);
+    if (r != 0 || reply_len < 32) {
+        free(reply);
+        delete_own_property(property);
+        return -1;
+    }
+    format = reply[1];
+    ptype = get32(reply + 8);
+    bytes_after = get32(reply + 12);
+    nitems = get32(reply + 16);
+    if (ptype == 0 || ptype == S.atom_incr || format != 8 || bytes_after != 0 ||
+        nitems > MAX_REPLY_BYTES || 32u + (size_t)nitems > reply_len) {
+        free(reply);
+        delete_own_property(property);
+        return -1;
+    }
+    data = (char *)malloc((size_t)nitems + 1);
+    if (!data) {
+        free(reply);
+        delete_own_property(property);
+        return -1;
+    }
+    memcpy(data, reply + 32, nitems);
+    data[nitems] = '\0';
+    free(reply);
+    delete_own_property(property);
+    *out = data;
+    *out_len = (size_t)nitems;
+    return 0;
+}
+
+int x11_clipboard_set(const char *utf8, size_t len)
+{
+    unsigned char req[24];
+    size_t max_units = 65535u;
+    char *copy;
+
+    if (!S.connected || S.dead || !utf8)
+        return -1;
+    if (S.max_request_bytes / 4u < max_units)
+        max_units = S.max_request_bytes / 4u;
+    if (max_units < 7u || len > (max_units - 6u) * 4u)
+        return -1;
+    copy = (char *)malloc(len + 1);
+    if (!copy)
+        return -1;
+    memcpy(copy, utf8, len);
+    copy[len] = '\0';
+
+    memset(req, 0, sizeof(req));
+    req[0] = OP_SET_SELECTION_OWNER;
+    put16(req + 2, 4);
+    put32(req + 4, S.window);
+    put32(req + 8, S.atom_clipboard);
+    put32(req + 12, 0); /* CurrentTime */
+    if (send_req(req, 16, NULL) != 0) {
+        free(copy);
+        return -1;
+    }
+    free(S.clipboard);
+    S.clipboard = copy;
+    S.clipboard_len = len;
+    /* Clipboard managers (including Xwayland's bridge to the Windows
+     * clipboard) may take over the selection right away, so ownership is not
+     * verified here; serving SelectionRequest events is what matters. */
+    S.clipboard_owned = 1;
+    return 0;
+}
+
+int x11_clipboard_get(char **out, size_t *out_len)
+{
+    uint32_t targets[5];
+    int t;
+
+    if (out)
+        *out = NULL;
+    if (out_len)
+        *out_len = 0;
+    if (!S.connected || S.dead || !out || !out_len)
+        return -1;
+
+    targets[0] = S.atom_utf8_string;
+    targets[1] = S.atom_text_plain_utf8;
+    targets[2] = ATOM_STRING;
+    targets[3] = S.atom_text;
+    targets[4] = S.atom_text_plain;
+
+    for (t = 0; t < 5; t++) {
+        unsigned char req[24];
+        uint32_t property = 0;
+        long long deadline = now_ms() + CLIPBOARD_TIMEOUT_MS;
+        char *data = NULL;
+        size_t n = 0;
+
+        delete_own_property(S.atom_sel_prop);
+        memset(req, 0, sizeof(req));
+        req[0] = OP_CONVERT_SELECTION;
+        put16(req + 2, 6);
+        put32(req + 4, S.window);
+        put32(req + 8, S.atom_clipboard);
+        put32(req + 12, targets[t]);
+        put32(req + 16, S.atom_sel_prop);
+        put32(req + 20, 0); /* CurrentTime */
+        if (send_req(req, sizeof(req), NULL) != 0)
+            return -1;
+        if (wait_selection_notify(targets[t], &property, deadline) != 0)
+            return -1;
+        if (property == 0)
+            continue; /* target not offered, try the next one */
+        if (read_selection_property(property, &data, &n) != 0 || !data) {
+            free(data);
+            continue; /* e.g. an INCR transfer we do not handle; try another target */
+        }
+        while (n > 0 && data[n - 1] == '\0')
+            n--;
+        data[n] = '\0';
+        *out = data;
+        *out_len = n;
+        return 0;
+    }
+    return -1;
 }
 
 /* ------------------------------------------------------------------ */

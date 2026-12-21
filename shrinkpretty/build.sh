@@ -18,6 +18,9 @@ cd "$(dirname "$0")"
 APP=shrinkpretty
 TARGET=linux
 CONSOLE=0
+SHARED_ROOT="$(cd ../shared/prettyui && pwd)"
+SHARED_SRC="$SHARED_ROOT/src"
+SHARED_TP="$SHARED_ROOT/third_party"
 for arg in "$@"; do
     case "$arg" in
         linux|windows) TARGET="$arg" ;;
@@ -29,9 +32,9 @@ ANDOC="${ANDOC:-andoc}"
 
 if [ "$TARGET" = "windows" ]; then
     if command -v "$ANDOC" >/dev/null 2>&1; then
-        args=(--target=x86_64-windows-posix -O2 -std=c11 -I src)
+        args=(--target=x86_64-windows-posix -O2 -std=c11 -I src -I "$SHARED_SRC" -I "$SHARED_TP")
         if [ "$CONSOLE" -eq 0 ]; then args+=(-mwindows); fi
-        args+=(src/*.c -o "$APP.exe" -lm)
+        args+=(src/*.c "$SHARED_SRC/font.c" "$SHARED_SRC/gfx.c" "$SHARED_SRC/x11.c" -o "$APP.exe" -lm)
         echo "[andoc] x86_64-windows-posix -> $APP.exe"
         "$ANDOC" "${args[@]}"
         echo "[ok] $APP.exe ($(stat -c%s "$APP.exe") bytes)"
@@ -67,10 +70,19 @@ if command -v "$ANDOC" >/dev/null 2>&1; then
         sysroot_flag=("--sysroot=$SYSROOT")
     fi
     units=(archive deflate font gfx x11 highlight app)
+    shared_units=(font gfx x11)
     objs=()
     for u in "${units[@]}"; do
-        echo "[andoc] $u.c -> build/$u.o"
-        "$ANDOC" -O2 -std=c11 -I src "${sysroot_flag[@]}" -c "src/$u.c" -o "build/$u.o"
+        src_file="src/$u.c"
+        from="src"
+        for su in "${shared_units[@]}"; do
+            if [ "$u" = "$su" ]; then
+                src_file="$SHARED_SRC/$u.c"
+                from="shared/prettyui/src"
+            fi
+        done
+        echo "[andoc] $from/$u.c -> build/$u.o"
+        "$ANDOC" -O2 -std=c11 -I src -I "$SHARED_SRC" -I "$SHARED_TP" "${sysroot_flag[@]}" -c "$src_file" -o "build/$u.o"
         objs+=("build/$u.o")
     done
     lib="/usr/lib/x86_64-linux-gnu"

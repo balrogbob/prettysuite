@@ -16,6 +16,9 @@ prettysuite/
 ├── mdpretty/          Markdown viewer (see mdpretty/README.md)
 ├── editpretty/        code editor + compiler front end (see editpretty/README.md)
 ├── shrinkpretty/      archive manager (see shrinkpretty/README.md)
+├── shared/
+│   ├── prettyui/      shared renderer, fonts, raw X11, themes, app shell + modals, stb third_party
+│   └── prettycore/    shared buffers, paths, files, formatting and UTF-8 helpers
 ├── vendor/
 │   └── andoc/         pinned AndoC 0.1.0 (Windows host) + headers + BP/BX libs + LICENSE
 ├── README.md          this overview
@@ -24,7 +27,12 @@ prettysuite/
 └── NOTICE             attribution, including the vendored AndoC
 ```
 
-`mdpretty/`, `editpretty/` and `shrinkpretty/` are standalone projects; each has its own `src/`, `build.ps1`, `build.sh`, `run.ps1`, `run.sh`, `third_party/`, `docs/`, `LICENSE` and `NOTICE`. The shared bits live at the top level:
+`mdpretty/`, `editpretty/` and `shrinkpretty/` are standalone projects; each has its own `src/`, `build.ps1`, `build.sh`, `run.ps1`, `run.sh`, `docs/`, `LICENSE` and `NOTICE`. Code shared by the suite lives in `shared/` (see [`shared/README.md`](shared/README.md)):
+
+- [`shared/prettyui/`](shared/prettyui/README.md) — original Apache-2.0 UI stack: software renderer, TrueType font layer, raw X11 client with clipboard, themes, a reusable app shell with top/status bars and prompt/confirm/file-picker modals, plus the vendored stb headers in `third_party/`. mdpretty, editpretty and shrinkpretty are already migrated to the shared `font`, `gfx`, `x11`, `theme` and stb modules; new apps use the full `pui` shell.
+- [`shared/prettycore/`](shared/prettycore/README.md) — original Apache-2.0 non-UI helpers (`PcBuf`, paths, file I/O, formatting, UTF-8) used by `prettyui` and apps.
+
+The other shared pieces live at the top level:
 
 - `vendor/andoc/` — a **pinned** AndoC Windows build. See [`vendor/andoc/PIN`](vendor/andoc/PIN) for the upstream commit, version (`andoc (AndoC) 0.1.0`), artifact contents and the reason it is bundled. The package includes the BP (Balrog POSIX) runtime and BX X server for `x86_64-windows-posix`, plus AndoC's own [`LICENSE`](vendor/andoc/LICENSE). `SHA256SUMS` pins every file; verify with `cd vendor/andoc && sha256sum -c SHA256SUMS`.
 - `.sysroot/` — *not tracked*. Only needed for the optional Linux ELF build driven from Windows (`build.ps1 -Target linux`). The default native Windows build (`build.ps1`) needs no sysroot and no WSL. The Linux build can create `.sysroot/` from Ubuntu WSL; all three projects automatically reuse `../.sysroot/` when it exists.
@@ -86,6 +94,6 @@ The projects were developed and exercised on Windows 11, first under WSLg and th
 ## License and credits
 
 - `mdpretty`, `editpretty` and `shrinkpretty` — Copyright 2026 balrogbob, **Apache License 2.0** ([LICENSE](LICENSE)).
-- `stb_truetype.h`, `stb_image.h`, `stb_image_write.h` in each project's `third_party/` — public domain / MIT (Sean Barrett and contributors); see the project `NOTICE` and `third_party/LICENSE`. shrinkpretty's archive engine, DEFLATE implementation and CRC-32 are original code and link no zlib, libarchive or minizip.
+- `stb_truetype.h`, `stb_image.h`, `stb_image_write.h` in [`shared/prettyui/third_party/`](shared/prettyui/third_party/) — public domain / MIT (Sean Barrett and contributors); see [`NOTICE`](NOTICE) and [`shared/prettyui/third_party/LICENSE`](shared/prettyui/third_party/LICENSE). shrinkpretty's archive engine, DEFLATE implementation and CRC-32 are original code and link no zlib, libarchive or minizip.
 - **AndoC** — Copyright 2026 Joshua Richards (GitHub: balrogbob), vendored under [`vendor/andoc/`](vendor/andoc/) under the **AndoC License, version 1.0** (source-available; see [`vendor/andoc/LICENSE`](vendor/andoc/LICENSE) and [`vendor/andoc/PIN`](vendor/andoc/PIN)). All prettysuite programs are **Compiled with AndoC**, as required by that license's credit condition; the credit also appears in [`LICENSE`](LICENSE) and [`NOTICE`](NOTICE).
 - Fonts are loaded at runtime from the Windows system Fonts folder on native Windows, or from the system's Ubuntu and DejaVu packages on Linux; none are redistributed.

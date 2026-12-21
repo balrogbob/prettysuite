@@ -5,13 +5,15 @@ This repository contains the mdpretty, editpretty and shrinkpretty
 applications under the Apache License, Version 2.0 (see LICENSE), plus the
 following third-party and vendored components:
 
-* mdpretty/third_party/stb_truetype.h, stb_image.h and stb_image_write.h,
-  editpretty/third_party/stb_truetype.h, stb_image.h and stb_image_write.h,
-  and shrinkpretty/third_party/stb_truetype.h, stb_image.h and
+* shared/prettyui/third_party/stb_truetype.h, stb_image.h and
   stb_image_write.h: developed by Sean Barrett and the stb contributors,
   dual-licensed under the public domain or the MIT License (see
-  third_party/LICENSE in each project). They are not licensed under the
+  shared/prettyui/third_party/LICENSE). They are not licensed under the
   Apache License, Version 2.0.
+
+* shared/prettyui and shared/prettycore contain original Apache-2.0 source
+  shared by prettysuite apps: the software renderer, TrueType text layer,
+  raw X11 client, themes, app shell/modals and small non-UI helpers.
 
 * shrinkpretty/src/archive.c and shrinkpretty/src/deflate.c implement the ZIP,
   TAR, gzip, DEFLATE and CRC-32 code in this repository under the Apache

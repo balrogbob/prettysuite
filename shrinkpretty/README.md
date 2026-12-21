@@ -168,27 +168,22 @@ shrinkpretty/
 ├── build.ps1 / build.sh          compile with AndoC (7 units; native Windows default; Linux target optional)
 ├── run.ps1 / run.sh              launch helpers (run.ps1 native; -Wsl for Linux ELF/WSLg)
 ├── scripts/make-sysroot.sh       create .sysroot from the running Ubuntu/WSL system
-├── src/
+├── src/                          4 app units (+ shared prettyui font/gfx/x11 units)
 │   ├── archive.h / archive.c     ZIP/TAR/gzip catalogue, extraction and creation
 │   ├── deflate.h / deflate.c     CRC-32, raw DEFLATE inflate/deflate, gzip
 │   ├── highlight.h / highlight.c line-oriented syntax highlighting (shared design with editpretty)
-│   ├── font.h / font.c           stb_truetype wrapper with fallback chain and synthetic bold
-│   ├── gfx.h / gfx.c             RGBA canvas: rounded rects, shadows, images, text
-│   ├── x11.h / x11.c             raw X11 protocol client (no libX11)
-│   ├── theme.h                   light and dark palettes
 │   └── app.c                     window chrome, list, previews, picker, prompts, output drawer, CLI
-├── third_party/                  stb_truetype.h, stb_image.h, stb_image_write.h + LICENSE
 ├── examples/
 │   ├── sample.zip                demo archive (built with shrinkpretty)
 │   ├── sample.tar.gz             the same demo content as a compressed TAR
 │   └── source/                   a few small files to try the creation flow
 ├── docs/                         screenshots
 ├── LICENSE                       Apache License 2.0
-├── NOTICE                        third-party attribution (stb)
+├── NOTICE                        attribution (stb is shared via ../shared/prettyui/third_party)
 └── README.md
 ```
 
-This folder is the `shrinkpretty/` project inside [prettysuite](../README.md). Generated locally and ignored by git: `shrinkpretty`, `shrinkpretty.exe` (binaries), `build/`, `.sysroot/`, extracted demo folders, and test captures.
+This folder is the `shrinkpretty/` project inside [prettysuite](../README.md). The shared renderer/font/X11/theme modules and stb headers live in `../shared/prettyui/`. Generated locally and ignored by git: `shrinkpretty`, `shrinkpretty.exe` (binaries), `build/`, `.sysroot/`, extracted demo folders, and test captures.
 
 ## Testing performed
 
@@ -217,7 +212,7 @@ This folder is the `shrinkpretty/` project inside [prettysuite](../README.md). G
 
 Copyright 2026 balrogbob. The source, documentation, example archives and bundled assets in this project are licensed under the **Apache License, Version 2.0** — see [`LICENSE`](LICENSE) and [`NOTICE`](NOTICE).
 
-- [`stb_truetype.h`](third_party/stb_truetype.h), [`stb_image.h`](third_party/stb_image.h) and [`stb_image_write.h`](third_party/stb_image_write.h) are Sean Barrett / stb contributors' public-domain / MIT dual-licensed headers (see [`third_party/LICENSE`](third_party/LICENSE)). They render glyphs, decode preview images and write PNG screenshots.
+- [`stb_truetype.h`](../shared/prettyui/third_party/stb_truetype.h), [`stb_image.h`](../shared/prettyui/third_party/stb_image.h) and [`stb_image_write.h`](../shared/prettyui/third_party/stb_image_write.h) are Sean Barrett / stb contributors' public-domain / MIT dual-licensed headers (see [`../shared/prettyui/third_party/LICENSE`](../shared/prettyui/third_party/LICENSE)). They render glyphs, decode preview images and write PNG screenshots, and are shared with the other prettysuite apps.
 - The archive engine, DEFLATE implementation, CRC-32 and all UI code are original Apache-2.0 code in this repository. **No zlib, libarchive, minizip or GUI toolkit is linked**. The Linux build links only `libc.so.6` and `libm.so.6`; the native Windows build links the BP/BX runtime through AndoC and only Windows system DLLs.
 - **AndoC** ([github.com/balrogbob/AndoC](https://github.com/balrogbob/AndoC)) is the compiler used to build shrinkpretty; prettysuite vendors a pinned AndoC 0.1.0 Windows build with BP/BX at [`../vendor/andoc/`](../vendor/andoc/PIN). It is required to build shrinkpretty and is distributed under the AndoC License, version 1.0 (source-available; see `vendor/andoc/LICENSE`), not under shrinkpretty's Apache-2.0 license. shrinkpretty is **Compiled with AndoC**, as required by that license's credit condition.
 - Fonts are loaded at runtime from the Windows system Fonts folder on native Windows, or from the system's Ubuntu and DejaVu packages on Linux; none are redistributed. The example archive's `assets/preview.png` is a screenshot of editpretty from this suite.

@@ -57,37 +57,40 @@ work is marked done; everything else is backlog.
 Adopt a shared pure-C library so new apps do not copy the renderer and
 controls. Target contents:
 
-- `font`, `gfx`, raw `x11`, palettes/theme, icons, brand tiles
-- window chrome: top bar, status bar, cards, drawers, toasts
-- reusable widgets: buttons, checkboxes, marks, list/table rows, scrollbars
-- modals: file picker (including the archive-create marking mode), path
-  prompt, confirmation dialog
-- shared helpers: size/time formatting, UTF-8 helpers, config/recent handling
-- CLI option parsing and `--help`/`--version`/`--theme`/`--width`/`--height`/
-  `--render` conventions
-- test hooks: offscreen render and synthetic-input filtering
+- [x] `font`, `gfx`, raw `x11`, palettes/theme, brand tiles, buttons, cards,
+  status bar, theme toggle, prompt/confirm/file-picker modals and the `pui`
+  app shell are implemented in `shared/prettyui/`; `shared/prettycore/` holds
+  original non-UI helpers (`PcBuf`, paths, files, formatting, UTF-8).
+- [ ] Icons beyond the shell's built-ins; reusable list/table rows and
+  scrollbars beyond the picker; output drawer/toast widgets.
+- [ ] Shared helpers: config/recent handling; shared CLI option parsing for
+  `--help`/`--version`/`--theme`/`--width`/`--height`/`--render`.
+- [x] Test hook: offscreen `pui_render_png` and
+  `PRETTY_TEST_SYNTHETIC_ONLY=1` synthetic-input filtering are in the shell.
 
-Migration plan:
+Migration status:
 
-- [ ] Extract existing shared modules into `shared/prettyui/` (or `libs/prettyui/`)
-  with a small public header and non-static symbols.
-- [ ] Migrate **shrinkpretty**, then **editpretty** and **mdpretty**, updating
-  their `build.ps1`/`build.sh` units and verifying visual and functional parity.
+- [x] Extracted `font`, `gfx`, `x11`, `theme` and the stb headers into
+  `shared/prettyui/`; `shared/prettycore/` created.
+- [x] Migrated **mdpretty**, **editpretty** and **shrinkpretty** to the shared
+  modules (their duplicate `font/gfx/x11/theme` sources and app `third_party/`
+  folders are removed) and updated both Windows and Linux build scripts;
+  functional smoke tests pass.
 - [ ] New apps (paintpretty onward) consume `prettyui` from day one.
+- [x] Duplicate `gfx.c`/`font.c` copies and diverging `x11.c` copies are gone;
+  a CI/check step that rejects new duplicates is still open.
 - [ ] Keep domain engines app-local (`md`/layout, editor/compiler, archive/deflate,
   paint canvas/GIF) so they can also be reused headlessly.
-- [ ] Note the current drift this addresses: `gfx.c` and `font.c` are byte-identical
-  copies across apps, while the copies of `x11.c` have already diverged. High-DPI
-  scaling and rectangle-based presentation (see *Cross-cutting UX, performance
-  and accessibility*) should live in `prettyui` from the start.
+- [ ] High-DPI scaling and rectangle-based presentation (see *Cross-cutting UX,
+  performance and accessibility*) still need to be added to `prettyui`.
 
 ### 2. One testing pattern
 
 - [ ] A shared testing toolkit under `tests/` (Python for fixtures/drivers only;
   no Python runtime dependency in shipped apps).
-- [ ] Unified synthetic-input hook: `PRETTY_TEST_SYNTHETIC_ONLY=1`, with the
-  existing `EDITPRETTY_TEST_SYNTHETIC_ONLY` and
-  `SHRINKPRETTY_TEST_SYNTHETIC_ONLY` names kept as compatibility aliases.
+- [ ] Unified synthetic-input hook: `PRETTY_TEST_SYNTHETIC_ONLY=1` is already
+  honoured by the shared `pui` shell; mdpretty/editpretty/shrinkpretty still
+  use their legacy per-app variables and should be converged.
 - [ ] Reusable raw-X11 driver (synthetic keys/clicks, window discovery,
   `GetImage`/PNG capture) and shared offscreen `--render` checks.
 - [ ] Each app ships: unit tests for its domain engine, format/interop tests
@@ -314,9 +317,9 @@ APIs should be part of `prettyui` so all apps get them consistently.
   fails. Implement INCR receive (and, where practical, send) in the shared
   X11/clipboard layer with protocol tests; BX currently has no INCR support,
   so Xorg/Xephyr is needed for those tests.
-- [ ] **Stop renderer/X11 copy drift.** Fold `gfx.c`, `font.c` and the X11
-  client into `prettyui` (the shared-code item above) so the apps stop
-  diverging. Add a CI/check step that fails if duplicate copies differ.
+- [x] **Stop renderer/X11 copy drift.** `gfx.c`, `font.c`, the X11 client and
+  the stb headers now live once in `shared/prettyui/`; all three existing apps
+  link them. Still open: a CI/check step that rejects new duplicate copies.
 - [x] **Editpretty visual polish (first pass):**
   - [x] Give the Compile button more room so the F9 shortcut badge no longer
     crowds the label.
@@ -345,12 +348,13 @@ APIs should be part of `prettyui` so all apps get them consistently.
 
 ## Suggested order
 
-1. **Foundation + paintpretty**: extract shared `prettyui` (including the
-   high-DPI scale and damage-rectangle present hooks) while starting
-   **paintpretty**.
-2. Unified test harness, shared conventions/config, recent files + "Open
+1. **Foundation + paintpretty (in progress)**: shared `prettyui`/`prettycore`
+   (low-level modules, `pui` shell and modals) and existing-app migration are
+   done. Finish the launch-grade test harness/config/recent helper, then add
+   the high-DPI and damage-rectangle hooks while starting **paintpretty**.
+2. Unified conventions and test harness, shared config/recent files + "Open
    with…", start-menu/installer skeleton; finish high-DPI and partial redraws
-   in `prettyui` as part of this foundation.
+   in `prettyui`.
 3. **diffpretty**, **filepretty**, **hexpretty**, **searchpretty**, **dupretty**.
 4. **prettybox** v1 (scripting utilities) and `tablepretty` (table mode).
 5. **tablepretty** spreadsheet mode; **sedpretty**, **logpretty**,

@@ -36,10 +36,14 @@ $src = Join-Path $root 'src'
 $build = Join-Path $root 'build'
 $outExe = Join-Path $root "$app.exe"
 $outLinux = Join-Path $root $app
+$sharedRoot = Join-Path $root '..\shared\prettyui'
+$sharedSrc = Join-Path $sharedRoot 'src'
+$sharedThirdParty = Join-Path $sharedRoot 'third_party'
+$sharedUnits = @('font', 'gfx', 'x11')
 
 # --- Locate AndoC -----------------------------------------------------------
 if (-not $Andoc) {
-    foreach ($name in @('MDPRETTY_ANDOC', 'EDITPRETTY_ANDOC', 'ANDOC')) {
+    foreach ($name in @('PRETTY_ANDOC', 'ANDOC', 'MDPRETTY_ANDOC', 'EDITPRETTY_ANDOC', 'SHRINKPRETTY_ANDOC')) {
         $value = [Environment]::GetEnvironmentVariable($name)
         if ($value -and (Test-Path -LiteralPath $value)) { $Andoc = $value; break }
     }
@@ -87,6 +91,7 @@ if ($Target -eq 'windows') {
     $sources = @(Get-ChildItem -LiteralPath $src -Filter *.c |
         Sort-Object Name |
         ForEach-Object { $_.FullName })
+    $sources += @($sharedUnits | ForEach-Object { Join-Path $sharedSrc "$_.c" })
     if ($sources.Count -eq 0) {
         Write-Host "error: no C sources found in $src" -ForegroundColor Red
         exit 1
@@ -95,7 +100,7 @@ if ($Target -eq 'windows') {
     Write-Host ("[andoc] x86_64-windows-posix -> $app.exe ({0} sources, $mode subsystem)" -f $sources.Count)
     $a = @('--target=x86_64-windows-posix', '-O2', '-std=c11')
     if (-not $Console) { $a += '-mwindows' }
-    $a += @('-I', $src)
+    $a += @('-I', $src, '-I', $sharedSrc, '-I', $sharedThirdParty)
     $a += $sources
     $a += @('-o', $outExe, '-lm')
     & $Andoc @a
@@ -112,7 +117,7 @@ if ($Target -eq 'windows') {
 # --- Linux / WSL: compile objects, then link with the Linux sysroot ---------
 $sysrootGiven = [bool]$Sysroot
 if (-not $Sysroot) {
-    foreach ($name in @('ANDOC_SYSROOT', 'EDITPRETTY_SYSROOT', 'MDPRETTY_SYSROOT')) {
+    foreach ($name in @('PRETTY_SYSROOT', 'ANDOC_SYSROOT', 'MDPRETTY_SYSROOT', 'EDITPRETTY_SYSROOT', 'SHRINKPRETTY_SYSROOT')) {
         $value = [Environment]::GetEnvironmentVariable($name)
         if ($value -and (Test-Path -LiteralPath $value)) { $Sysroot = $value; break }
     }
@@ -171,10 +176,12 @@ New-Item -ItemType Directory -Force -Path $build | Out-Null
 $units = @('md', 'font', 'gfx', 'layout', 'x11', 'app')
 $objects = @()
 foreach ($u in $units) {
-    $srcFile = Join-Path $src "$u.c"
+    $isShared = $sharedUnits -contains $u
+    $srcFile = if ($isShared) { Join-Path $sharedSrc "$u.c" } else { Join-Path $src "$u.c" }
     $objFile = Join-Path $build "$u.o"
-    Write-Host ("[andoc] {0}.c -> build/{0}.o" -f $u)
-    & $Andoc -O2 -std=c11 -I $src "--sysroot=$Sysroot" -c $srcFile -o $objFile
+    $from = if ($isShared) { 'shared/prettyui/src' } else { 'src' }
+    Write-Host ("[andoc] $from/{0}.c -> build/{0}.o" -f $u)
+    & $Andoc -O2 -std=c11 -I $src -I $sharedSrc -I $sharedThirdParty "--sysroot=$Sysroot" -c $srcFile -o $objFile
     if ($LASTEXITCODE -ne 0) { Write-Host "error: compile failed: $u.c" -ForegroundColor Red; exit 1 }
     $objects += $objFile
 }
