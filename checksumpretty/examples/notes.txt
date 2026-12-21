@@ -1,0 +1,2 @@
+checksumpretty sample notes
+This folder demonstrates manifests and verification.

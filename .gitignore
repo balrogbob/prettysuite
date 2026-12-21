@@ -48,6 +48,10 @@
 /tablepretty/tablepretty.exe
 /tablepretty/build/
 /tablepretty/.sysroot/
+/checksumpretty/checksumpretty
+/checksumpretty/checksumpretty.exe
+/checksumpretty/build/
+/checksumpretty/.sysroot/
 
 # Demo / test artifacts
 /editpretty/examples/hello

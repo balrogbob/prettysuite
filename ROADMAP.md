@@ -112,29 +112,15 @@ work is marked done; everything else is backlog.
   the same 426 under ASan/UBSan, and 165 native Windows console checks pass;
   strict gcc compile clean; Linux ELF via both build routes. See
   `prettybox/README.md`; v2 modes and alias-installer links remain backlog.
-- [x] **tablepretty (table mode + spreadsheet face)** — on the shared `pui`
-  shell with table and spreadsheet faces: from-scratch DSV/CSV/TSV parser and
-  serializer (RFC-4180 quoting, embedded delimiters/newlines, CRLF/BOM, ragged
-  padding, caps); virtualized table grid with sticky header/row numbers and
-  scrollbars, live filter/search with column scope and highlights, numeric-aware
-  stable sort (blanks last), column selection, Unique/Keep/Delete column, Join,
-  copy cell/column, paste column, undo/redo, Inspector and dirty guard; **plus**
-  the spreadsheet face: workbook/sheets, sparse cells, General/Text/Number/Date
-  formats, formula parser/evaluator (`SUM`/`AVERAGE`/`AVG`/`MIN`/`MAX`/`COUNT`/
-  `IF`, arithmetic, comparisons, refs/ranges, error/cycle handling,
-  recalculation), editable variable-size grid, formula bar, inline edit buffer,
-  range selection (drag/Shift+arrows/headers), TSV range copy/paste/clear,
-  row/column insert/delete with reference rewriting, column/row resize dragging,
-  sheet tabs/add/rename/delete confirmation, 24-snapshot undo/redo, `.ptable`
-  own format and CSV/TSV/PSV import/export, `--sheet`/`--mode sheet`/`.ptable`
-  launch. Tests: 65-check table engine suite (gcc + ASan/UBSan), 34-check table
-  GUI suite (ELF + ASan/UBSan), 23-check native table engine harness, 24-check
-  native table CLI/render/window suite; 138-check spreadsheet engine suite
-  (gcc + ASan/UBSan + LeakSanitizer clean), 36-check native spreadsheet engine
-  harness, 34-check spreadsheet GUI flow (built Linux ELF and ASan/UBSan), and
-  20-check native spreadsheet CLI/render/window suite. Native and Linux builds
-  verified; screenshots in `tablepretty/docs/`. `.xlsx` remains the next
-  tablepretty item (see `tablepretty/README.md`).
+- [x] **tablepretty (table mode + spreadsheet face)** — table viewer/transformer
+  and spreadsheet workbook, with both faces shipped and verified (see
+  *Recently shipped applications* and `tablepretty/README.md`). Remaining
+  tablepretty item: `.xlsx` (OOXML) read/write.
+- [x] **checksumpretty** — from-scratch streaming MD5/SHA-1/SHA-256/SHA-512,
+  recursive file/folder hashing, GNU-style manifests, progressive GUI
+  verification with Inspector/status pills, headless write/verify CLI,
+  tests and screenshots; see *Recently shipped applications* and
+  `checksumpretty/README.md`.
 - [x] **Vendored AndoC** — pinned 0.1.0 Windows build at `vendor/andoc/` with
   `PIN`, `LICENSE` and `SHA256SUMS`; includes BP (Balrog POSIX) and BX (Balrog
   X). All eleven projects build natively on Windows with `build.ps1` (no WSL
@@ -251,11 +237,12 @@ Migration status:
 A Windows-Paint-level paint program with RGBA transparency and animated GIF
 support, in the prettysuite style. Implemented and verified; see
 [`paintpretty/README.md`](paintpretty/README.md). The desktop utility set is
-complete; **prettybox v1** (multi-call CLI toolbox) and both faces of
-**tablepretty** (table mode and spreadsheet workbook) have shipped since, and
-next are `.xlsx`, `sedpretty`, `logpretty`, `checksumpretty`, `toppretty` and
-the remaining small apps. filepretty, diffpretty, hexpretty, searchpretty,
-dupretty, prettybox and tablepretty shipped after paintpretty.
+complete; **prettybox v1** (multi-call CLI toolbox), both faces of
+**tablepretty** (table mode and spreadsheet workbook), and **checksumpretty**
+(hash/manifest verifier) have shipped since, and next are `.xlsx`,
+`sedpretty`, `logpretty`, `toppretty` and the remaining small apps.
+filepretty, diffpretty, hexpretty, searchpretty, dupretty, prettybox,
+tablepretty and checksumpretty shipped after paintpretty.
 
 - [x] Shared `prettyui` shell; paintpretty is the first app built on `pui`
   (plus `pui_modal` and `prettycore`).
@@ -546,6 +533,51 @@ worthwhile.
   range selection, export-visible-rows option, larger undo budgets for small
   tables.
 
+### checksumpretty (shipped)
+
+A checksum hasher and manifest verifier on the shared `pui` shell: from-scratch
+MD5/SHA-1/SHA-256/SHA-512, recursive folder hashing, GNU-style manifests,
+progressive jobs and headless CLI write/verify. Implemented and verified; see
+[`checksumpretty/README.md`](checksumpretty/README.md).
+
+- [x] Hash core (`src/hash.h/.c`): streaming MD5, SHA-1, SHA-256 and SHA-512
+  with known-vector verification (empty, abc, fox, 200,000-byte chunked file)
+  and `chk_hash_file` with size/mtime/error reporting; algorithm names/ids/
+  parsing/hex lengths.
+- [x] Entry engine (`src/chk.h/.c`): recursive folder walk with sorted
+  traversal, regular files only, symlink skipping, hidden files included,
+  20,000-entry cap and dedupe; relative display paths; entry status
+  (Pending/Hashing/Hashed/Match/Mismatch/Missing/Error), actual/expected
+  digest algorithms, summary counts.
+- [x] Manifests: GNU-style `<hex>  <path>` read/build/write, binary ` *path`
+  marker, MD5/SHA-1/SHA-256/SHA-512 detection per line, mixed algorithms,
+  comments/blank lines/CRLF/BOM, uppercase normalization, relative paths
+  against the manifest folder (absolute outside), spaces in names, save
+  preference for actual digests with expected fallback, missing-digest and
+  newline-path/escaped-line errors, 16 MiB cap.
+- [x] GUI (`src/app.h/.c`, `src/draw.c`): topbar Open/Save/Verify, toolbar Add
+  files (multi-pick), Add folder (dir pick), Hash, Verify, Algo cycle, Clear;
+  progressive hashing/verifying in ~12 ms work slices on a 40 ms tick with
+  progress bar/file/percent, automatic hash on add and verify on manifest
+  open, Esc cancel, status pills, digest/size columns, virtualized list with
+  wheel/scrollbar/keyboard selection, Inspector (paths, sizes, modified,
+  expected/actual wrapped digests, errors, summary, hints), empty state and
+  theme support.
+- [x] CLI: GUI `--check MANIFEST`, positional files/folders, `--algo`,
+  `--theme`, `--width`/`--height`, `--render`, `--help`, `--version`;
+  headless `--write-manifest OUT` (writes, prints manifest to stdout, exit 0)
+  and `--verify-manifest MANIFEST` (`<path>: OK|FAILED|MISSING|ERROR`, exit
+  0 only when all match).
+- [x] Tests and builds: 58-check engine suite (gcc clean, ASan/UBSan +
+  LeakSanitizer clean), 23-check native AndoC/BP engine harness on `F:`
+  paths, 15-check synthetic-WSLg GUI flow passing on dev gcc, built Linux ELF
+  and under ASan/UBSan, and 25-check native CLI/render/window suite; native
+  `checksumpretty.exe` about 1.09 MB and Linux ELF about 422 KB; screenshots
+  and examples in `checksumpretty/docs/` and `checksumpretty/examples/`.
+- [ ] Optional backlog: merge/compare a filepretty pane/mode, selected-entry
+  or two-tree compare, escaped GNU manifest paths (newlines/backslashes),
+  sorting/filter columns, re-checking changed files incrementally.
+
 ## Desktop utility apps
 
 Each item lists the GNU/Unix counterparts it replaces.
@@ -594,10 +626,16 @@ Each item lists the GNU/Unix counterparts it replaces.
   (for renames), and line-ending/encoding options.
 - [ ] **logpretty** — `tail`, `head`, follow/filter: live log viewer, severity
   colors, filtered views, pause, search, timestamps, split pane for two logs.
-- [ ] **checksumpretty** — `md5sum`, `sha*sum`, `cmp`-style verification:
-  hash files/directories, save/load manifests, verify copies; hashes either
-  implemented in-project or from a small permissive library. May later merge
-  into filepretty as a pane/mode.
+- [x] **checksumpretty** — `md5sum`, `sha*sum`, `cmp`-style verification:
+  from-scratch streaming MD5/SHA-1/SHA-256/SHA-512, recursive file/folder
+  hashing (symlink-safe, sorted, 20k cap), GNU-style manifest load/save with
+  relative paths and mixed algorithms, progressive GUI hashing/verification
+  with progress bar/status pills/Inspector, headless `--write-manifest` and
+  `--verify-manifest` CLI, examples/screenshots, plus 58 engine checks (gcc +
+  ASan/UBSan + LeakSanitizer), 23 native engine checks, 15 GUI checks
+  (dev/ELF/ASan) and 25 native CLI/render/window checks. Shipped (see
+  *Recently shipped applications* and `checksumpretty/README.md`); merging into
+  filepretty as a pane/mode and extra compare/filter options remain backlog.
 - [ ] **toppretty** — `ps`, `top`, `kill`, `free`, `uptime`: process list with
   sorting, filtering, tree view, signals with confirmation, system summary;
   WSL-focused and clearly aware of its host boundary.
@@ -767,11 +805,12 @@ APIs should be part of `prettyui` so all apps get them consistently.
    in `prettyui`.
 3. **Desktop utility set complete** (hexpretty, searchpretty, dupretty);
    remaining small-app phase starts with step 4.
-4. **prettybox v1** (scripting utilities, shipped) and **tablepretty** (both
-   table mode and spreadsheet face, shipped) are complete; next are `.xlsx`,
-   `sedpretty`, `logpretty`, `checksumpretty`, `toppretty` and prettybox v2.
-5. **tablepretty `.xlsx`**, **sedpretty**, **logpretty**, **checksumpretty**,
-   **toppretty**; prettybox v2 CLI filter modes.
+4. **prettybox v1** (scripting utilities, shipped), **tablepretty** (both
+   table mode and spreadsheet face, shipped) and **checksumpretty** (shipped)
+   are complete; next are `.xlsx`, `sedpretty`, `logpretty`, `toppretty` and
+   prettybox v2.
+5. **tablepretty `.xlsx`**, **sedpretty**, **logpretty**, **toppretty**;
+   prettybox v2 CLI filter modes.
 6. **docpretty**, **slidepretty**, **editpretty** IDE integrations,
    **prettyhub**, full pretty-only install profile.
 7. **jsonpretty**, **bcpretty/unitspretty**, **datepretty/calpretty**,

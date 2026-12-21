@@ -3,8 +3,9 @@ Copyright 2026 balrogbob
 
 This repository contains the mdpretty, editpretty, shrinkpretty,
 paintpretty, filepretty, diffpretty, hexpretty, searchpretty, dupretty,
-tablepretty and prettybox applications under the Apache License, Version 2.0
-(see LICENSE), plus the following third-party and vendored components:
+tablepretty, checksumpretty and prettybox applications under the Apache
+License, Version 2.0 (see LICENSE), plus the following third-party and vendored
+components:
 
 * shared/prettyui/third_party/stb_truetype.h, stb_image.h and
   stb_image_write.h: developed by Sean Barrett and the stb contributors,
@@ -57,6 +58,12 @@ tablepretty and prettybox applications under the Apache License, Version 2.0
   workbook/formula/format engine, editable spreadsheet grid, formula bar,
   sheet tabs/toolbar and table UI in this repository under the Apache License,
   Version 2.0. No spreadsheet, CSV, database or GUI-toolkit library is linked.
+
+* checksumpretty/src/hash.c, chk.c, app.c and draw.c implement from-scratch
+  MD5, SHA-1, SHA-256 and SHA-512, recursive file walking, GNU-style checksum
+  manifest read/write/verify, progressive hashing, the entry list/Inspector UI
+  and headless CLI helpers in this repository under the Apache License, Version
+  2.0. No OpenSSL, coreutils, hashing or GUI-toolkit library is linked.
 
 * prettybox/src/*.c implement the multi-call dispatcher, text/field filters,
   sort/join/relational engines, path canonicalizer, expression evaluator,
