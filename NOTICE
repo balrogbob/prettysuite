@@ -2,9 +2,9 @@ prettysuite
 Copyright 2026 balrogbob
 
 This repository contains the mdpretty, editpretty, shrinkpretty,
-paintpretty, filepretty, diffpretty, hexpretty, searchpretty and dupretty
-applications under the Apache License, Version 2.0 (see LICENSE), plus the
-following third-party and vendored components:
+paintpretty, filepretty, diffpretty, hexpretty, searchpretty, dupretty and
+prettybox applications under the Apache License, Version 2.0 (see LICENSE),
+plus the following third-party and vendored components:
 
 * shared/prettyui/third_party/stb_truetype.h, stb_image.h and
   stb_image_write.h: developed by Sean Barrett and the stb contributors,
@@ -50,6 +50,14 @@ following third-party and vendored components:
   tree, safe recursive delete, treemap/sunburst layout and largest-file list
   in this repository under the Apache License, Version 2.0. No disk-usage,
   treemap or GUI-toolkit library is linked.
+
+* prettybox/src/*.c implement the multi-call dispatcher, text/field filters,
+  sort/join/relational engines, path canonicalizer, expression evaluator,
+  base32/base64 codecs, MD5/SHA-1/SHA-256/SHA-512 hashes, od/hexdump/xxd
+  formatters, environment/system helpers and file operations in this
+  repository under the Apache License, Version 2.0. No GNU coreutils,
+  BusyBox, grep/regex, OpenSSL, archive or GUI-toolkit library is linked or
+  invoked for applet behaviour; only shared prettycore pc.c helpers are used.
 
 * vendor/andoc/: a pinned, unmodified Windows x86_64 build of AndoC 0.1.0
   from https://github.com/balrogbob/AndoC at source commit

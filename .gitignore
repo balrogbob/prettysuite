@@ -40,6 +40,10 @@
 /dupretty/dupretty.exe
 /dupretty/build/
 /dupretty/.sysroot/
+/prettybox/prettybox
+/prettybox/prettybox.exe
+/prettybox/build/
+/prettybox/.sysroot/
 
 # Demo / test artifacts
 /editpretty/examples/hello

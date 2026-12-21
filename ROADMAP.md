@@ -102,10 +102,21 @@ work is marked done; everything else is backlog.
   flow/view/mouse/delete sessions, native build/render/window/error checks and
   Linux ELF build are recorded in `dupretty/README.md`. Block-allocation
   reporting, multi-select/trash and cross-app actions remain out of scope.
+- [x] **prettybox (v1)** — BusyBox-style multi-call CLI binary in pure C for
+  scripting and pretty-only installs: argv[0] alias + `prettybox MODE` +
+  `--mode/-m` dispatch, `--list`/`--help`/`--version`/per-mode help, and all
+  roadmap v1 modes implemented from scratch (text/stream filters, field/sort/
+  join/relational tools, test/[, expr, path canonicalization, env/system
+  helpers, base32/base64, MD5/SHA-1/SHA-256/SHA-512, od/hexdump/xxd, and
+  chmod/chown/mkdir/rm/cp/mv/ln), plus `cat` (50 modes total). 426 Linux checks,
+  the same 426 under ASan/UBSan, and 165 native Windows console checks pass;
+  strict gcc compile clean; Linux ELF via both build routes. See
+  `prettybox/README.md`; v2 modes and alias-installer links remain backlog.
 - [x] **Vendored AndoC** — pinned 0.1.0 Windows build at `vendor/andoc/` with
   `PIN`, `LICENSE` and `SHA256SUMS`; includes BP (Balrog POSIX) and BX (Balrog
-  X). All nine apps build natively on Windows with `build.ps1` (no WSL or
-  external X server) and editpretty's Compile button builds Windows `.exe`s.
+  X). All ten projects build natively on Windows with `build.ps1` (no WSL or
+  external X server; nine GUI apps with BP/BX and `prettybox.exe` as a console
+  BP-only binary) and editpretty's Compile button builds Windows `.exe`s.
 
 ## Settled architecture decisions
 
@@ -136,7 +147,8 @@ Migration status:
 - [x] New apps consume `prettyui` from day one; **paintpretty**,
   **filepretty**, **diffpretty**, **hexpretty**, **searchpretty** and
   **dupretty** use `pui`, `pui_modal`, `prettycore` and the shared module set
-  (subsequent apps follow the same recipe).
+  (subsequent GUI apps follow the same recipe). The CLI **prettybox** links
+  only `prettycore`'s `pc.c` (no GUI modules).
 - [x] Duplicate `gfx.c`/`font.c` copies and diverging `x11.c` copies are gone;
   a CI/check step that rejects new duplicates is still open.
 - [x] Keep domain engines app-local (`md`/layout, editor/compiler, archive/deflate,
@@ -215,9 +227,9 @@ Migration status:
 A Windows-Paint-level paint program with RGBA transparency and animated GIF
 support, in the prettysuite style. Implemented and verified; see
 [`paintpretty/README.md`](paintpretty/README.md). The desktop utility set is
-complete; next are **prettybox** and **tablepretty** (the next roadmap phase).
-filepretty, diffpretty, hexpretty, searchpretty and dupretty shipped after
-paintpretty.
+complete and **prettybox v1** (multi-call CLI toolbox) has shipped; next are
+**tablepretty** and the remaining small apps. filepretty, diffpretty,
+hexpretty, searchpretty, dupretty and prettybox shipped after paintpretty.
 
 - [x] Shared `prettyui` shell; paintpretty is the first app built on `pui`
   (plus `pui_modal` and `prettycore`).
@@ -386,6 +398,40 @@ prettysuite style. Implemented and verified; see
   multi-select/batch actions, trash/undo, search/filter and cross-app
   "open in" actions remain backlog/out of scope.
 
+### prettybox (v1 shipped)
+
+A BusyBox-style multi-call CLI executable in pure C for scripting and
+pretty-only installs: one native Windows console binary (BP only, no BX/GUI)
+or Linux ELF, with 50 applet modes and alias dispatch. Implemented and
+verified; see [`prettybox/README.md`](prettybox/README.md).
+
+- [x] Dispatch: `prettybox MODE`, `--mode/-m MODE`, `argv[0]` aliases (`wc`,
+  `prettywc`, optional `.exe`) and `[`, `--list`, `--help`, per-mode help,
+  `--version`, exit-code conventions (127 unknown applet, 2 usage/expression
+  errors, 125–127 env command failures).
+- [x] v1 modes written from scratch: echo, printf, true, false, yes, seq,
+  sleep, tee, cat, wc, head, tail, cut, tr, sort, uniq, paste, comm, join,
+  test/[ , expr, basename, dirname, realpath, readlink, pwd, env, printenv,
+  mktemp, uname, id, whoami, date, base64, base32, md5sum, sha1sum, sha256sum,
+  sha512sum, od, hexdump, xxd, chmod, chown, mkdir, rm, cp, mv, ln.
+- [x] Tests: 426 checks against the system coreutils implementation (uutils
+  0.10.0, GNU-compatible CLI), util-linux xxd/hexdump and Python hashlib/
+  codecs; same 426 under ASan/UBSan; 165 native Windows console checks
+  (including stdin parity with the Linux build, aliases, `F:` path drive
+  canonicalization, hashes/check mode, dumps, file ops and system tools);
+  strict gcc compile clean; Linux ELF via `build.ps1 -Target linux` and
+  `build.sh`; no GPL/third-party utility dependency (only shared prettycore
+  pc.c + libc/libm + BP).
+- [ ] v2 modes (backlog): grep, sed, awk (practical subset first), find,
+  xargs, diff/cmp, tar/gzip/zip (sharing shrinkpretty's archive engine where
+  worthwhile), stat, du, df; prefer shared domain engines.
+- [ ] Installer/profile alias symlinks/wrappers for a pretty-only PATH (suite
+  installer milestone); natural-language/relative `date` phrases, regex
+  `expr :`, `tail -f`, `sort -m/-z`, `cp` ownership/xattrs and other options
+  listed in `prettybox/README.md` limits remain backlog.
+- [x] Not a shell: multi-call tool only; `/bin/sh` remains an OS/WSL
+  dependency, and no applet invokes a shell for its behaviour.
+
 ## Desktop utility apps
 
 Each item lists the GNU/Unix counterparts it replaces.
@@ -447,17 +493,20 @@ Each item lists the GNU/Unix counterparts it replaces.
   fetch/header inspection, ping/DNS diagnostics if feasible). Lower priority;
   permission/network-environment caveats apply.
 
-## `prettybox`: BusyBox-style CLI binary
+## `prettybox`: BusyBox-style CLI binary (v1 shipped)
 
 A single multi-call executable, compiled with AndoC, providing CLI-only GNU
-utility modes for scripting and "pretty-only" installs, with no GUI.
+utility modes for scripting and "pretty-only" installs, with no GUI. **v1 is
+implemented and verified** (see *Recently shipped applications* and
+[`prettybox/README.md`](prettybox/README.md)); the checkboxes below record the
+roadmap scope.
 
-- [ ] Multi-call dispatch: if `argv[0]` basename matches a known utility (or
+- [x] Multi-call dispatch: if `argv[0]` basename matches a known utility (or
   the `pretty<name>` alias form), run that mode; otherwise select from the
   first argument (`prettybox wc ...`) or `--mode`/`-m`; `--list` shows modes.
-- [ ] `--help`, `--version`, per-mode `--help`; exit codes and stdout/stderr
+- [x] `--help`, `--version`, per-mode `--help`; exit codes and stdout/stderr
   follow normal Unix conventions.
-- [ ] v1 modes (scripting primitives and small text/file helpers):
+- [x] v1 modes (scripting primitives and small text/file helpers):
   `echo`, `printf`, `true`, `false`, `yes`, `seq`, `sleep`, `tee`, `test`/`[`,
   `expr`, `basename`, `dirname`, `realpath`, `readlink`, `pwd`, `env`,
   `printenv`, `mktemp`, `uname`, `id`, `whoami`, `date`, `wc`, `head`, `tail`,
@@ -472,10 +521,11 @@ utility modes for scripting and "pretty-only" installs, with no GUI.
 - [ ] Installer can create alias symlinks in a private Pretty Suite `PATH` and
   optionally wrapper names, so a pretty-only environment can use either
   `prettybox <mode>` or direct utility names.
-- [ ] Tests: golden output against GNU tools for common flags, edge cases,
-  pipelines, binary data, large files, and strict no-GPL-dependency checks.
+- [x] Tests: reference output for common flags, edge cases, pipelines, binary
+  data, large files, and strict no-GPL-dependency checks (system coreutils
+  uutils 0.10.0 + util-linux xxd/hexdump + hashlib; see prettybox README).
 - [ ] Not a shell: `prettybox` is a multi-call tool, not an interactive shell;
-  `/bin/sh` remains an OS/WSL dependency for now.
+  `/bin/sh` remains an OS/WSL dependency for now. (Principle holds in v1.)
 
 ## Office apps (small and focused)
 
@@ -594,9 +644,10 @@ APIs should be part of `prettyui` so all apps get them consistently.
    in `prettyui`.
 3. **Desktop utility set complete** (hexpretty, searchpretty, dupretty);
    remaining small-app phase starts with step 4.
-4. **prettybox** v1 (scripting utilities) and `tablepretty` (table mode).
+4. **prettybox v1** (scripting utilities, shipped) and **tablepretty** (table
+   mode) — tablepretty is next.
 5. **tablepretty** spreadsheet mode; **sedpretty**, **logpretty**,
-   **checksumpretty**, **toppretty**.
+   **checksumpretty**, **toppretty**; prettybox v2 CLI filter modes.
 6. **docpretty**, **slidepretty**, **editpretty** IDE integrations,
    **prettyhub**, full pretty-only install profile.
 7. **jsonpretty**, **bcpretty/unitspretty**, **datepretty/calpretty**,

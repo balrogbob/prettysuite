@@ -1,0 +1,21 @@
+prettybox
+Copyright 2026 balrogbob
+
+This product includes software developed by balrogbob (shared/prettycore/src/pc.c:
+growable buffers, UTF-8 and timing helpers, used by prettybox under the Apache
+License, Version 2.0).
+
+prettybox's multi-call dispatcher, command-line applets, text/field filters,
+path canonicalizer, expression evaluator, hash implementations (MD5, SHA-1,
+SHA-256, SHA-512), base64/base32 codecs, dump formatters, file-operation code
+and UI-free CLI are original code released under the Apache License, Version
+2.0. No GNU/GPL utility binary, grep/regex library, coreutils library,
+archive library or GUI toolkit is linked; every algorithm is implemented from
+scratch in this project.
+
+prettybox is compiled with AndoC (https://github.com/balrogbob/andoc).
+AndoC is Copyright 2026 Joshua Richards (GitHub: balrogbob) and is distributed
+under the AndoC License, version 1.0 (see prettysuite's vendor/andoc/LICENSE).
+That source-available license is not the Apache License and does not relicense
+prettybox's own sources. On native Windows, AndoC links the BP (Balrog POSIX)
+runtime into prettybox.exe; no BX X server or GUI code is used by this CLI.
