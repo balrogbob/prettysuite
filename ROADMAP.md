@@ -71,9 +71,19 @@ work is marked done; everything else is backlog.
   folder sessions, ASan/UBSan runs, native console harness/window/renders and
   Linux ELF build are recorded in `diffpretty/README.md`. Integration with
   editpretty/filepretty "open diff" remains backlog.
+- [x] **hexpretty** — hex/ASCII viewer/editor on the shared `pui` shell:
+  read-only by default, 16-byte rows with offsets/ASCII, edit-mode nibble
+  patching with a 4096-entry undo/redo stack, atomic `Ctrl+S` save, dirty
+  guards on open/revert/quit/close, decimal/0x goto, hex/quoted-text find with
+  `F3` next and wrap, in-memory annotations with gutter markers, and an
+  Inspector for file/cursor/endianness values. Unit helper tests, synthetic-
+  WSLg edit/guard/revert/search/annotate/mouse sessions, ASan/UBSan runs,
+  native build/render/window/error checks and Linux ELF build are recorded in
+  `hexpretty/README.md`. Persistent annotations, insert/delete and selection
+  copy/paste remain backlog/out of scope.
 - [x] **Vendored AndoC** — pinned 0.1.0 Windows build at `vendor/andoc/` with
   `PIN`, `LICENSE` and `SHA256SUMS`; includes BP (Balrog POSIX) and BX (Balrog
-  X). All six apps build natively on Windows with `build.ps1` (no WSL or
+  X). All seven apps build natively on Windows with `build.ps1` (no WSL or
   external X server) and editpretty's Compile button builds Windows `.exe`s.
 
 ## Settled architecture decisions
@@ -103,8 +113,9 @@ Migration status:
   folders are removed) and updated both Windows and Linux build scripts;
   functional smoke tests pass.
 - [x] New apps consume `prettyui` from day one; **paintpretty**,
-  **filepretty** and **diffpretty** use `pui`, `pui_modal`, `prettycore` and the
-  shared module set (subsequent apps follow the same recipe).
+  **filepretty**, **diffpretty** and **hexpretty** use `pui`, `pui_modal`,
+  `prettycore` and the shared module set (subsequent apps follow the same
+  recipe).
 - [x] Duplicate `gfx.c`/`font.c` copies and diverging `x11.c` copies are gone;
   a CI/check step that rejects new duplicates is still open.
 - [x] Keep domain engines app-local (`md`/layout, editor/compiler, archive/deflate,
@@ -182,9 +193,9 @@ Migration status:
 
 A Windows-Paint-level paint program with RGBA transparency and animated GIF
 support, in the prettysuite style. Implemented and verified; see
-[`paintpretty/README.md`](paintpretty/README.md). Next up is **hexpretty**
-(the remaining desktop utilities below); filepretty and diffpretty shipped
-after paintpretty.
+[`paintpretty/README.md`](paintpretty/README.md). Next up is **searchpretty**
+(the remaining desktop utilities below); filepretty, diffpretty and hexpretty
+shipped after paintpretty.
 
 - [x] Shared `prettyui` shell; paintpretty is the first app built on `pui`
   (plus `pui_modal` and `prettycore`).
@@ -267,6 +278,33 @@ in the prettysuite style. Implemented and verified; see
 - [ ] Cross-app integration (open in editpretty/filepretty, use as editpretty's
   diff view) and a file watcher remain backlog (sections 2 and IDE work).
 
+### hexpretty (shipped)
+
+A read-only-by-default hex viewer/editor with byte-patch undo, search, goto,
+an endianness Inspector and annotations, in the prettysuite style.
+Implemented and verified; see [`hexpretty/README.md`](hexpretty/README.md).
+
+- [x] Hex + ASCII view: 16-byte rows, hex offsets, byte-index headers, ASCII
+  column, cursor cell highlighting, row-edge/file-edge navigation, mouse
+  row/byte selection, wheel scrolling, virtual rows and scrollbar.
+- [x] Safe editing: read-only default with explicit Edit mode; two-digit hex
+  nibble patching (high-nibble preview, cursor auto-advance, same-value
+  no-op), Backspace/arrow navigation, 4096-entry undo/redo stack, dirty
+  markers and guards on open/revert/quit/close, atomic `Ctrl+S` save and
+  `Ctrl+R` revert from disk.
+- [x] Helpers: decimal/0x goto prompt and `--goto`; hex/quoted-text pattern
+  find (256-byte cap) with amber match highlighting, wrap and `F3`/Next;
+  in-memory annotations (`Ctrl+B`, sorted, one per offset, gutter markers,
+  empty removes) and `--annotate` CLI seeding.
+- [x] Inspector: file path/size/modified time, cursor offset/byte/bits,
+  `i8`, `u16`/`u32`/`u64` LE+BE and `f32` LE views, and the annotation list.
+- [x] Tests: helper unit suite (parsers, annotations, edit-stack cap/truncate,
+  file loading), synthetic-WSLg edit/undo/redo/goto/save, dirty guard, revert,
+  search+F3, annotation prompt and mouse scenarios, ASan/UBSan runs, native
+  build/render/window/error checks and Linux ELF build.
+- [ ] Insert/delete, multi-byte selection/clipboard, persistent annotations
+  and file watching remain out of scope/backlog.
+
 ## Desktop utility apps
 
 Each item lists the GNU/Unix counterparts it replaces.
@@ -284,9 +322,14 @@ Each item lists the GNU/Unix counterparts it replaces.
   file/folder pickers and CLI/render modes. Shipped (see *Recently shipped
   applications*); opening files from editpretty/filepretty remains under
   cross-app integration and IDE work.
-- [ ] **hexpretty** — `xxd`, `od`, `hexdump`: hex + ASCII view, offset search,
-  goto, byte patch with undo, structure/annotation helpers, read-only mode by
-  default for safety.
+- [x] **hexpretty** — `xxd`, `od`, `hexdump`: hex + ASCII view with offsets,
+  cursor byte cell and ASCII column; edit mode with two-nibble byte patching,
+  undo/redo, dirty guards and atomic save (read-only by default); decimal/0x
+  goto; hex or quoted-text search with `F3` next and wrap; `BACKSPACE`/arrow
+  navigation; endianness Inspector; in-memory annotations with gutter markers.
+  Shipped (see *Recently shipped applications*); insert/delete, selection
+  clipboard, persistent annotations and file watching remain out of scope or
+  backlog.
 - [ ] **searchpretty** — `grep`, `find`, `locate`: regex/glob/substring search,
   file-type/size/date filters, live results with context preview, open/act on
   matches in editpretty, integrate as editpretty's project search.
@@ -452,15 +495,15 @@ APIs should be part of `prettyui` so all apps get them consistently.
 
 ## Suggested order
 
-1. **Foundation + paintpretty + filepretty + diffpretty (done)**: shared
-   `prettyui`/`prettycore` (low-level modules, `pui` shell and modals),
-   existing-app migration, **paintpretty**, **filepretty** and **diffpretty**
-   are complete. Next: launch-grade test harness/config/recent helper and
-   high-DPI/damage-rectangle hooks in `prettyui`.
+1. **Foundation + paintpretty + filepretty + diffpretty + hexpretty (done)**:
+   shared `prettyui`/`prettycore` (low-level modules, `pui` shell and modals),
+   existing-app migration, **paintpretty**, **filepretty**, **diffpretty** and
+   **hexpretty** are complete. Next: launch-grade test harness/config/recent
+   helper and high-DPI/damage-rectangle hooks in `prettyui`.
 2. Unified conventions and test harness, shared config/recent files + "Open
    with…", start-menu/installer skeleton; finish high-DPI and partial redraws
    in `prettyui`.
-3. **hexpretty**, **searchpretty**, **dupretty**.
+3. **searchpretty**, **dupretty**.
 4. **prettybox** v1 (scripting utilities) and `tablepretty` (table mode).
 5. **tablepretty** spreadsheet mode; **sedpretty**, **logpretty**,
    **checksumpretty**, **toppretty**.

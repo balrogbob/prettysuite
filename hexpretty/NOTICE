@@ -1,0 +1,20 @@
+hexpretty
+Copyright 2026 balrogbob
+
+This product includes software developed by Sean Barrett and the stb
+contributors (../shared/prettyui/third_party/stb_truetype.h,
+../shared/prettyui/third_party/stb_image.h and
+../shared/prettyui/third_party/stb_image_write.h). Those files are dual-licensed under the
+public domain or the MIT License (see ../shared/prettyui/third_party/LICENSE) and are not
+licensed under the Apache License, Version 2.0.
+
+hexpretty's hex/ASCII viewer, byte-patch undo history, pattern/offset parsers,
+inspector, annotation helpers and UI are original code released under the
+Apache License, Version 2.0. No hex-editor, diff, archive or GUI-toolkit
+library is linked.
+
+hexpretty is compiled with AndoC (https://github.com/balrogbob/andoc).
+AndoC is Copyright 2026 Joshua Richards (GitHub: balrogbob) and is distributed
+under the AndoC License, version 1.0 (see prettysuite's vendor/andoc/LICENSE).
+That source-available license is not the Apache License and does not relicense
+hexpretty's own sources.

@@ -28,6 +28,10 @@
 /diffpretty/diffpretty.exe
 /diffpretty/build/
 /diffpretty/.sysroot/
+/hexpretty/hexpretty
+/hexpretty/hexpretty.exe
+/hexpretty/build/
+/hexpretty/.sysroot/
 
 # Demo / test artifacts
 /editpretty/examples/hello
