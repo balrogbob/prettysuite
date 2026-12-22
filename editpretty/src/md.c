@@ -2280,7 +2280,9 @@ static char *normalize_input(Impl *im, const char *src, size_t len, size_t *outl
             /* Skip NUL bytes so C-string functions remain valid. */
         } else {
             out[o++] = (char)c;
-            col++;
+            if ((c & 0xC0u) != 0x80u) {
+                col++;  /* per character, not UTF-8 byte */
+            }
         }
     }
     out[o] = '\0';
