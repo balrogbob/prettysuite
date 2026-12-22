@@ -1223,6 +1223,14 @@ static void highlight_code_line(CodeOut *co, const char *s, int len, LangKind la
             code_out_span(co, s + st, i - st, COL_CODE_TEXT);
             continue;
         }
+        /* Non-ASCII text: keep multi-byte UTF-8 sequences whole. */
+        if (ch >= 0x80) {
+            int st = i;
+            while (i < len && (unsigned char)s[i] >= 0x80) i++;
+            code_out_span(co, s + st, i - st, COL_CODE_TEXT);
+            at_line_start = 0;
+            continue;
+        }
         if (lang == LANG_CLIKE || lang == LANG_JSON || lang == LANG_CSS ||
             lang == LANG_SQL || lang == LANG_PYTHON) {
             code_out_span(co, s + i, 1, COL_CODE_PUNCT);
@@ -1247,7 +1255,8 @@ static char *expand_tabs_alloc(const char *src, int len, int *out_len) {
             col += n;
         } else {
             out[o++] = src[i];
-            if (src[i] == '\n') col = 0; else col++;
+            if (src[i] == '\n') col = 0;
+            else if (((unsigned char)src[i] & 0xC0) != 0x80) col++; /* per character, not byte */
         }
     }
     out[o] = '\0';
