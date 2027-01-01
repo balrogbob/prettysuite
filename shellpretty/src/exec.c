@@ -421,6 +421,67 @@ static void sp_append_repl(PcBuf *o, const char *erepl, const char *match, size_
     }
 }
 static char *sp_quote_Q(const char *s);
+static char *sp_trans_P(const char *s)
+{
+    PcBuf b; memset(&b, 0, sizeof(b)); pc_buf_init(&b);
+    char cwd[1200]; if (!getcwd(cwd, sizeof(cwd))) { const char *pw = var_get("PWD"); snprintf(cwd, sizeof(cwd), "%s", pw ? pw : "."); }
+    const char *home = var_get("HOME");
+    for (const unsigned char *p = (const unsigned char *)s; *p;) {
+        if (*p != '\\') { pc_buf_appendc(&b, (char)*p++); continue; }
+        p++; if (!*p) { pc_buf_appendc(&b, '\\'); break; }
+        unsigned char c = *p++;
+        char tmp[256];
+        switch (c) {
+            case 'a': pc_buf_appendc(&b, '\a'); break;
+            case 'e': pc_buf_appendc(&b, 27); break;
+            case 'n': pc_buf_appendc(&b, '\n'); break;
+            case 'r': pc_buf_appendc(&b, '\r'); break;
+            case '\\': pc_buf_appendc(&b, '\\'); break;
+            case '[': case ']': break;
+            case '$': pc_buf_appendc(&b, geteuid() == 0 ? '#' : '$'); break;
+            case 'u': {
+                struct passwd *pw = getpwuid(geteuid()); const char *un = pw && pw->pw_name ? pw->pw_name : var_get("USER");
+                if (un) pc_buf_append(&b, un, strlen(un)); break;
+            }
+            case 'h': case 'H': {
+                char hn[256]; if (gethostname(hn, sizeof(hn)) != 0) hn[0] = 0; hn[sizeof(hn) - 1] = 0;
+                if (c == 'h') { char *dot = strchr(hn, '.'); if (dot) *dot = 0; }
+                pc_buf_append(&b, hn, strlen(hn)); break;
+            }
+            case 'w': case 'W': {
+                const char *disp = cwd;
+                if (home && *home) {
+                    size_t hl = strlen(home);
+                    if (!strcmp(cwd, home)) disp = "~";
+                    else if (!strncmp(cwd, home, hl) && (cwd[hl] == '/' || cwd[hl] == '\\')) { snprintf(tmp, sizeof(tmp), "~%s", cwd + hl); disp = tmp; }
+                }
+                if (c == 'W') { const char *sl = strrchr(disp, '/'); if (!sl) sl = strrchr(disp, '\\'); disp = sl ? sl + 1 : disp; if (!*disp) disp = "/"; }
+                pc_buf_append(&b, disp, strlen(disp)); break;
+            }
+            case 's': pc_buf_append(&b, "shellpretty", 11); break;
+            case 'v': pc_buf_append(&b, "5.3", 3); break;
+            case 'V': pc_buf_append(&b, "5.3.9", 5); break;
+            case '#': case '!': pc_buf_appendc(&b, '1'); break;
+            case 'j': pc_buf_appendc(&b, '0'); break;
+            case 't': case 'T': case '@': case 'A': case 'd': {
+                time_t now = time(NULL); struct tm tmv; memset(&tmv, 0, sizeof(tmv));
+                if (localtime_r(&now, &tmv)) {
+                    const char *fmt = c == 't' ? "%H:%M:%S" : c == 'T' ? "%I:%M:%S" : c == '@' ? "%I:%M %p" : c == 'A' ? "%H:%M" : "%a %b %d";
+                    size_t dn = strftime(tmp, sizeof(tmp), fmt, &tmv); if (dn) pc_buf_append(&b, tmp, dn);
+                }
+                break;
+            }
+            default:
+                if (c >= '0' && c <= '7') { int v = c - '0', k = 1; while (k < 3 && *p >= '0' && *p <= '7') { v = v * 8 + (*p++ - '0'); k++; } pc_buf_appendc(&b, (char)(v & 0xff)); }
+                else { pc_buf_appendc(&b, '\\'); pc_buf_appendc(&b, (char)c); }
+                break;
+        }
+    }
+    size_t n = b.len; char *dec = pc_buf_take(&b, &n); if (!dec) dec = dupstr("");
+    for (char *dq = dec; *dq; dq++) if (*dq == '\\' && dq[1] != '$') *dq = '\x01';
+    char *ex = expand_one(dec); free(dec); if (ex) { for (char *dq = ex; *dq; dq++) if (*dq == '\x01') *dq = '\\'; }
+    return ex ? ex : dupstr("");
+}
 static char *sp_trans_E(const char *s)
 {
     PcBuf b; memset(&b, 0, sizeof(b)); pc_buf_init(&b);
@@ -593,6 +654,7 @@ static char *param_expand(const char *raw, size_t *used, int *quoted)
                     if (at[1] == 'Q') return sp_quote_Q(qv);
                     if (at[1] == 'K') return sp_quote_Q(qv);
                     if (at[1] == 'A') return sp_trans_A(expr, qv);
+                    if (at[1] == 'P') return sp_trans_P(qv);
                     if (at[1] == 'E') return sp_trans_E(qv);
                     if (at[1] == 'U') return sp_trans_case(qv, 0);
                     if (at[1] == 'L') return sp_trans_case(qv, 1);

@@ -485,7 +485,7 @@ static Cmd *parse_cmd(void)
                                 if (nm < e && (*nm == '#' || *nm == '!')) nm++;
                                 while (nm < e && (isalnum((unsigned char)*nm) || *nm == '_')) nm++;
                                 if (nm < e && (*nm == '@' || *nm == '*')) {
-                                    if (nm[0] == '@' && nm + 2 == e && strchr("QUuLEAaK", nm[1]) != NULL) { }
+                                    if (nm[0] == '@' && nm + 2 == e && strchr("QUuLEAaKP", nm[1]) != NULL) { }
                                     else { seterr("positional/array parameter expansion is not supported", tv[tp].line); return NULL; }
                                 }
                             }
