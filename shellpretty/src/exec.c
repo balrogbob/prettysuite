@@ -2307,7 +2307,7 @@ static int sp_do_decl(Cmd *node, char **v, int n, int readonly_mode)
 }
 static void sp_trap_print(const char *action, const char *target)
 {
-    if (!action || !action[0]) return;
+    if (!action) return;
     printf("trap -- '"); for (const char *q = action; *q; q++) { if (*q == '\'') printf("'\\''"); else putchar((unsigned char)*q); } printf("' %s\n", target);
 }
 static void sp_dirs_init(void)
@@ -2590,6 +2590,17 @@ static int sp_do_times(Cmd *node, char **v, int n)
     }
     return 0;
 #endif
+}
+static int sp_trap_sigspec_valid(const char *s)
+{
+    if (!s || !*s) return 0;
+    int alldig = 1; for (const char *q = s; *q; q++) if (*q < '0' || *q > '9') { alldig = 0; break; }
+    if (alldig) { long n = strtol(s, NULL, 10); return n >= 0 && n <= 64; }
+    if (!strncasecmp(s, "SIG", 3)) s += 3;
+    static const char *names[] = { "HUP","INT","QUIT","ILL","TRAP","ABRT","IOT","BUS","FPE","KILL","USR1","SEGV","USR2","PIPE","ALRM","TERM","STKFLT","CHLD","CLD","CONT","STOP","TSTP","TTIN","TTOU","URG","XCPU","XFSZ","VTALRM","PROF","WINCH","IO","POLL","PWR","SYS","UNUSED",NULL };
+    for (int i = 0; names[i]; i++) if (!strcasecmp(s, names[i])) return 1;
+    if (!strncasecmp(s, "RTMIN", 5) || !strncasecmp(s, "RTMAX", 5)) { const char *q = s + 5; if (*q == 0 || ((*q == '+' || *q == '-') && q[1] && strspn(q + 1, "0123456789") == strlen(q + 1))) return 1; }
+    return 0;
 }
 static int builtin(char **v, int n, Cmd *node)
 {
@@ -3039,7 +3050,7 @@ static int builtin(char **v, int n, Cmd *node)
     }
     if (!strcmp(c, "trap")) {
         if (n == 1) return 0;
-        if (n == 2 && !strcmp(v[1], "-l")) {
+        if (n >= 2 && !strcmp(v[1], "-l")) {
             static const char *sigs[] = { "", "SIGHUP", "SIGINT", "SIGQUIT", "SIGILL", "SIGTRAP", "SIGABRT", "SIGBUS", "SIGFPE", "SIGKILL", "SIGUSR1", "SIGSEGV", "SIGUSR2", "SIGPIPE", "SIGALRM", "SIGTERM", "SIGSTKFLT", "SIGCHLD", "SIGCONT", "SIGSTOP", "SIGTSTP", "SIGTTIN", "SIGTTOU", "SIGURG", "SIGXCPU", "SIGXFSZ", "SIGVTALRM", "SIGPROF", "SIGWINCH", "SIGIO", "SIGPWR", "SIGSYS" };
             int col = 0;
             for (int si = 1; si <= 64; si++) {
@@ -3063,21 +3074,28 @@ static int builtin(char **v, int n, Cmd *node)
                 if (!strcmp(v[i], "EXIT")) sp_trap_print(sh.trap_exit, "EXIT");
                 else if (!strcmp(v[i], "ERR")) sp_trap_print(sh.trap_err, "ERR");
                 else if (!strcmp(v[i], "RETURN")) sp_trap_print(sh.trap_ret, "RETURN");
-                else { sp_err(node->line, "trap: only EXIT traps are supported"); rc = 2; }
+                else if (sp_trap_sigspec_valid(v[i])) { /* signal trap listing not supported: no traps set */ }
+                else { sp_err(node->line, "trap: %s: invalid signal specification", v[i]); rc = 1; }
             }
             return rc;
         }
-        if (n < 3) { sp_err(node->line, "trap: usage: trap [-lp] [[arg] signal_spec ...]"); return 2; }
-        const char *tgt = v[n - 1];
-        char **slot = NULL;
-        if (!strcmp(tgt, "EXIT")) slot = &sh.trap_exit; else if (!strcmp(tgt, "ERR")) slot = &sh.trap_err; else if (!strcmp(tgt, "RETURN")) slot = &sh.trap_ret;
-        if (!slot) { sp_err(node->line, "trap: only EXIT traps are supported"); return 2; }
-        const char *action = NULL;
-        if (!strcmp(v[1], "--")) { if (n != 4) { sp_err(node->line, "trap: usage: trap -- arg signal_spec"); return 2; } action = v[2]; }
-        else { if (n != 3) { sp_err(node->line, "trap: usage: trap [arg] signal_spec"); return 2; } action = v[1]; }
-        free(*slot); *slot = NULL;
-        if (action && action[0] && strcmp(action, "-")) *slot = dupstr(action);
-        return 0;
+        int ai = 1; if (n > 1 && !strcmp(v[1], "--")) ai = 2;
+        if (ai + 1 >= n) { sp_err(node->line, "trap: usage: trap [-lp] [[arg] signal_spec ...]"); return 2; }
+        const char *action = v[ai];
+        int isreset = !strcmp(action, "-");
+        int trc = 0;
+        for (int tj = ai + 1; tj < n; tj++) {
+            const char *tgt = v[tj]; if (!strcmp(tgt, "0")) tgt = "EXIT";
+            char **slot = NULL;
+            if (!strcmp(tgt, "EXIT")) slot = &sh.trap_exit; else if (!strcmp(tgt, "ERR")) slot = &sh.trap_err; else if (!strcmp(tgt, "RETURN")) slot = &sh.trap_ret;
+            if (slot) {
+                free(*slot); *slot = NULL;
+                if (!isreset && action) *slot = dupstr(action);
+            } else if (sp_trap_sigspec_valid(tgt)) {
+                /* signal trap registration/removal accepted but not actioned in this subset */
+            } else { sp_err(node->line, "trap: %s: invalid signal specification", tgt); trc = 1; }
+        }
+        return trc;
     }
     if (!strcmp(c, "break") || !strcmp(c, "continue")) {
         int lvl = n > 1 ? atoi(v[1]) : 1;
