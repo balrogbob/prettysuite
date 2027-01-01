@@ -2782,7 +2782,7 @@ static int builtin(char **v, int n, Cmd *node)
                 }
                 width[wl] = 0; flags[fl] = 0;
                 char spec = *q; if (!spec) break;
-                const char *arg; if (posidx > 0) { int avi = pi + posidx; arg = (avi >= 0 && avi < n) ? v[avi] : ""; used_pos = 1; } else arg = ai < n ? v[ai++] : ""; any = 1; char fmt2[96];
+                const char *arg; int arg_missing = 0; if (posidx > 0) { int avi = pi + posidx; arg = (avi >= 0 && avi < n) ? v[avi] : ""; used_pos = 1; } else if (ai < n) arg = v[ai++]; else { arg = ""; arg_missing = 1; } any = 1; char fmt2[96];
                 if (spec == 's') { size_t need = strlen(flags) + strlen(width) + 2; if (need >= sizeof(fmt2)) need = sizeof(fmt2) - 1; snprintf(fmt2, sizeof(fmt2), "%s%ss", flags, width); fprintf(out, fmt2, arg); }
                 else if (spec == 'b') {
                     const char *r = arg;
@@ -2798,10 +2798,11 @@ static int builtin(char **v, int n, Cmd *node)
                         else { fputc('\\', out); fputc(pe, out); }
                     }
                 }
-                else if (spec == 'd' || spec == 'i') { char *ep = NULL; long long nv = strtoll(arg, &ep, 0); if (ep == arg || (ep && *ep)) { perr = 1; sp_err(node->line, "printf: %s: invalid number", arg); } snprintf(fmt2, sizeof(fmt2), "%s%sll%c", flags, width, spec); fprintf(out, fmt2, nv); }
-                else if (spec == 'u' || spec == 'o' || spec == 'x' || spec == 'X') { char *ep = NULL; unsigned long long nv = strtoull(arg, &ep, 0); if (ep == arg || (ep && *ep)) { perr = 1; sp_err(node->line, "printf: %s: invalid number", arg); } snprintf(fmt2, sizeof(fmt2), "%s%sll%c", flags, width, spec); fprintf(out, fmt2, nv); }
+                else if (spec == 'd' || spec == 'i') { long long nv = 0; if ((arg[0] == '\'' || arg[0] == '"') && arg[1]) nv = (unsigned char)arg[1]; else { char *ep = NULL; nv = strtoll(arg, &ep, 0); if (!arg_missing && (ep == arg || (ep && *ep))) { perr = 1; sp_err(node->line, "printf: %s: invalid number", arg); } } snprintf(fmt2, sizeof(fmt2), "%s%sll%c", flags, width, spec); fprintf(out, fmt2, nv); }
+                else if (spec == 'u' || spec == 'o' || spec == 'x' || spec == 'X') { unsigned long long nv = 0; if ((arg[0] == '\'' || arg[0] == '"') && arg[1]) nv = (unsigned char)arg[1]; else { char *ep = NULL; nv = strtoull(arg, &ep, 0); if (!arg_missing && (ep == arg || (ep && *ep))) { perr = 1; sp_err(node->line, "printf: %s: invalid number", arg); } } snprintf(fmt2, sizeof(fmt2), "%s%sll%c", flags, width, spec); fprintf(out, fmt2, nv); }
                 else if (spec == 'c') { snprintf(fmt2, sizeof(fmt2), "%s%sc", flags, width); fprintf(out, fmt2, (arg && *arg) ? *arg : 0); }
-                else if (spec == 'f' || spec == 'F' || spec == 'e' || spec == 'g') { char *ep = NULL; double nv = strtod(arg, &ep); if (ep == arg || (ep && *ep)) { perr = 1; sp_err(node->line, "printf: %s: invalid number", arg); } snprintf(fmt2, sizeof(fmt2), "%s%s%c", flags, width, spec); fprintf(out, fmt2, nv); }
+                else if (spec == 'f' || spec == 'F' || spec == 'e' || spec == 'E' || spec == 'g' || spec == 'G') { char *ep = NULL; double nv = strtod(arg, &ep); if (!arg_missing && (ep == arg || (ep && *ep))) { perr = 1; sp_err(node->line, "printf: %s: invalid number", arg); } snprintf(fmt2, sizeof(fmt2), "%s%s%c", flags, width, spec); fprintf(out, fmt2, nv); }
+                else if (spec == 'a' || spec == 'A') { char *ep = NULL; long double nv = strtold(arg, &ep); if (!arg_missing && (ep == arg || (ep && *ep))) { perr = 1; sp_err(node->line, "printf: %s: invalid number", arg); } snprintf(fmt2, sizeof(fmt2), "%s%sL%c", flags, width, spec); fprintf(out, fmt2, nv); }
                 else if (spec == 'q') { char *qv = sp_printf_q(arg); snprintf(fmt2, sizeof(fmt2), "%s%ss", flags, width); fprintf(out, fmt2, qv); free(qv); }
                 else { fputc('%', out); fputc(spec, out); }
             }
