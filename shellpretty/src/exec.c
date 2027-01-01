@@ -32,8 +32,8 @@ static int sp_last_subst_status = -1;
 static int sp_no_split = 0;
 static int g_null_wr = -2;
 static char *g_self_path = NULL;
-static unsigned int sp_shopt_opts = 0;
-static const char *sp_shopt_names[] = { "extglob", "nullglob", "dotglob", "globstar", "failglob", "nocaseglob", "expand_aliases", "lastpipe", "checkwinsize", "cmdhist", "histappend", "sourcepath", "xpg_echo", "alias_expand", "progcomp", "nocasematch", NULL };
+static unsigned int sp_shopt_opts = (1u << 8) | (1u << 9) | (1u << 11) | (1u << 14) | (1u << 16) | (1u << 17) | (1u << 18) | (1u << 19) | (1u << 20) | (1u << 21) | (1u << 22) | (1u << 23) | (1u << 24);
+static const char *sp_shopt_names[] = { "extglob", "nullglob", "dotglob", "globstar", "failglob", "nocaseglob", "expand_aliases", "lastpipe", "checkwinsize", "cmdhist", "histappend", "sourcepath", "xpg_echo", "alias_expand", "progcomp", "nocasematch", "complete_fullquote", "extquote", "force_fignore", "globasciiranges", "globskipdots", "hostcomplete", "interactive_comments", "patsub_replacement", "promptvars", NULL };
 static int sp_pipe_status[64] = { 0 }; static int sp_pipe_status_n = 1;
 static void sp_set_pipestatus(const int *v, int n) { if (n < 1) n = 1; if (n > 64) n = 64; for (int i = 0; i < n; i++) sp_pipe_status[i] = v[i]; sp_pipe_status_n = n; }
 static int sp_pipe_collect(Cmd *c, Cmd **st, int *n)
@@ -120,8 +120,8 @@ static void sp_rematch_set(const char *text, const int *caps, int ngroups)
     sp_rematch_n = n;
 }
 char *trim_crlf(char *s) { size_t n = strlen(s); while (n > 0 && (s[n - 1] == '\n' || s[n - 1] == '\r')) s[--n] = 0; return s; }
-static char sp_dyn_bufs[20][128]; static int sp_dyn_slot = 0;
-static char *sp_dyn_store(const char *v) { sp_dyn_slot = (sp_dyn_slot + 1) % 20; strncpy(sp_dyn_bufs[sp_dyn_slot], v, 127); sp_dyn_bufs[sp_dyn_slot][127] = 0; return sp_dyn_bufs[sp_dyn_slot]; }
+static char sp_dyn_bufs[20][1024]; static int sp_dyn_slot = 0;
+static char *sp_dyn_store(const char *v) { sp_dyn_slot = (sp_dyn_slot + 1) % 20; strncpy(sp_dyn_bufs[sp_dyn_slot], v, 1023); sp_dyn_bufs[sp_dyn_slot][1023] = 0; return sp_dyn_bufs[sp_dyn_slot]; }
 static unsigned long long sp_rand_state = 0;
 static unsigned long long sp_rand_next(void)
 {
