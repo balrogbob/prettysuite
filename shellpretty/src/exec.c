@@ -1346,6 +1346,8 @@ static int sp_pipe_stage_ok(Cmd *st)
     for (Redir *r = st->redirs; r; r = r->next) {
         if (nr >= SP_PIPE_MAX_REDIRS) return 0;
         if (r->kind == 6 || r->kind == 7) { nr++; continue; }
+        if (r->kind == 9) { if (!r->target) return 0; nr++; continue; }
+        if (r->kind == 10 || r->kind == 11) { nr++; continue; }
         if (r->kind == 1 || r->kind == 2 || r->kind == 3 || r->kind == 4 || r->kind == 5 || r->kind == 8) { if (!r->target) return 0; nr++; continue; }
         return 0;
     }
@@ -1438,6 +1440,18 @@ static int native_spawn_pipeline(Cmd *c, int *handled)
                 if (!t || !*t) { free(t); sp_pipe_free(ss, i + 1); return -1; }
                 rd->path = t;
             }
+            else if (r->kind == 9) {
+                char *t = expand_one(r->target->raw);
+                if (sh.exit_req) { free(t); sp_pipe_free(ss, i + 1); *handled = 1; return sh.exit_code; }
+                if (!t) { sp_pipe_free(ss, i + 1); return -1; }
+                size_t tl = strlen(t); char *body = (char *)malloc(tl + 2); memcpy(body, t, tl); body[tl] = '\n'; body[tl + 1] = 0; free(t);
+                rd->path = body;
+            }
+            else if (r->kind == 10 || r->kind == 11) {
+                char *body = r->here_expand ? expand_heredoc(r->here ? r->here : "") : dupstr(r->here ? r->here : "");
+                if (sh.exit_req) { free(body); sp_pipe_free(ss, i + 1); *handled = 1; return sh.exit_code; }
+                rd->path = body ? body : dupstr("");
+            }
         }
     }
     char *pb = prettybox_path();
@@ -1460,6 +1474,14 @@ static int native_spawn_pipeline(Cmd *c, int *handled)
         int sp_appfd[SP_PIPE_MAX_REDIRS]; int sp_napp = 0; int sp_redfail = 0;
         for (int k = 0; k < ss[i].nredirs; k++) {
             SpawnRedir *rd = &ss[i].redirs[k];
+            if (rd->kind == 9 || rd->kind == 10 || rd->kind == 11) {
+                int afd = make_mem_input(rd->path ? rd->path : "", strlen(rd->path ? rd->path : ""));
+                if (afd < 0) { sp_redfail = 1; break; }
+                posix_spawn_file_actions_adddup2(&fa, afd, 0);
+                posix_spawn_file_actions_addclose(&fa, afd);
+                sp_appfd[sp_napp++] = afd;
+                continue;
+            }
             int rd_null = rd->path && !strcmp(rd->path, "/dev/null");
             if (rd->kind == 1 && rd_null) {
                 int afd = make_mem_input("", 0);
