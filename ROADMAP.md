@@ -144,11 +144,25 @@ work is marked done; everything else is backlog.
   output survives `-n`/`d`/`q` and preserves command order. Verified: 63-check
   Linux ELF suite comparing GNU sed, 58-check native Windows suite including
   in-place `-i`/`-i.bak`; new Linux suite ASan/UBSan+LeakSanitizer clean;
-  rebuilt existing sed suite 58 checks and native sed/df 39 checks pass. Final
-  sizes native `prettybox.exe` 930,816 bytes, Linux ELF `prettybox` 691,656
-  bytes; native total 486 checks. Backlog: `xargs -p`, find `-exec ... +`/
-  `-execdir`/`-ok`/`-user`/`-group`/`-perm`/`-empty`/`-depth`/printf widths,
-  sed capture backreferences/`w`/`e`/`{}` blocks/`q` exit code/`-z` and other
+  rebuilt existing sed suite 58 checks and native sed/df 39 checks pass. Round 46
+  final sizes native `prettybox.exe` 930,816 bytes, Linux ELF `prettybox`
+  691,656 bytes; native total 486 checks. **Round 47** extends `sed` with
+  nestable `{ ... }` blocks carrying their own address/range/`!` gates
+  (grouped commands keep own addresses; non-matching group skips body without
+  evaluating inner addresses; inline `}` after simple/s/y commands, newline
+  after text/filename commands; d/q/c short-circuit; range start/end wrapping)
+  and `w FILE` (writes pattern space plus newline for every matched execution
+  to a per-command handle opened/truncated with wb on first execution; works
+  inside blocks, with -n/-i, after s/y and before q; missing filename and
+  unwritable paths error; lazy creation differs from GNU startup truncation,
+  documented). Verified: 42-check Linux ELF GNU-comparison suite (also
+  ASan/UBSan+LeakSanitizer clean), 38-check native Windows suite incl.
+  in-place `-i` with block+`w`; rebuilt regressions pass: existing ELF sed 58,
+  round46 ELF 63, round46 native 58, native sed/df 39. Final sizes native
+  `prettybox.exe` 932,352 bytes, Linux ELF `prettybox` 693,544 bytes; native
+  total 524 checks. Backlog: `xargs -p`, find `-exec ... +`/`-execdir`/`-ok`/
+  `-user`/`-group`/`-perm`/`-empty`/`-depth`/printf widths, sed capture
+  backreferences/`e`/`s///w`/`y///w` flags/`q` exit code/`-z` and other
   extended options below. See `prettybox/README.md`; further extended options
   and alias-installer links remain backlog.
 - [x] **tablepretty (table mode + spreadsheet face + `.xlsx`)** — table

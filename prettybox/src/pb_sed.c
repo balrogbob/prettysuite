@@ -2,8 +2,8 @@
 /* Copyright 2026 balrogbob */
 /* pb_sed.c - prettybox v2 sed subset: stream editor with regular-expression
  * addresses/ranges; commands s/// (with numeric occurrence), y///, a, i, c,
- * r, p, d, q, =. Regex matching reuses searchpretty's original engine;
- * replacement supports & and escapes. */
+ * r, w, p, d, q, = and { ... } blocks. Regex matching reuses searchpretty's
+ * original engine; replacement supports & and escapes. */
 #include "pb.h"
 #include "pc.h"
 #include "search.h"
@@ -23,13 +23,15 @@ typedef struct {
 } SedAddr;
 
 typedef struct {
-    int kind;                 /* 's','y','a','i','c','r','p','d','q','=' */
+    int kind;                 /* 's','y','a','i','c','r','w','p','d','q','=','{' */
     SedAddr a1, a2;
     int has_a2, negate, in_range;
     char *pat, *repl;
     SeRegex *sre;
     int global, icase, print_flag;
     int nth;                  /* s///N: 1-based occurrence, 0 = first; g+N = Nth onward */
+    int block_end;            /* '{': index of last command inside the block */
+    FILE *wfp;                /* 'w': lazily opened output file */
 } SedCmd;
 
 typedef struct {
@@ -54,6 +56,7 @@ static void sed_prog_free(SedProg *pr)
         free(c->pat);
         free(c->repl);
         if (c->sre) se_regex_free(c->sre);
+        if (c->wfp) fclose(c->wfp);
     }
     free(pr->cmds);
     pr->cmds = NULL;
@@ -87,7 +90,7 @@ static void sed_usage(void)
            "  -s, --separate            process files as separate streams\n"
            "Commands: [ADDR[,ADDR2]][!] s<d>REGEX<d>REPL<d>[gipN] | y<d>SRC<d>DST<d>\n"
            "          | a\\ TEXT | i\\ TEXT | c\\ TEXT (GNU-style a TEXT accepted too)\n"
-           "          | r FILE | p | d | q | =\n"
+           "          | r FILE | w FILE | p | d | q | = | { COMMANDS }\n"
            "Addresses: line number, $ (last line), /REGEX/; ranges are inclusive.\n"
            "Replacement: & is the whole match; \\&, \\\\, \\n, \\t and delimiter\n"
            "escapes are supported. Flags: g global, p print if substituted,\n"
@@ -96,11 +99,15 @@ static void sed_usage(void)
            "strings (escapes \\n \\t \\r \\\\ \\<delim>). a queues text after the\n"
            "current line, i prints text before it, c writes text and starts a new\n"
            "cycle (once at the start of a range), r queues the raw contents of FILE\n"
-           "(missing file is ignored); queued a/r output is emitted even with -n\n"
-           "and after d/q. a/i/c/r text/filename runs to the end of line.\n"
+           "(missing file is ignored), w writes the pattern space plus newline to\n"
+           "FILE (created/truncated on first execution of that w command). Queued\n"
+           "a/r output is emitted even with -n and after d/q. a/i/c/r/w text or\n"
+           "filename runs to the end of line. { ... } groups commands under their\n"
+           "own address/negation and may nest; a group whose address does not\n"
+           "match skips its entire body on that line.\n"
            "Scripts may separate commands with ; or newline.\n"
-           "Subset: no capture-group backreferences (\\1..\\9), no w/e, no {}\n"
-           "blocks or q exit code, no -z/--null-data or in-place\n"
+           "Subset: no capture-group backreferences (\\1..\\9), no e command, no\n"
+           "q exit code, no -z/--null-data or in-place\n"
            "editing of standard input. Pattern syntax is the searchpretty engine's\n"
            "ERE-style syntax even without -E.\n");
 }
@@ -202,13 +209,19 @@ static int sed_parse_addr(const char **pp, SedAddr *a, int icase, char *err, siz
     return -1;
 }
 
-static int sed_parse_program(SedProg *pr, const char *script, int icase, char *err, size_t errcap)
+static int sed_parse_program_ex(SedProg *pr, const char **pp, int icase, int in_block, char *err, size_t errcap)
 {
-    const char *p = script;
+    const char *p = *pp;
     while (*p) {
         while (*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n' || *p == ';') p++;
         if (!*p) break;
         if (*p == '#') { while (*p && *p != '\n') p++; continue; }
+        if (*p == '}') {
+            if (!in_block) { snprintf(err, errcap, "unexpected '}'"); return -1; }
+            p++;
+            *pp = p;
+            return 0;
+        }
         SedCmd *c = sed_prog_add(pr);
         if (!c) { snprintf(err, errcap, "out of memory"); return -1; }
         /* Optional addresses. */
@@ -228,7 +241,13 @@ static int sed_parse_program(SedProg *pr, const char *script, int icase, char *e
         }
         char cmd = *p++;
         c->kind = cmd;
-        if (cmd == 's') {
+        if (cmd == '{') {
+            int bidx = pr->n - 1;
+            c->block_end = bidx;
+            if (sed_parse_program_ex(pr, &p, icase, 1, err, errcap) != 0) return -1;
+            pr->cmds[bidx].block_end = pr->n - 1;
+            continue;
+        } else if (cmd == 's') {
             char delim = *p++;
             if (!delim || delim == '\n' || delim == '\\') {
                 snprintf(err, errcap, "invalid s command delimiter");
@@ -238,7 +257,7 @@ static int sed_parse_program(SedProg *pr, const char *script, int icase, char *e
             if (sed_parse_delimited(&p, delim, 0, &pat, icase, err, errcap) != 0) return -1;
             if (sed_parse_delimited(&p, delim, 1, &repl, icase, err, errcap) != 0) { free(pat); return -1; }
             int ic = icase;
-            for (; *p && *p != ';' && *p != '\n'; p++) {
+            for (; *p && *p != ';' && *p != '\n' && *p != '}'; p++) {
                 char f = *p;
                 if (f == ' ' || f == '\t' || f == '\r') continue;
                 if (f == 'g') c->global = 1;
@@ -293,7 +312,7 @@ static int sed_parse_program(SedProg *pr, const char *script, int icase, char *e
                 }
             }
             while (*p == ' ' || *p == '\t' || *p == '\r') p++;
-            if (*p && *p != ';' && *p != '\n' && *p != '#') {
+            if (*p && *p != ';' && *p != '\n' && *p != '#' && *p != '}') {
                 snprintf(err, errcap, "unexpected text after y command");
                 free(src); free(dst);
                 return -1;
@@ -327,7 +346,7 @@ static int sed_parse_program(SedProg *pr, const char *script, int icase, char *e
             char *tp = pc_buf_take(&text, &tn);
             if (!tp) tp = pb_xstrdup("");
             c->pat = tp;
-        } else if (cmd == 'r') {
+        } else if (cmd == 'r' || cmd == 'w') {
             while (*p == ' ' || *p == '\t') p++;
             PcBuf name;
             pc_buf_init(&name);
@@ -337,11 +356,11 @@ static int sed_parse_program(SedProg *pr, const char *script, int icase, char *e
             size_t rn = name.len;
             char *rp = pc_buf_take(&name, &rn);
             if (!rp) rp = pb_xstrdup("");
-            if (!rp[0]) { snprintf(err, errcap, "missing filename after r command"); free(rp); return -1; }
+            if (!rp[0]) { snprintf(err, errcap, "missing filename after %c command", cmd); free(rp); return -1; }
             c->pat = rp;
         } else if (cmd == 'p' || cmd == 'd' || cmd == 'q' || cmd == '=') {
             while (*p == ' ' || *p == '\t' || *p == '\r') p++;
-            if (*p && *p != ';' && *p != '\n' && *p != '#') {
+            if (*p && *p != ';' && *p != '\n' && *p != '#' && *p != '}') {
                 snprintf(err, errcap, "unexpected text after %c command", cmd);
                 return -1;
             }
@@ -351,7 +370,15 @@ static int sed_parse_program(SedProg *pr, const char *script, int icase, char *e
             return -1;
         }
     }
+    if (in_block) { snprintf(err, errcap, "missing '}'"); return -1; }
+    *pp = p;
     return 0;
+}
+
+static int sed_parse_program(SedProg *pr, const char *script, int icase, char *err, size_t errcap)
+{
+    const char *p = script;
+    return sed_parse_program_ex(pr, &p, icase, 0, err, errcap);
 }
 
 static int sed_addr_match(const SedAddr *a, const char *line, int len, long lineno, long total)
@@ -480,12 +507,17 @@ static int sed_run_buffer(SedProg *pr, const char *data, size_t len, int quiet, 
         if (had_nl) pos++;
         lineno++;
         char *ps = (char *)malloc(content_len + 1);
-        if (!ps) return -1;
+        if (!ps) { pc_buf_free(&pending); return -1; }
         if (content_len) memcpy(ps, data + line_start, content_len);
         ps[content_len] = '\0';
         size_t plen = content_len;
-        int deleted = 0, quit = 0;
+        int deleted = 0, quit = 0, skip_until = -1;
         for (int i = 0; i < pr->n; i++) {
+            if (skip_until >= i) {
+                i = skip_until;
+                skip_until = -1;
+                continue;
+            }
             SedCmd *c = &pr->cmds[i];
             int matched = 0, end_range = 0;
             int was_in_range = c->in_range;
@@ -506,6 +538,15 @@ static int sed_run_buffer(SedProg *pr, const char *data, size_t len, int quiet, 
                 matched = sed_addr_match(&c->a1, ps, (int)plen, lineno, total);
             }
             if (c->negate) matched = !matched;
+            if (c->kind == '{') {
+                if (!matched) {
+                    if (end_range) c->in_range = 0;
+                    if (c->block_end > i) skip_until = c->block_end;
+                } else if (end_range) {
+                    c->in_range = 0;
+                }
+                continue;
+            }
             if (matched) {
                 if (c->kind == '=') {
                     char nb[64];
@@ -545,6 +586,20 @@ static int sed_run_buffer(SedProg *pr, const char *data, size_t len, int quiet, 
                         if (sed_append(&pending, rf.s, rf.len) != 0) { pc_buf_free(&rf); pc_buf_free(&pending); free(ps); return -1; }
                     }
                     pc_buf_free(&rf);
+                } else if (c->kind == 'w') {
+                    if (!c->wfp) c->wfp = fopen(c->pat, "wb");
+                    if (!c->wfp) {
+                        pb_err("%s: %s", c->pat, strerror(errno));
+                        pc_buf_free(&pending); free(ps); return -1;
+                    }
+                    if (plen && fwrite(ps, 1, plen, c->wfp) != plen) {
+                        pb_err("%s: write error", c->pat);
+                        pc_buf_free(&pending); free(ps); return -1;
+                    }
+                    if (fputc('\n', c->wfp) == EOF) {
+                        pb_err("%s: write error", c->pat);
+                        pc_buf_free(&pending); free(ps); return -1;
+                    }
                 } else if (c->kind == 'c') {
                     int emit = !(c->has_a2 && was_in_range);
                     if (emit && (sed_append(out, c->pat, strlen(c->pat)) != 0 || sed_append(out, "\n", 1) != 0)) { pc_buf_free(&pending); free(ps); return -1; }

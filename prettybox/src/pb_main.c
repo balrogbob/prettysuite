@@ -53,7 +53,7 @@ static const PbApplet table[] = {
     { "readlink", pb_readlink, "readlink [-fnqv] FILE...", "Print the target of a symbolic link or canonical path" },
     { "realpath", pb_realpath, "realpath [-emq] FILE...", "Print resolved absolute paths" },
     { "rm", pb_rm, "rm [-frRdv] FILE...", "Remove files and (with -r) directories" },
-    { "sed", pb_sed, "sed [-nEri s] [-e SCRIPT] [-f FILE] [SCRIPT] [FILE...]", "Stream editor: s/// (g i p N occurrence), y///, a/i/c/r, p, d, q, = with regex addresses/ranges" },
+    { "sed", pb_sed, "sed [-nEri s] [-e SCRIPT] [-f FILE] [SCRIPT] [FILE...]", "Stream editor: s/// (g i p N occurrence), y///, a/i/c/r/w, p, d, q, =, { } blocks with regex addresses/ranges" },
     { "seq", pb_seq, "seq [-w] [-s SEP] [-f FORMAT] [FIRST [INC]] LAST", "Print a sequence of numbers" },
     { "sha1sum", pb_sha1sum, "sha1sum [-bc] [--status] [--quiet] [FILE...]", "Compute or check SHA-1 checksums" },
     { "sha256sum", pb_sha256sum, "sha256sum [-bc] [--status] [--quiet] [FILE...]", "Compute or check SHA-256 checksums" },
