@@ -1051,6 +1051,15 @@ static int with_redirs(Cmd *c, int (*fn)(Cmd *), Cmd *arg)
     for (int k = 0; k < 3; k++) { dup2(save[k], k); close(save[k]); }
     return rc;
 }
+#ifdef __ANDOC_WINDOWS__
+static Var *sp_clone_vars(Var *src) { Var head; memset(&head, 0, sizeof(head)); Var *tail = &head; for (; src; src = src->next) { Var *v = (Var *)calloc(1, sizeof(Var)); v->name = dupstr(src->name); v->val = dupstr(src->val); v->exported = src->exported; tail->next = v; tail = v; } return head.next; }
+static void sp_free_vars(Var *v) { while (v) { Var *n = v->next; free(v->name); free(v->val); free(v); v = n; } }
+static Func *sp_clone_funcs(Func *src) { Func head; memset(&head, 0, sizeof(head)); Func *tail = &head; for (; src; src = src->next) { Func *f = (Func *)calloc(1, sizeof(Func)); f->name = dupstr(src->name); f->body = src->body; tail->next = f; tail = f; } return head.next; }
+static void sp_free_funcs(Func *f) { while (f) { Func *n = f->next; free(f->name); free(f); f = n; } }
+static Local *sp_clone_locals(Local *src) { Local head; memset(&head, 0, sizeof(head)); Local *tail = &head; for (; src; src = src->next) { Local *l = (Local *)calloc(1, sizeof(Local)); l->name = dupstr(src->name); l->val = src->val ? dupstr(src->val) : NULL; l->had = src->had; tail->next = l; tail = l; } return head.next; }
+static void sp_free_locals(Local *l) { while (l) { Local *n = l->next; free(l->name); free(l->val); free(l); l = n; } }
+#endif
+
 static int eval_inner(Cmd *c)
 {
     if (!c) return 0;
@@ -1091,10 +1100,36 @@ static int eval_inner(Cmd *c)
 #endif
     }
     case C_SUBSHELL: {
+#ifdef __ANDOC_WINDOWS__
+        Shell saved = sh;
+        saved.vars = sp_clone_vars(sh.vars);
+        if (sh.nargs > 0) {
+            saved.args = (char **)malloc(sizeof(char *) * (size_t)sh.nargs);
+            char **runargs = (char **)malloc(sizeof(char *) * (size_t)sh.nargs);
+            for (int i = 0; i < sh.nargs; i++) { saved.args[i] = dupstr(sh.args[i]); runargs[i] = dupstr(sh.args[i]); }
+            sh.args = runargs;
+        } else { saved.args = NULL; sh.args = NULL; }
+        saved.arg0 = sh.arg0 ? dupstr(sh.arg0) : NULL; sh.arg0 = saved.arg0 ? dupstr(saved.arg0) : NULL;
+        saved.trap_exit = sh.trap_exit ? dupstr(sh.trap_exit) : NULL;
+        char cwd[1400]; int havecwd = getcwd(cwd, sizeof(cwd)) != NULL;
+        sh.exit_req = 0; sh.exit_code = 0; sh.ret_flag = 0; sh.brk = 0; sh.cont = 0;
+        int r = eval_cmd(c->left); int code = sh.exit_req ? sh.exit_code : r;
+        if (havecwd) { if (chdir(cwd) != 0) { } }
+        sp_free_vars(sh.vars); sh.vars = saved.vars;
+        { Func *cur = sh.funcs; while (cur && cur != saved.funcs) { Func *n = cur->next; free(cur->name); free(cur); cur = n; } sh.funcs = saved.funcs; }
+        if (sh.args) { for (int i = 0; i < sh.nargs; i++) free(sh.args[i]); free(sh.args); }
+        sh.args = saved.args; sh.nargs = saved.nargs;
+        free(sh.arg0); sh.arg0 = saved.arg0;
+        free(sh.trap_exit); sh.trap_exit = saved.trap_exit;
+        sh = saved;
+        sh.brk = 0; sh.cont = 0;
+        return code;
+#else
         int se = sh.exit_req, sc = sh.exit_code, sbt = sh.ret_flag;
         fflush(stdout); fflush(stderr); pid_t pid = fork();
         if (pid == 0) { sp_enter_child(); int r = eval_cmd(c->left); child_exit(sh.exit_req ? sh.exit_code : r); }
         sp_add_kid(pid); int st = 0; waitpid(pid, &st, 0); sp_del_kid(pid); sh.exit_req = se; sh.exit_code = sc; sh.ret_flag = sbt; sh.brk = sh.cont = 0; return WIFEXITED(st) ? WEXITSTATUS(st) : 128 + WTERMSIG(st);
+#endif
     }
     case C_GROUP: return eval_cmd(c->left);
     case C_IF: {
