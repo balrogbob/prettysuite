@@ -2831,7 +2831,21 @@ static int builtin(char **v, int n, Cmd *node)
     if (!strcmp(c, "eval")) { PcBuf b; memset(&b, 0, sizeof(b)); pc_buf_init(&b); for (int i = 1; i < n; i++) { if (i > 1) pc_buf_appendc(&b, ' '); pc_buf_append(&b, v[i], strlen(v[i])); } Cmd *root = NULL; char err[400]; if (parse_script(b.s ? b.s : "", &root, err, sizeof(err)) != 0) { sp_err(node->line, "%s", err); pc_buf_free(&b); return 2; } pc_buf_free(&b); return eval_cmd(root); }
     if (!strcmp(c, "source") || !strcmp(c, ".")) {
         if (n < 2) { sp_err(node->line, "%s: filename argument required", c); return 2; }
-        FILE *sf = fopen(v[1], "rb"); if (!sf) { sp_err(node->line, "%s: %s", v[1], strerror(errno)); return 1; }
+        FILE *sf = NULL;
+        if (!strchr(v[1], '/') && !strchr(v[1], '\\') && (sp_shopt_opts & (1ULL << 11))) {
+            const char *spath = var_get("PATH"); if (!spath) spath = getenv("PATH"); if (!spath) spath = "";
+            const char *sseps = strchr(spath, ';') ? ";" : ":"; const char *sp = spath;
+            while (*sp) {
+                const char *se = sp; while (*se && !strchr(sseps, *se)) se++;
+                size_t sdl = (size_t)(se - sp); char scand[1400];
+                if (sdl == 0) snprintf(scand, sizeof(scand), "./%s", v[1]); else snprintf(scand, sizeof(scand), "%.*s/%s", (int)sdl, sp, v[1]);
+                for (char *sq = scand; *sq; sq++) if (*sq == '\\') *sq = '/';
+                FILE *tf = fopen(scand, "rb"); if (tf) { sf = tf; break; }
+                sp = *se ? se + 1 : se;
+            }
+        }
+        if (!sf) sf = fopen(v[1], "rb");
+        if (!sf) { sp_err(node->line, "%s: %s", v[1], strerror(errno)); return 1; }
         PcBuf sb; memset(&sb, 0, sizeof(sb)); pc_buf_init(&sb); char rb[4096]; size_t rn;
         while ((rn = fread(rb, 1, sizeof(rb), sf)) > 0) pc_buf_append(&sb, rb, rn); fclose(sf);
         char *sa0 = sh.arg0; char **sargs = sh.args; int snargs = sh.nargs; char **newargs = NULL;
@@ -2908,7 +2922,7 @@ static int builtin(char **v, int n, Cmd *node)
             if (aflag) {
                 int pathcount = 0;
                 if (!strchr(v[i], '/')) {
-                    struct stat st; char cand[1400]; const char *path = getenv("PATH"); if (!path) path = "";
+                    struct stat st; char cand[1400]; const char *path = var_get("PATH"); if (!path) path = getenv("PATH"); if (!path) path = "";
                     const char *seps = strchr(path, ';') ? ";" : ":"; const char *pp = path;
                     while (*pp) {
                         const char *pe = pp; while (*pe && !strchr(seps, *pe)) pe++;
@@ -3199,7 +3213,7 @@ static int which_file(const char *name, char *out, size_t cap)
         if (stat(name, &st) == 0 && S_ISREG(st.st_mode)) { if (out) snprintf(out, cap, "%s", name); return 1; }
         return 0;
     }
-    const char *path = sp_default_path_depth > 0 ? SP_DEFAULT_PATH : getenv("PATH"); if (!path) path = "";
+    const char *spathv = var_get("PATH"); const char *path = sp_default_path_depth > 0 ? SP_DEFAULT_PATH : (spathv ? spathv : getenv("PATH")); if (!path) path = "";
     const char *seps = strchr(path, ';') ? ";" : ":";
     const char *p = path;
     while (*p) {
