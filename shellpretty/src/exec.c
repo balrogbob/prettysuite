@@ -16,7 +16,9 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <sys/select.h>
 #include <sys/wait.h>
+#include <sys/time.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -1663,12 +1665,14 @@ static char *sp_printf_q(const char *s)
 static int sp_do_read(Cmd *node, char **v, int n)
 {
     int raw = 0, i = 1, delim = '\n', nchars = -1, exact_n = 0, rfd = 0;
-    const char *prompt = NULL;
+    const char *prompt = NULL; int timeout_given = 0; double timeout_val = 0;
     while (i < n && v[i][0] == '-' && v[i][1]) {
         if (!strcmp(v[i], "--")) { i++; break; }
         if (!strcmp(v[i], "-r")) { raw = 1; i++; continue; }
         if (!strcmp(v[i], "-s") || !strcmp(v[i], "-e")) { i++; continue; }
         if (!strcmp(v[i], "-p")) { if (i + 1 >= n) { sp_err(node->line, "read: -p: option requires an argument"); return 2; } prompt = v[i + 1]; i += 2; continue; }
+        if (!strcmp(v[i], "-t")) { if (i + 1 >= n) { sp_err(node->line, "read: -t: option requires an argument"); return 2; } char *tend = NULL; timeout_val = strtod(v[i + 1], &tend); if (tend == v[i + 1] || (tend && *tend)) { sp_err(node->line, "read: %s: invalid timeout specification", v[i + 1]); return 1; } timeout_given = 1; i += 2; continue; }
+        if (!strncmp(v[i], "-t", 2) && v[i][2]) { char *tend = NULL; timeout_val = strtod(v[i] + 2, &tend); if (tend == v[i] + 2 || (tend && *tend)) { sp_err(node->line, "read: %s: invalid timeout specification", v[i] + 2); return 1; } timeout_given = 1; i++; continue; }
         if (!strcmp(v[i], "-u")) { if (i + 1 >= n) { sp_err(node->line, "read: -u: option requires an argument"); return 2; } rfd = atoi(v[i + 1]); i += 2; continue; }
         if (!strcmp(v[i], "-d")) { if (i + 1 >= n) { sp_err(node->line, "read: -d: option requires an argument"); return 2; } i++; delim = v[i][0] ? (unsigned char)v[i][0] : '\0'; i++; continue; }
         if (!strcmp(v[i], "-n")) { if (i + 1 >= n) { sp_err(node->line, "read: -n: option requires an argument"); return 2; } i++; nchars = atoi(v[i]); if (nchars < 0) nchars = 0; exact_n = 0; i++; continue; }
@@ -1677,12 +1681,29 @@ static int sp_do_read(Cmd *node, char **v, int n)
         sp_err(node->line, "read: unsupported option %s", v[i]); return 2;
     }
     if (rfd < 0 || fcntl(rfd, F_GETFD) < 0) { sp_err(node->line, "read: %d: invalid file descriptor: %s", rfd, strerror(errno)); return 1; }
+    double deadline = 0;
+    if (timeout_given) {
+        struct timespec ts0; memset(&ts0, 0, sizeof(ts0)); timespec_get(&ts0, TIME_UTC); double now0 = (double)ts0.tv_sec + (double)ts0.tv_nsec / 1e9;
+        if (timeout_val <= 0) {
+            fd_set rz; FD_ZERO(&rz); FD_SET(rfd, &rz); struct timeval tvz; tvz.tv_sec = 0; tvz.tv_usec = 0;
+            int sz = select(rfd + 1, &rz, NULL, NULL, &tvz); return sz > 0 ? 0 : 1;
+        }
+        deadline = now0 + timeout_val;
+    }
     if (prompt && isatty(rfd)) { fputs(prompt, stderr); fflush(stderr); }
-    PcBuf line; memset(&line, 0, sizeof(line)); pc_buf_init(&line); char ch = 0; int gotany = 0; int more = 0; int nread = 0; int complete = 0;
+    PcBuf line; memset(&line, 0, sizeof(line)); pc_buf_init(&line); char ch = 0; int gotany = 0; int more = 0; int nread = 0; int complete = 0; int timed_out = 0;
     do {
         more = 0; int saw_nl = 0; int saw_delim = 0;
         for (;;) {
             if (nchars >= 0 && nread >= nchars) break;
+            if (timeout_given) {
+                struct timespec tsn; memset(&tsn, 0, sizeof(tsn)); timespec_get(&tsn, TIME_UTC); double now = (double)tsn.tv_sec + (double)tsn.tv_nsec / 1e9;
+                double remain = deadline - now; if (remain <= 0) { timed_out = 1; break; }
+                fd_set rf; FD_ZERO(&rf); FD_SET(rfd, &rf); struct timeval tv; tv.tv_sec = (long)remain; tv.tv_usec = (long)((remain - (double)tv.tv_sec) * 1e6);
+                int sr = select(rfd + 1, &rf, NULL, NULL, &tv);
+                if (sr == 0) { timed_out = 1; break; }
+                if (sr < 0) { if (errno == EINTR) continue; break; }
+            }
             ssize_t rr = read(rfd, &ch, 1); if (rr != 1) break; gotany = 1;
             if (!raw && exact_n && ch == '\\') {
                 char ch2 = 0; ssize_t r2 = read(rfd, &ch2, 1);
@@ -1696,8 +1717,8 @@ static int sp_do_read(Cmd *node, char **v, int n)
         if (!exact_n && delim == '\n' && line.len && line.s[line.len - 1] == '\r') line.len--;
         if (!raw && !exact_n && saw_nl && line.len && line.s[line.len - 1] == '\\') { line.len--; more = 1; }
     } while (more);
-    if (!gotany) { pc_buf_free(&line); return 1; }
-    int read_rc = complete ? 0 : 1;
+    if (!gotany) { pc_buf_free(&line); return timed_out ? 142 : 1; }
+    int read_rc = complete ? 0 : (timed_out ? 142 : 1);
     if (line.s) line.s[line.len] = 0;
     const char *lp = line.s ? line.s : "";
     int nvars = n - i;
