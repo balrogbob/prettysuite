@@ -1325,7 +1325,7 @@ static int with_redirs(Cmd *c, int (*fn)(Cmd *), Cmd *arg)
 #define SP_PIPE_MAX 16
 #define SP_PIPE_MAX_REDIRS 16
 typedef struct { int kind; char *path; } SpawnRedir;
-typedef struct { char **argv; int nstrings; char *path; SpawnRedir redirs[SP_PIPE_MAX_REDIRS]; int nredirs; } SpawnStage;
+typedef struct { char **argv; int nstrings; char *path; SpawnRedir redirs[SP_PIPE_MAX_REDIRS]; int nredirs; char *pnames[16]; char *pvals[16]; int npref; } SpawnStage;
 
 static void sp_pipe_free(SpawnStage *ss, int ns)
 {
@@ -1334,14 +1334,14 @@ static void sp_pipe_free(SpawnStage *ss, int ns)
         free(ss[i].path); ss[i].path = NULL;
         for (int k = 0; k < ss[i].nredirs; k++) { free(ss[i].redirs[k].path); ss[i].redirs[k].path = NULL; }
         ss[i].nredirs = 0;
+        for (int k = 0; k < ss[i].npref; k++) { free(ss[i].pnames[k]); free(ss[i].pvals[k]); ss[i].pnames[k] = NULL; ss[i].pvals[k] = NULL; }
+        ss[i].npref = 0;
     }
 }
 
 static int sp_pipe_stage_ok(Cmd *st)
 {
     if (!st || st->kind != C_SIMPLE || st->nw <= 0) return 0;
-    const char *w0 = st->words[0].raw;
-    if (strchr(w0, '=')) return 0;
     int nr = 0;
     for (Redir *r = st->redirs; r; r = r->next) {
         if (nr >= SP_PIPE_MAX_REDIRS) return 0;
@@ -1401,8 +1401,22 @@ static int native_spawn_pipeline(Cmd *c, int *handled)
     SpawnStage ss[SP_PIPE_MAX]; memset(ss, 0, sizeof(ss));
     for (int i = 0; i < ns; i++) if (!sp_pipe_stage_ok(stages[i])) return -1;
     for (int i = 0; i < ns; i++) {
+        int first_cmd = 0;
+        for (int j = 0; j < stages[i]->nw; j++) {
+            const char *r = stages[i]->words[j].raw; const char *eq = strchr(r, '=');
+            if (!eq || eq == r) break;
+            int valid = 1; for (const char *q = r; q < eq; q++) if (!isalnum((unsigned char)*q) && *q != '_') { valid = 0; break; }
+            if (!valid) break;
+            if (ss[i].npref >= 16) { sp_pipe_free(ss, i + 1); return -1; }
+            char *val = expand_one(eq + 1);
+            if (sh.exit_req) { free(val); sp_pipe_free(ss, i + 1); *handled = 1; return sh.exit_code; }
+            size_t nl = (size_t)(eq - r); char *nm = (char *)malloc(nl + 1); memcpy(nm, r, nl); nm[nl] = 0;
+            ss[i].pnames[ss[i].npref] = nm; ss[i].pvals[ss[i].npref] = val; ss[i].npref++;
+            first_cmd++;
+        }
+        if (first_cmd >= stages[i]->nw) { sp_pipe_free(ss, i + 1); return -1; }
         int n = 0; char **av = NULL;
-        n = expand_words(stages[i]->words, stages[i]->nw, &av);
+        n = expand_words(stages[i]->words + first_cmd, stages[i]->nw - first_cmd, &av);
         if (sh.exit_req) {
             if (av) { for (int k = 0; k < n; k++) free(av[k]); free(av); }
             sp_pipe_free(ss, i + 1); *handled = 1; return sh.exit_code;
@@ -1480,7 +1494,16 @@ static int native_spawn_pipeline(Cmd *c, int *handled)
             else if (rd->kind == 8) { posix_spawn_file_actions_addopen(&fa, 1, rd->path, O_WRONLY | O_CREAT | O_TRUNC, 0666); posix_spawn_file_actions_adddup2(&fa, 1, 2); }
         }
         if (sp_redfail) { posix_spawn_file_actions_destroy(&fa); for (int k = 0; k < sp_napp; k++) close(sp_appfd[k]); spawn_fail = 1; break; }
+        char *envold[16]; int envhad[16];
+        for (int k = 0; k < ss[i].npref; k++) {
+            const char *ov = getenv(ss[i].pnames[k]); envhad[k] = ov != NULL; envold[k] = ov ? dupstr(ov) : NULL;
+            setenv(ss[i].pnames[k], ss[i].pvals[k], 1);
+        }
         pid_t pid = 0; int sr = posix_spawn(&pid, ss[i].path, &fa, NULL, ss[i].argv, environ);
+        for (int k = 0; k < ss[i].npref; k++) {
+            if (envhad[k]) setenv(ss[i].pnames[k], envold[k], 1); else unsetenv(ss[i].pnames[k]);
+            free(envold[k]);
+        }
         posix_spawn_file_actions_destroy(&fa);
         for (int k = 0; k < sp_napp; k++) close(sp_appfd[k]);
         if (sr != 0) { spawn_fail = 1; break; }
