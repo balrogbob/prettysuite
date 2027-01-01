@@ -66,7 +66,6 @@ static int lex_all(const char *src, char *err, size_t ec)
         if (c == '#') { while (i < n && src[i] != '\n') i++; continue; }
         int sl = line;
         if ((c == '<' || c == '>') && src[i + 1] == '(') {
-            if (c == '>') { snprintf(err, ec, "line %d: output process substitution >(...) is not supported", sl); return -1; }
             size_t j = (size_t)i + 2; int pdepth = 1; char pq = 0;
             while (j < (size_t)n && pdepth > 0) {
                 char pc = src[j];
@@ -178,7 +177,6 @@ static int lex_all(const char *src, char *err, size_t ec)
                 pc_buf_appendc(&w, src[i++]); continue;
             }
             if ((c == '<' || c == '>') && i + 1 < n && src[i + 1] == '(') {
-                if (c == '>') { snprintf(err, ec, "line %d: output process substitution >(...) is not supported", sl); pc_buf_free(&w); return -1; }
                 pc_buf_appendc(&w, src[i++]); pc_buf_appendc(&w, src[i++]); int pd = 1; char pq = 0;
                 while (i < n && pd > 0) {
                     char pc = src[i];
