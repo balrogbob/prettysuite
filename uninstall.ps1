@@ -62,7 +62,7 @@ if ($DryRun) {
 }
 if (Test-Path -LiteralPath $manifest -PathType Leaf) { Remove-Item -LiteralPath $manifest -Force }
 # Clean only empty installer directories; never recurse into user data.
-foreach ($sub in @('aliases','bin','share\pretty-suite','share')) {
+foreach ($sub in @('aliases','bin','share\pretty-suite\icons','share\pretty-suite','share')) {
     $d = Join-Path $Prefix $sub
     if (Test-Path -LiteralPath $d -PathType Container) {
         $left = @(Get-ChildItem -LiteralPath $d -Force -ErrorAction SilentlyContinue)

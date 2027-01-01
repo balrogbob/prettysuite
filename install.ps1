@@ -65,6 +65,22 @@ foreach ($app in $Apps) {
 }
 if ($copied -eq 0) { throw "No built Pretty Suite executables found under $RepoRoot. Build the apps first (for example: cd prettybox; .\build.ps1)." }
 
+# Brand-tile icons generated from the shared definition (icons/<app>.ico,
+# created by scripts/gen-icons.py). Copied for every installed app; shortcuts
+# use the .ico when present and fall back to the executable icon.
+$iconSrcDir = Join-Path $RepoRoot 'icons'
+$iconDir = Join-Path $shareDir 'icons'
+$haveIcons = Test-Path -LiteralPath $iconSrcDir -PathType Container
+if ($haveIcons) { New-Item -ItemType Directory -Force -Path $iconDir | Out-Null }
+foreach ($app in $installedApps) {
+    if (-not $haveIcons) { break }
+    $icoSrc = Join-Path $iconSrcDir ($app + '.ico')
+    if (Test-Path -LiteralPath $icoSrc -PathType Leaf) {
+        Copy-Item -LiteralPath $icoSrc -Destination (Join-Path $iconDir ($app + '.ico')) -Force
+        Add-Installed "share/pretty-suite/icons/$app.ico"
+    }
+}
+
 if (-not $NoDocs) {
     foreach ($name in @('README.md','LICENSE','NOTICE')) {
         $src = Join-Path $RepoRoot $name
@@ -135,7 +151,9 @@ if (-not $NoStartMenu) {
         $sc.TargetPath = $target
         $sc.WorkingDirectory = $binDir
         $sc.Description = "Pretty Suite - $app"
-        $sc.IconLocation = "$target,0"
+        $ico = Join-Path $iconDir ($app + '.ico')
+        if (Test-Path -LiteralPath $ico -PathType Leaf) { $sc.IconLocation = "$ico,0" }
+        else { $sc.IconLocation = "$target,0" }
         $sc.Save()
         $shortcuts.Add($lnkPath)
     }

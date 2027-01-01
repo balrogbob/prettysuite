@@ -300,21 +300,32 @@ Migration status:
   into a chosen private prefix, create prettybox mode aliases/wrappers
   (`.cmd` wrappers on Windows, relative symlinks on WSL/Linux), and create
   Windows Start Menu shortcuts in a "Pretty Suite" folder (or a custom
-  `-StartMenuDir`; `-NoStartMenu` disables). Tested with temporary prefixes and
-  temporary Start Menu folders. WSLg `.desktop` entries and optional OS file
+  `-StartMenuDir`; `-NoStartMenu` disables). `install.sh` also writes
+  `pretty-<app>.desktop` entries for installed GUI apps (default
+  `$XDG_DATA_HOME/applications`; `--desktop-dir`/`--no-desktop` overrides) with
+  `%f` for file-accepting apps and records them in `desktop-entries.txt`.
+  Tested with temporary prefixes, Start Menu and desktop folders. OS file
   associations remain backlog.
-- [ ] Generated icons from the shared brand tiles (PNG/ICO) and a Start Menu
-  folder named "Pretty Suite" (shortcuts currently use each exe's own icon).
+- [x] Generated icons from the shared brand tiles (PNG/ICO) and a Start Menu
+  folder named "Pretty Suite": `scripts/gen-icons.py` renders the pui.c rounded
+  orange gradient tile with white hub-catalog glyphs (`pb`/`ph` for
+  prettybox/prettyhub) into `icons/<app>.png` (256×256 RGBA) and
+  `icons/<app>.ico` (16/24/32/48/64/128/256 px) for all 22 apps. Windows
+  shortcuts use the installed `.ico`; WSL/Linux desktop entries use the `.png`.
+  Verification: 177 icon checks (unique files, dimensions, RGBA/ICO sizes,
+  transparent corners, gradient, white glyph ink) plus installer checks.
 - [ ] Advanced prettyhub features: persistent recent files/settings, OS
   "Open with" integration, prettybox mode launcher, icon set, install/update
   status, and clickable docs links (v1 hub is shipped).
 - [x] Uninstall/update scripts that do not delete user documents or settings:
   `uninstall.ps1` and `uninstall.sh` remove only manifest-listed installed
-  files (and Windows shortcut `.lnk` paths created by the installer), clean
-  empty installer folders, refuse to guess without a manifest, and leave
-  settings/documents/user files in the prefix intact. Update = rebuild and
-  re-run the installer with the same prefix; tested with `-DryRun`/`--dry-run`
-  and sentinel settings/documents.
+  files (including copied brand icons and docs), Windows shortcut `.lnk` paths
+  created by the installer and WSL/Linux `pretty-*.desktop` entries listed in
+  `desktop-entries.txt`, clean empty installer folders, refuse to guess without
+  a manifest, and leave settings/documents/user files in the prefix and
+  unrelated `.desktop` entries intact. Update = rebuild and re-run the installer
+  with the same prefix; tested with `-DryRun`/`--dry-run` and sentinel
+  settings/documents/desktop files.
 - [x] A documented "pretty-only install" profile that prefers pretty apps on
   `PATH` for the CLI utilities they replace: `env-pretty.ps1`/`env-pretty.sh`
   prepend the private `aliases` and `bin` dirs for the current session only,
@@ -1496,14 +1507,17 @@ APIs should be part of `prettyui` so all apps get them consistently.
   and tighter installer/profile integration.
 - [x] Fresh install scripts for WSL/Windows (`install.ps1`, `install.sh`):
   install already-built binaries into a private prefix, create Windows Start
-  Menu shortcuts in a "Pretty Suite" folder, prettybox aliases (`.cmd` wrappers
-  / relative symlinks), copy docs and provide a sample "only pretty" PATH
-  profile (`env-pretty.ps1`/`env-pretty.sh`); manifest-based uninstallers keep
-  user settings. Verified with temporary prefixes/Start Menu folders.
-- [ ] Release packaging polish: one-command build-all wrapper, generated icons
-  from brand tiles, WSLg `.desktop` entries, OS file associations, and per-app
-  release packaging with the vendored AndoC and documented sysroot setup; keep
-  `.sysroot` and local binaries untracked.
+  Menu shortcuts in a "Pretty Suite" folder using generated brand `.ico` icons,
+  create WSL/Linux `pretty-*.desktop` entries using the generated PNG icons,
+  prettybox aliases (`.cmd` wrappers / relative symlinks), copy brand icons and
+  docs, and provide a sample "only pretty" PATH profile
+  (`env-pretty.ps1`/`env-pretty.sh`); manifest-based uninstallers remove
+  installed files/icons/desktop entries and keep user settings. Verified with
+  temporary prefixes/Start Menu/desktop folders (50 installer checks) and 177
+  icon checks.
+- [ ] Release packaging polish: one-command build-all wrapper, OS file
+  associations, and per-app release packaging with the vendored AndoC and
+  documented sysroot setup; keep `.sysroot` and local binaries untracked.
 - [ ] Documentation site/index (root README + per-app READMEs + screenshots)
   covering the whole suite and the pretty-only setup.
 - [ ] Security/release checklist: no network requirements, no telemetry,
