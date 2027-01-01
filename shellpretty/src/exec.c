@@ -87,6 +87,8 @@ typedef struct { char name[128]; const char *call_file; const char *body_file; i
 static SpCallFrame sp_calls[SP_CALL_MAX]; static int sp_call_n = 0; static int sp_call_bias = 0;
 static void sp_call_init_main(const char *file) { memset(sp_calls, 0, sizeof(sp_calls)); sp_call_n = 1; sp_call_bias = 0; sp_calls[0].call_file = file; sp_calls[0].body_file = file; }
 static int sp_dirstack_count(void); static const char *sp_dirstack_at(int idx);
+static int sp_alias_count_var(void); static const char *sp_alias_value_var(const char *name); static char *sp_alias_join_values(void);
+static int sp_hash_count_var(void); static const char *sp_hash_value_var(const char *name); static char *sp_hash_join_values(void);
 static int sp_fs_scriptmode(void) { return sp_call_n > 0 && sp_calls[0].call_file != NULL; }
 static int sp_nfunc_frames(void) { return sp_call_n > 1 ? sp_call_n - 1 : 0; }
 static int sp_funcname_count(void) { int nf = sp_nfunc_frames(); return nf + ((nf > 0 && sp_fs_scriptmode()) ? 1 : 0); }
@@ -745,6 +747,16 @@ static char *param_expand(const char *raw, size_t *used, int *quoted)
         if (!strcmp(expr, "?")) { snprintf(scratch, sizeof(scratch), "%d", sh.status); return dupstr(scratch); }
         if (!strcmp(expr, "#")) { snprintf(scratch, sizeof(scratch), "%d", sh.nargs); return dupstr(scratch); }
         if (!strcmp(expr, "$")) { snprintf(scratch, sizeof(scratch), "%ld", (long)getpid()); return dupstr(scratch); }
+        if (!strcmp(expr, "#BASH_ALIASES[@]") || !strcmp(expr, "#BASH_ALIASES[*]")) { snprintf(scratch, sizeof(scratch), "%d", sp_alias_count_var()); return dupstr(scratch); }
+        if (!strncmp(expr, "BASH_ALIASES[", 13)) {
+            const char *ae = strrchr(expr, ']');
+            if (ae && ae[1] == 0 && ae > expr + 13) { const char *key = expr + 13; size_t kl = (size_t)(ae - key); if (kl == 1 && (key[0] == '@' || key[0] == '*')) return sp_alias_join_values(); char kb[512]; if (kl >= sizeof(kb)) kl = sizeof(kb) - 1; memcpy(kb, key, kl); kb[kl] = 0; return dupstr(sp_alias_value_var(kb)); }
+        }
+        if (!strcmp(expr, "#BASH_CMDS[@]") || !strcmp(expr, "#BASH_CMDS[*]")) { snprintf(scratch, sizeof(scratch), "%d", sp_hash_count_var()); return dupstr(scratch); }
+        if (!strncmp(expr, "BASH_CMDS[", 10)) {
+            const char *ce = strrchr(expr, ']');
+            if (ce && ce[1] == 0 && ce > expr + 10) { const char *key = expr + 10; size_t kl = (size_t)(ce - key); if (kl == 1 && (key[0] == '@' || key[0] == '*')) return sp_hash_join_values(); char kb[512]; if (kl >= sizeof(kb)) kl = sizeof(kb) - 1; memcpy(kb, key, kl); kb[kl] = 0; return dupstr(sp_hash_value_var(kb)); }
+        }
         if (!strcmp(expr, "#DIRSTACK[@]") || !strcmp(expr, "#DIRSTACK[*]")) { snprintf(scratch, sizeof(scratch), "%d", sp_dirstack_count()); return dupstr(scratch); }
         if (!strncmp(expr, "DIRSTACK[", 9)) {
             const char *di = expr + 9;
@@ -2121,6 +2133,26 @@ static int sp_hash_lookup(const char *name, char *out, size_t cap)
     if (!h->explicit_p && is_applet(name)) return 0;
     if (strlen(h->path) + 1 > cap) return 0;
     strcpy(out, h->path); return 1;
+}
+static int sp_alias_count_var(void) { int n = 0; for (SpAlias *a = sp_aliases; a; a = a->next) n++; return n; }
+static const char *sp_alias_value_var(const char *name) { SpAlias *a = sp_alias_find(name); return (a && a->val) ? a->val : ""; }
+static char *sp_alias_join_values(void)
+{
+    const char *names[512]; int n = 0; for (SpAlias *a = sp_aliases; a && n < 512; a = a->next) names[n++] = a->name;
+    qsort(names, (size_t)n, sizeof(names[0]), sp_alias_cmp);
+    PcBuf b; memset(&b, 0, sizeof(b)); pc_buf_init(&b);
+    for (int i = 0; i < n; i++) { SpAlias *a = sp_alias_find(names[i]); const char *v = (a && a->val) ? a->val : ""; if (i) pc_buf_appendc(&b, ' '); pc_buf_append(&b, v, strlen(v)); }
+    size_t bl = b.len; char *r = pc_buf_take(&b, &bl); return r ? r : dupstr("");
+}
+static int sp_hash_count_var(void) { int n = 0; for (SpHash *h = sp_hashes; h; h = h->next) n++; return n; }
+static const char *sp_hash_value_var(const char *name) { SpHash *h = sp_hash_find(name); return (h && h->path) ? h->path : ""; }
+static char *sp_hash_join_values(void)
+{
+    const char *names[256]; int n = 0; for (SpHash *h = sp_hashes; h && n < 256; h = h->next) names[n++] = h->name;
+    qsort(names, (size_t)n, sizeof(names[0]), sp_alias_cmp);
+    PcBuf b; memset(&b, 0, sizeof(b)); pc_buf_init(&b);
+    for (int i = 0; i < n; i++) { SpHash *h = sp_hash_find(names[i]); const char *v = (h && h->path) ? h->path : ""; if (i) pc_buf_appendc(&b, ' '); pc_buf_append(&b, v, strlen(v)); }
+    size_t bl = b.len; char *r = pc_buf_take(&b, &bl); return r ? r : dupstr("");
 }
 static int sp_hash_remove(const char *name) { SpHash **pp = &sp_hashes; for (; *pp; pp = &(*pp)->next) if (!strcmp((*pp)->name, name)) { SpHash *h = *pp; *pp = h->next; free(h->name); free(h->path); free(h); return 1; } return 0; }
 static void sp_hash_clear(void) { while (sp_hashes) sp_hash_remove(sp_hashes->name); }
