@@ -24,6 +24,7 @@ int sp_line;
 static int sp_last_subst_status = -1;
 static int sp_no_split = 0;
 static int g_null_wr = -2;
+static char *g_self_path = NULL;
 static void child_exit(int c) { fflush(stdout); fflush(stderr); _exit(c); }
 #define SP_MAX_KIDS 64
 static pid_t sp_kids[SP_MAX_KIDS];
@@ -836,8 +837,9 @@ static int builtin(char **v, int n, Cmd *node)
         return 0;
     }
     if (!strcmp(c, "printf")) {
-        if (n < 2) { sp_err(node->line, "printf: missing format"); return 2; }
-        const char *fmt = v[1]; int ai = 2; int any = 0;
+        int pi = 1; if (pi < n && !strcmp(v[pi], "--")) pi++;
+        if (pi >= n) { sp_err(node->line, "printf: missing format"); return 2; }
+        const char *fmt = v[pi]; int ai = pi + 1; int any = 0;
         do {
             for (const char *q = fmt; *q; q++) {
                 if (*q == '\\' && q[1]) {
@@ -1354,6 +1356,28 @@ static int sp_pipe_stage_ok(Cmd *st)
     return 1;
 }
 
+static char *sp_self_exe(void)
+{
+    char buf[1400]; ssize_t n = readlink("/proc/self/exe", buf, sizeof(buf) - 1);
+    if (n > 0) { buf[n] = 0; return dupstr(buf); }
+    if (g_self_path && *g_self_path) return dupstr(g_self_path);
+    const char *e = getenv("SHELLPRETTY_EXE"); if (e && *e) return dupstr(e);
+    return NULL;
+}
+
+static char *sp_quote_argv(char **argv, int n)
+{
+    PcBuf b; memset(&b, 0, sizeof(b)); pc_buf_init(&b);
+    for (int i = 0; i < n; i++) {
+        if (i) pc_buf_appendc(&b, ' ');
+        pc_buf_appendc(&b, '\'');
+        for (const char *q = argv[i]; *q; q++) { if (*q == '\'') pc_buf_append(&b, "'\\''", 4); else pc_buf_appendc(&b, *q); }
+        pc_buf_appendc(&b, '\'');
+    }
+    size_t l = b.len; char *r = pc_buf_take(&b, &l);
+    return r ? r : dupstr("''");
+}
+
 static int sp_pipe_stage_classify(SpawnStage *ss, const char *pb)
 {
     char *name = ss->argv[0];
@@ -1366,8 +1390,25 @@ static int sp_pipe_stage_classify(SpawnStage *ss, const char *pb)
         if (ss->argv[1] && ss->argv[1][0] == '-') map_builtin = 0;
         for (int i = 1; i < ss->nstrings && map_builtin; i++) if (strstr(ss->argv[i], "\\u") || strstr(ss->argv[i], "\\U")) map_builtin = 0;
     }
-    if (is_builtin(name) && !map_builtin) return 0;
-    if (map_builtin || is_applet(name)) {
+    if (map_builtin) {
+        if (!pb) return 0;
+        int n = 0; while (ss->argv[n]) n++;
+        char **av = (char **)calloc((size_t)n + 2, sizeof(char *));
+        av[0] = dupstr(pb); for (int i = 0; i < n; i++) av[i + 1] = ss->argv[i];
+        free(ss->argv); ss->argv = av; ss->nstrings = n + 1;
+        ss->path = dupstr(pb);
+        return 1;
+    }
+    if (is_builtin(name)) {
+        if (!strcmp(name, "eval") || !strcmp(name, "source") || !strcmp(name, ".") || !strcmp(name, "type") || !strcmp(name, "command") || !strcmp(name, "break") || !strcmp(name, "continue")) return 0;
+        char *exe = sp_self_exe(); if (!exe) return 0;
+        char *cmd = sp_quote_argv(ss->argv, ss->nstrings);
+        for (int k = 0; k < ss->nstrings; k++) free(ss->argv[k]); free(ss->argv);
+        ss->argv = (char **)calloc(4, sizeof(char *)); ss->argv[0] = exe; ss->argv[1] = dupstr("-c"); ss->argv[2] = cmd; ss->argv[3] = NULL;
+        ss->nstrings = 3; ss->path = dupstr(exe);
+        return 1;
+    }
+    if (is_applet(name)) {
         if (!pb) return 0;
         int n = 0; while (ss->argv[n]) n++;
         char **av = (char **)calloc((size_t)n + 2, sizeof(char *));
@@ -1378,7 +1419,16 @@ static int sp_pipe_stage_classify(SpawnStage *ss, const char *pb)
     }
     char resolved[1400];
     if (!which_file(name, resolved, sizeof(resolved))) return 0;
-    if (is_shell_script(resolved)) return 0;
+    if (is_shell_script(resolved)) {
+        char *exe = sp_self_exe(); if (!exe) return 0;
+        int n = ss->nstrings;
+        char **av = (char **)calloc((size_t)n + 2, sizeof(char *));
+        av[0] = exe; av[1] = dupstr(resolved);
+        for (int i = 1; i < n; i++) av[i + 1] = ss->argv[i];
+        free(ss->argv[0]); free(ss->argv);
+        ss->argv = av; ss->nstrings = n + 1; ss->path = dupstr(exe);
+        return 1;
+    }
     ss->path = dupstr(resolved);
     return 1;
 }
@@ -1702,6 +1752,7 @@ static void help(void)
 }
 int main(int argc, char **argv)
 {
+    g_self_path = argc > 0 && argv[0] ? dupstr(argv[0]) : NULL;
     sp_install_handlers();
     memset(&sh, 0, sizeof(sh)); sh.args = NULL; sh.arg0 = dupstr("shellpretty");
     for (char **e = environ; e && *e; e++) {
