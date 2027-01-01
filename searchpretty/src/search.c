@@ -285,17 +285,19 @@ int se_glob_match(const char *pattern, const char *text, int icase)
 #define RE_MAX_INST 2048
 #define RE_MAX_REPEAT 64
 #define RE_MAX_STEPS 300000UL
+#define RE_MAX_GROUPS 16
 
-enum { RN_EMPTY, RN_CHAR, RN_ANY, RN_CLASS, RN_START, RN_END, RN_SEQ, RN_ALT, RN_REPEAT };
+enum { RN_EMPTY, RN_CHAR, RN_ANY, RN_CLASS, RN_START, RN_END, RN_SEQ, RN_ALT, RN_REPEAT, RN_GROUP };
 typedef struct {
     uint8_t type;
     uint32_t ch;
     uint8_t cls[32];
     int child, child2, next;
     int min, max;
+    int group;
 } RNode;
 
-enum { RI_CHAR, RI_ANY, RI_CLASS, RI_START, RI_END, RI_SPLIT, RI_MATCH };
+enum { RI_CHAR, RI_ANY, RI_CLASS, RI_START, RI_END, RI_SPLIT, RI_MATCH, RI_SAVE };
 typedef struct {
     uint8_t type;
     uint8_t icase;
@@ -308,6 +310,7 @@ struct SeRegex {
     int icase;
     int start;
     int ninst;
+    int ngroups;
     RInst inst[RE_MAX_INST];
 };
 
@@ -317,6 +320,7 @@ typedef struct {
     char msg[128];
     RNode nodes[RE_MAX_NODES];
     int nnodes;
+    int ngroups;
 } ReParser;
 
 static void re_fail(ReParser *p, const char *msg)
@@ -360,6 +364,8 @@ static int re_nullable(const ReParser *p, int ni)
         return re_nullable(p, n->child) || re_nullable(p, n->child2);
     case RN_REPEAT:
         if (n->min == 0) return 1;
+        return re_nullable(p, n->child);
+    case RN_GROUP:
         return re_nullable(p, n->child);
     default:
         return 1;
@@ -608,15 +614,25 @@ static int re_parse_atom(ReParser *p)
     char c = p->pat[p->pos];
     if (c == '(') {
         p->pos++;
-        if (p->pos + 1 < p->len && p->pat[p->pos] == '?' && p->pat[p->pos + 1] == ':') p->pos += 2;
+        int capturing = 1;
+        if (p->pos + 1 < p->len && p->pat[p->pos] == '?' && p->pat[p->pos + 1] == ':') { p->pos += 2; capturing = 0; }
         else if (p->pos < p->len && p->pat[p->pos] == '?') {
             re_fail(p, "unsupported group syntax (use (?:...))");
             return -1;
         }
+        int cgroup = 0;
+        if (capturing) { p->ngroups++; cgroup = p->ngroups; }
         int inner = re_parse_alt(p);
         if (inner < 0 || p->error) return -1;
         if (p->pos >= p->len || p->pat[p->pos] != ')') { re_fail(p, "missing closing )"); return -1; }
         p->pos++;
+        if (capturing && cgroup > 0 && cgroup < RE_MAX_GROUPS) {
+            int g = re_new(p, RN_GROUP);
+            if (g < 0) return -1;
+            p->nodes[g].child = inner;
+            p->nodes[g].group = cgroup;
+            return g;
+        }
         return inner;
     }
     if (c == '[') return re_parse_class(p);
@@ -710,6 +726,20 @@ static int re_compile_node(ReComp *c, int ni, int next)
         c->re->inst[sp].out2 = e2;
         return sp;
     }
+    case RN_GROUP: {
+        if (n->group <= 0 || n->group >= RE_MAX_GROUPS) return re_compile_node(c, n->child, next);
+        int end = re_emit(c, RI_SAVE);
+        if (end < 0) return -1;
+        c->re->inst[end].ch = (uint32_t)(2 * n->group + 1);
+        c->re->inst[end].next = next;
+        int body = re_compile_node(c, n->child, end);
+        if (c->error || body < 0) return -1;
+        int start = re_emit(c, RI_SAVE);
+        if (start < 0) return -1;
+        c->re->inst[start].ch = (uint32_t)(2 * n->group);
+        c->re->inst[start].next = body;
+        return start;
+    }
     case RN_REPEAT: {
         int child = n->child, min = n->min, max = n->max;
         if (max == 0) return next;
@@ -777,6 +807,7 @@ SeRegex *se_regex_compile(const char *pattern, int icase, char *err, size_t errc
     SeRegex *re = (SeRegex *)calloc(1, sizeof(SeRegex));
     if (!re) { seterr(err, errcap, "out of memory"); free(p); return NULL; }
     re->icase = icase ? 1 : 0;
+    re->ngroups = p->ngroups;
     re->ninst = 1;
     memset(&re->inst[0], 0, sizeof(RInst));
     re->inst[0].type = RI_MATCH;
@@ -803,6 +834,7 @@ void se_regex_free(SeRegex *re)
 
 typedef struct {
     int pc, pos;
+    int caps[2 * RE_MAX_GROUPS];
 } ReAlt;
 
 typedef struct {
@@ -811,6 +843,7 @@ typedef struct {
     int len;
     ReAlt *alts;
     int acap;
+    int caps[2 * RE_MAX_GROUPS];
     unsigned long steps, limit;
 } ReVm;
 
@@ -826,6 +859,7 @@ static int re_vm_push(ReVm *vm, int *sp, int pc, int pos)
     }
     vm->alts[*sp].pc = pc;
     vm->alts[*sp].pos = pos;
+    memcpy(vm->alts[*sp].caps, vm->caps, sizeof(vm->caps));
     (*sp)++;
     return 1;
 }
@@ -864,6 +898,10 @@ static int re_vm_run(ReVm *vm, int start, int *endpos)
             if (!re_vm_push(vm, &sp, in->out2, pos)) return 0;
             pc = in->out1;
             break;
+        case RI_SAVE:
+            if (in->ch < 2 * RE_MAX_GROUPS) vm->caps[in->ch] = pos;
+            pc = in->next;
+            break;
         case RI_MATCH:
             *endpos = pos;
             return 1;
@@ -876,6 +914,7 @@ static int re_vm_run(ReVm *vm, int start, int *endpos)
             sp--;
             pc = vm->alts[sp].pc;
             pos = vm->alts[sp].pos;
+            memcpy(vm->caps, vm->alts[sp].caps, sizeof(vm->caps));
         }
     }
 }
@@ -905,6 +944,43 @@ int se_regex_search(const SeRegex *re, const char *text, int len,
     if (found) {
         if (match_start) *match_start = ms;
         if (match_len) *match_len = ml;
+    }
+    return found;
+}
+
+int se_regex_search_groups(const SeRegex *re, const char *text, int len,
+                           int *match_start, int *match_len,
+                           int *caps, int capslots)
+{
+    if (caps && capslots > 0) for (int i = 0; i < capslots; i++) caps[i] = -1;
+    if (!re || !text || len < 0) return 0;
+    ReVm vm;
+    memset(&vm, 0, sizeof(vm));
+    vm.re = re;
+    vm.text = text;
+    vm.len = len;
+    vm.limit = RE_MAX_STEPS;
+    int ms = 0, ml = 0, found = 0;
+    for (int start = 0; start <= len; start++) {
+        if (vm.steps > vm.limit) break;
+        for (int i = 0; i < 2 * RE_MAX_GROUPS; i++) vm.caps[i] = -1;
+        int end = start;
+        if (re_vm_run(&vm, start, &end)) {
+            ms = start;
+            ml = end - start;
+            found = 1;
+            break;
+        }
+    }
+    free(vm.alts);
+    if (found) {
+        if (match_start) *match_start = ms;
+        if (match_len) *match_len = ml;
+        if (caps && capslots > 0) {
+            for (int i = 0; i < capslots && i < 2 * RE_MAX_GROUPS; i++) caps[i] = vm.caps[i];
+            caps[0] = ms;
+            if (capslots > 1) caps[1] = ms + ml;
+        }
     }
     return found;
 }
@@ -1681,4 +1757,9 @@ fail:
         snprintf(res->error, sizeof(res->error), "%s", ebuf);
     }
     return -1;
+}
+
+int se_regex_group_count(const SeRegex *re)
+{
+    return re ? re->ngroups : 0;
 }

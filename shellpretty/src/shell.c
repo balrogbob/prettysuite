@@ -40,6 +40,7 @@ static int lex_all(const char *src, char *err, size_t ec)
 {
     int i = 0, line = 1; int pend[32], np = 0;
     int n = (int)strlen(src);
+    int in_test = 0;
     while (i < n) {
         unsigned char c = (unsigned char)src[i];
         if (c == '\\' && src[i + 1] == '\n') { i += 2; line++; continue; }
@@ -143,7 +144,7 @@ static int lex_all(const char *src, char *err, size_t ec)
         }
         /* operators */
         static const char *ops[] = { "2>&1", "2>>", "&&", "||", "&>", ">&2", ">>", "2>", "<<", "<<<", ";;&", ";&", ";;", ";", "|", "&", "<", ">|", ">", "(", ")", NULL };
-        if (opc(c) || (c == '2' && src[i + 1] == '>')) {
+        if ((opc(c) && !(in_test && (c == '(' || c == ')' || (c == '|' && src[i + 1] != '|')))) || (c == '2' && src[i + 1] == '>')) {
             int matched = 0;
             for (int k = 0; ops[k]; k++) {
                 size_t l = strlen(ops[k]);
@@ -233,10 +234,11 @@ static int lex_all(const char *src, char *err, size_t ec)
                 if (ed) { snprintf(err, ec, "line %d: unterminated extglob pattern", sl); pc_buf_free(&w); return -1; }
                 continue;
             }
-            if (isspace(c) || opc(c)) break;
+            if (isspace(c) || (opc(c) && !(in_test && (c == '(' || c == ')' || (c == '|' && src[i + 1] != '|'))))) break;
             pc_buf_appendc(&w, (char)c); i++;
         }
         if (!w.len) { pc_buf_free(&w); if (i < n) i++; continue; }
+        if (w.len == 2 && !memcmp(w.s, "[[", 2)) in_test = 1; else if (w.len == 2 && !memcmp(w.s, "]]", 2)) in_test = 0;
         tok(TW, w.s, w.len, sl); pc_buf_free(&w);
     }
     for (int k = 0; k < np; k++) if (!tv[pend[k]].here) tv[pend[k]].here = pc_strdup("");
@@ -508,7 +510,8 @@ static Cmd *parse_cmd(void)
                         }
                         int pipestatus_ref = 0;
                         { const char *psnm = nm; int plen = 0; if (*psnm == '#') { plen = 1; psnm++; }
-                          if (!strncmp(psnm, "PIPESTATUS[", 11)) { const char *pi = psnm + 11; if (plen) { if (pi + 2 == e && (pi[0] == '@' || pi[0] == '*') && pi[1] == ']') pipestatus_ref = 1; } else if (pi + 2 == e && (pi[0] == '@' || pi[0] == '*') && pi[1] == ']') pipestatus_ref = 1; else { const char *pd = pi; if (*pd == '-') pd++; int dig = 0; while (*pd >= '0' && *pd <= '9') { pd++; dig++; } if (dig > 0 && pd + 1 == e && *pd == ']') pipestatus_ref = 1; } } }
+                          if (!strncmp(psnm, "PIPESTATUS[", 11)) { const char *pi = psnm + 11; if (plen) { if (pi + 2 == e && (pi[0] == '@' || pi[0] == '*') && pi[1] == ']') pipestatus_ref = 1; } else if (pi + 2 == e && (pi[0] == '@' || pi[0] == '*') && pi[1] == ']') pipestatus_ref = 1; else { const char *pd = pi; if (*pd == '-') pd++; int dig = 0; while (*pd >= '0' && *pd <= '9') { pd++; dig++; } if (dig > 0 && pd + 1 == e && *pd == ']') pipestatus_ref = 1; } }
+                          if (!strncmp(psnm, "BASH_REMATCH[", 13)) { const char *ri = psnm + 13; if (plen) { if (ri + 2 == e && (ri[0] == '@' || ri[0] == '*') && ri[1] == ']') pipestatus_ref = 1; } else if (ri + 2 == e && (ri[0] == '@' || ri[0] == '*') && ri[1] == ']') pipestatus_ref = 1; else { const char *rd = ri; if (*rd == '-') rd++; int dig = 0; while (*rd >= '0' && *rd <= '9') { rd++; dig++; } if (dig > 0 && rd + 1 == e && *rd == ']') pipestatus_ref = 1; } } }
                         if (!pattern_bracket && !versinfo_ref && !pipestatus_ref) arr = 1;
                     }
                     int special = (elen == 1 && (nm[0] == '@' || nm[0] == '*')) || (elen == 2 && nm[0] == '#' && (nm[1] == '@' || nm[1] == '*'));

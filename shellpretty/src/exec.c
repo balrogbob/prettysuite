@@ -80,6 +80,21 @@ static void sp_install_handlers(void)
 }
 
 static char *dupstr(const char *s) { return pc_strdup(s ? s : ""); }
+#define SP_REMATCH_MAX 16
+static char *sp_rematch[SP_REMATCH_MAX]; static int sp_rematch_n = 0;
+static void sp_rematch_clear(void) { for (int i = 0; i < SP_REMATCH_MAX; i++) { free(sp_rematch[i]); sp_rematch[i] = NULL; } sp_rematch_n = 0; }
+static void sp_rematch_set(const char *text, const int *caps, int ngroups)
+{
+    sp_rematch_clear();
+    if (!text || !caps) return;
+    int n = ngroups + 1; if (n > SP_REMATCH_MAX) n = SP_REMATCH_MAX;
+    for (int i = 0; i < n; i++) {
+        int st = caps[2 * i], en = caps[2 * i + 1];
+        if (st >= 0 && en >= st) { size_t len = (size_t)(en - st); char *t = (char *)malloc(len + 1); if (t) { memcpy(t, text + st, len); t[len] = 0; sp_rematch[i] = t; } else sp_rematch[i] = dupstr(""); }
+        else sp_rematch[i] = dupstr("");
+    }
+    sp_rematch_n = n;
+}
 char *trim_crlf(char *s) { size_t n = strlen(s); while (n > 0 && (s[n - 1] == '\n' || s[n - 1] == '\r')) s[--n] = 0; return s; }
 static char sp_dyn_bufs[20][128]; static int sp_dyn_slot = 0;
 static char *sp_dyn_store(const char *v) { sp_dyn_slot = (sp_dyn_slot + 1) % 20; strncpy(sp_dyn_bufs[sp_dyn_slot], v, 127); sp_dyn_bufs[sp_dyn_slot][127] = 0; return sp_dyn_bufs[sp_dyn_slot]; }
@@ -157,6 +172,7 @@ char *var_get(const char *n)
     if (!strcmp(n, "BASHPID")) { char b[32]; snprintf(b, sizeof(b), "%ld", (long)getpid()); return (char *)sp_dyn_store(b); }
     if (!strcmp(n, "BASH_SUBSHELL")) return "0";
     if (!strcmp(n, "PIPESTATUS")) { char b[32]; snprintf(b, sizeof(b), "%d", sp_pipe_status[0]); return sp_dyn_store(b); }
+    if (!strcmp(n, "BASH_REMATCH")) return sp_rematch_n > 0 && sp_rematch[0] ? sp_rematch[0] : "";
     if (!strcmp(n, "BASHOPTS")) return sp_dyn_bashopts();
     if (!strcmp(n, "EPOCHSECONDS")) { char b[32]; snprintf(b, sizeof(b), "%lld", (long long)time(NULL)); return (char *)sp_dyn_store(b); }
     if (!strcmp(n, "EPOCHREALTIME")) { struct timespec ts; memset(&ts, 0, sizeof(ts)); if (timespec_get(&ts, TIME_UTC) != TIME_UTC) { ts.tv_sec = time(NULL); ts.tv_nsec = 0; } char b[64]; snprintf(b, sizeof(b), "%lld.%06ld", (long long)ts.tv_sec, (long)(ts.tv_nsec / 1000)); return (char *)sp_dyn_store(b); }
@@ -690,6 +706,15 @@ static char *param_expand(const char *raw, size_t *used, int *quoted)
         if (!strcmp(expr, "?")) { snprintf(scratch, sizeof(scratch), "%d", sh.status); return dupstr(scratch); }
         if (!strcmp(expr, "#")) { snprintf(scratch, sizeof(scratch), "%d", sh.nargs); return dupstr(scratch); }
         if (!strcmp(expr, "$")) { snprintf(scratch, sizeof(scratch), "%ld", (long)getpid()); return dupstr(scratch); }
+        if (!strcmp(expr, "#BASH_REMATCH[@]") || !strcmp(expr, "#BASH_REMATCH[*]")) { snprintf(scratch, sizeof(scratch), "%d", sp_rematch_n); return dupstr(scratch); }
+        if (!strncmp(expr, "BASH_REMATCH[", 13)) {
+            const char *ri = expr + 13;
+            if (!strcmp(ri, "@]") || !strcmp(ri, "*]")) { PcBuf rb; memset(&rb, 0, sizeof(rb)); pc_buf_init(&rb); for (int k = 0; k < sp_rematch_n; k++) { if (k) pc_buf_appendc(&rb, ' '); const char *rv = sp_rematch[k] ? sp_rematch[k] : ""; pc_buf_append(&rb, rv, strlen(rv)); } size_t rn = rb.len; char *rr = pc_buf_take(&rb, &rn); return rr ? rr : dupstr(""); }
+            int rneg = 0; if (*ri == '-') { rneg = 1; ri++; }
+            int ridx = 0; int rok = ri[0] >= '0' && ri[0] <= '9';
+            while (*ri >= '0' && *ri <= '9') { ridx = ridx * 10 + (*ri - '0'); ri++; }
+            if (rok && ri[0] == ']' && ri[1] == 0) { if (rneg) ridx = sp_rematch_n - ridx; if (ridx >= 0 && ridx < sp_rematch_n && sp_rematch[ridx]) return dupstr(sp_rematch[ridx]); return dupstr(""); }
+        }
         if (!strcmp(expr, "#PIPESTATUS[@]") || !strcmp(expr, "#PIPESTATUS[*]")) { snprintf(scratch, sizeof(scratch), "%d", sp_pipe_status_n); return dupstr(scratch); }
         if (!strncmp(expr, "PIPESTATUS[", 11)) {
             const char *pi = expr + 11;
@@ -1707,7 +1732,17 @@ static int test2_slice(char **v, int n)
         if (!strcmp(op, "!=")) return (nmatch ? sp_glob_match_ci(v[2], v[0]) : glob_match(v[2], v[0])) ? 1 : 0;
         if (!strcmp(op, "<")) return strcmp(v[0], v[2]) < 0 ? 0 : 1;
         if (!strcmp(op, ">")) return strcmp(v[0], v[2]) > 0 ? 0 : 1;
-        if (!strcmp(op, "=~")) { SeRegex *re = se_regex_compile(v[2], (sp_shopt_opts >> 15) & 1, NULL, 0); int ms = 0, ml = 0; int ok = re && se_regex_search(re, v[0], (int)strlen(v[0]), &ms, &ml); if (re) se_regex_free(re); return !ok; }
+        if (!strcmp(op, "=~")) {
+            SeRegex *re = se_regex_compile(v[2], (sp_shopt_opts >> 15) & 1, NULL, 0);
+            int ms = 0, ml = 0, ok = 0;
+            if (re) {
+                int caps[2 * SE_REGEX_MAX_GROUPS]; for (int ci = 0; ci < 2 * SE_REGEX_MAX_GROUPS; ci++) caps[ci] = -1;
+                ok = se_regex_search_groups(re, v[0], (int)strlen(v[0]), &ms, &ml, caps, 2 * SE_REGEX_MAX_GROUPS);
+                if (ok) sp_rematch_set(v[0], caps, se_regex_group_count(re)); else sp_rematch_clear();
+                se_regex_free(re);
+            } else sp_rematch_clear();
+            return !ok;
+        }
         if (!strcmp(op, "-eq") || !strcmp(op, "-ne") || !strcmp(op, "-lt") || !strcmp(op, "-le") || !strcmp(op, "-gt") || !strcmp(op, "-ge")) { int r = do_test(v, 3); return r; }
         if (!strcmp(v[0], "-f") || !strcmp(v[0], "-d") || !strcmp(v[0], "-e") || !strcmp(v[0], "-s") || !strcmp(v[0], "-r") || !strcmp(v[0], "-w") || !strcmp(v[0], "-x") || !strcmp(v[0], "-z") || !strcmp(v[0], "-n")) return do_test(v, 2);
     }

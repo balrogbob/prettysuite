@@ -96,6 +96,11 @@ SeRegex *se_regex_compile(const char *pattern, int icase, char *err, size_t errc
 void se_regex_free(SeRegex *re);
 int se_regex_search(const SeRegex *re, const char *text, int len,
                     int *match_start, int *match_len);
+#define SE_REGEX_MAX_GROUPS 16
+int se_regex_search_groups(const SeRegex *re, const char *text, int len,
+                           int *match_start, int *match_len,
+                           int *caps, int capslots);
+int se_regex_group_count(const SeRegex *re);
 
 /* Helpers. */
 int se_parse_size_range(const char *text, int *has_min, unsigned long long *min,
