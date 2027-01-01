@@ -38,6 +38,7 @@ static int sp_last_subst_status = -1;
 static int sp_no_split = 0;
 static int g_null_wr = -2;
 static char *g_self_path = NULL;
+static int sp_in_ps4_expand = 0;
 static unsigned long long sp_shopt_opts = (1ULL << 8) | (1ULL << 9) | (1ULL << 11) | (1ULL << 14) | (1ULL << 16) | (1ULL << 17) | (1ULL << 18) | (1ULL << 19) | (1ULL << 20) | (1ULL << 21) | (1ULL << 22) | (1ULL << 23) | (1ULL << 24);
 static const char *sp_shopt_names[] = { "extglob", "nullglob", "dotglob", "globstar", "failglob", "nocaseglob", "expand_aliases", "lastpipe", "checkwinsize", "cmdhist", "histappend", "sourcepath", "xpg_echo", "alias_expand", "progcomp", "nocasematch", "complete_fullquote", "extquote", "force_fignore", "globasciiranges", "globskipdots", "hostcomplete", "interactive_comments", "patsub_replacement", "promptvars", "array_expand_once", "assoc_expand_once", "autocd", "bash_source_fullpath", "cdable_vars", "cdspell", "checkhash", "checkjobs", "compat31", "compat32", "compat40", "compat41", "compat42", "compat43", "compat44", "direxpand", "dirspell", "execfail", "extdebug", "gnu_errfmt", "histreedit", "histverify", "huponexit", "inherit_errexit", "lithist", "localvar_inherit", "localvar_unset", "login_shell", "mailwarn", "no_empty_cmd_completion", "noexpand_translation", "progcomp_alias", "restricted_shell", "shift_verbose", "varredir_close", NULL };
 static int sp_pipe_status[64] = { 0 }; static int sp_pipe_status_n = 1;
@@ -3213,6 +3214,12 @@ void eval_script(const char *src, const char *name, char *err, size_t ec)
     sh.root = root; sh.status = eval_cmd(root); if (sh.exit_req) sh.status = sh.exit_code;
 }
 
+static void sp_trace_prefix(void)
+{
+    const char *ps4 = var_get("PS4"); if (!ps4) ps4 = "+ ";
+    sp_in_ps4_expand = 1; char *px = sp_trans_P(ps4); sp_in_ps4_expand = 0;
+    fputs(px ? px : "", stderr); free(px);
+}
 static int eval_simple(Cmd *c)
 {
     sp_line = c->line;
@@ -3271,6 +3278,9 @@ static int eval_simple(Cmd *c)
         free(words[0]); free(words); words = NULL; nw_exp = 0;
     }
     if (nw_exp == 0) {
+        if (sh.opt_x && !sp_in_ps4_expand) {
+            for (int ai = 0; ai < first_cmd; ai++) { char *aw = expand_one(c->words[ai].raw); sp_trace_prefix(); fputs(aw ? aw : "", stderr); fputc('\n', stderr); free(aw); }
+        }
         int sr = sp_last_subst_status; free(words); words = NULL;
         if (c->redirs) {
             fflush(stdout); fflush(stderr); int rsave[3];
@@ -3329,6 +3339,12 @@ static int eval_simple(Cmd *c)
             return rc;
         }
     }
+    if (sh.opt_x && !sp_in_ps4_expand) {
+        for (int ai = 0; ai < first_cmd; ai++) { char *aw = expand_one(c->words[ai].raw); sp_trace_prefix(); fputs(aw ? aw : "", stderr); fputc('\n', stderr); free(aw); }
+        sp_trace_prefix();
+        for (int ti = 0; ti < nw_exp; ti++) { if (ti) fputc(' ', stderr); fputs(words[ti], stderr); }
+        fputc('\n', stderr);
+    }
     /* functions */
     if (!skip_func) for (Func *fn = sh.funcs; fn; fn = fn->next) if (!strcmp(fn->name, argv0)) {
         char **oldargs = sh.args; int oldn = sh.nargs; char *old0 = sh.arg0;
@@ -3376,7 +3392,6 @@ static int eval_simple(Cmd *c)
         sp_err_trap_ran = 0;
         sh.args = oldargs; sh.nargs = oldn; sh.arg0 = old0; free(words); return rc;
     }
-    if (sh.opt_x) { fprintf(stderr, "+"); for (int i = 0; i < nw_exp; i++) fprintf(stderr, " %s", words[i]); fputc('\n', stderr); }
     if (is_builtin(argv0)) {
         int save[3] = { -1, -1, -1 };
         if (c->redirs) { fflush(stdout); fflush(stderr); for (int k = 0; k < 3; k++) save[k] = dup(k); if (apply_redirs(c->redirs) != 0) { sp_err(c->line, "redirection failed: %s", strerror(errno)); for (int k = 0; k < 3; k++) if (save[k] >= 0) { dup2(save[k], k); close(save[k]); } for (int i = 0; i < nw_exp; i++) free(words[i]); free(words); return 1; } }
@@ -3688,6 +3703,14 @@ static int native_spawn_pipeline(Cmd *c, int *handled)
                 if (sh.exit_req) { free(body); sp_pipe_free(ss, i + 1); *handled = 1; return sh.exit_code; }
                 rd->path = body ? body : dupstr("");
             }
+        }
+    }
+    if (sh.opt_x && !sp_in_ps4_expand) {
+        for (int ti = 0; ti < ns; ti++) {
+            for (int pk = 0; pk < ss[ti].npref; pk++) { sp_trace_prefix(); fputs(ss[ti].pnames[pk], stderr); fputc('=', stderr); fputs(ss[ti].pvals[pk], stderr); fputc('\n', stderr); }
+            sp_trace_prefix();
+            for (int ak = 0; ak < ss[ti].nstrings; ak++) { if (ak) fputc(' ', stderr); fputs(ss[ti].argv[ak], stderr); }
+            fputc('\n', stderr);
         }
     }
     char *pb = prettybox_path();
