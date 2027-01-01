@@ -950,7 +950,25 @@ static int builtin(char **v, int n, Cmd *node)
         if (newargs) { for (int k = 0; k < n - 2; k++) free(newargs[k]); free(newargs); }
         sh.arg0 = sa0; sh.args = sargs; sh.nargs = snargs; pc_buf_free(&sb); return src_rc;
     }
-    if (!strcmp(c, "command")) { if (n >= 2 && (!strcmp(v[1], "-v") || !strcmp(v[1], "-V"))) { int verbose = !strcmp(v[1], "-V"); for (int i = 2; i < n; i++) { char b[1200]; if (is_builtin(v[i])) { if (verbose) printf("%s is a shell builtin\n", v[i]); else printf("%s\n", v[i]); } else if (which_file(v[i], b, sizeof(b))) { if (verbose) printf("%s is %s\n", v[i], b); else printf("%s\n", b); } else if (is_applet(v[i]) && prettybox_path()) { if (verbose) printf("%s is a prettybox applet\n", v[i]); else printf("%s\n", v[i]); } else { if (verbose) printf("%s: not found\n", v[i]); return 1; } } return 0; } return 0; }
+    if (!strcmp(c, "command")) {
+        int verbose = 0, lookup = 0, i = 1;
+        while (i < n && v[i][0] == '-' && v[i][1]) {
+            if (!strcmp(v[i], "--")) { i++; break; }
+            if (!strcmp(v[i], "-p")) { i++; continue; }
+            if (!strcmp(v[i], "-v")) { lookup = 1; verbose = 0; i++; continue; }
+            if (!strcmp(v[i], "-V")) { lookup = 1; verbose = 1; i++; continue; }
+            sp_err(node->line, "command: %s: invalid option", v[i]); return 2;
+        }
+        if (!lookup) return 0;
+        for (; i < n; i++) {
+            char b[1200];
+            if (is_builtin(v[i])) { if (verbose) printf("%s is a shell builtin\n", v[i]); else printf("%s\n", v[i]); }
+            else if (which_file(v[i], b, sizeof(b))) { if (verbose) printf("%s is %s\n", v[i], b); else printf("%s\n", b); }
+            else if (is_applet(v[i]) && prettybox_path()) { if (verbose) printf("%s is a prettybox applet\n", v[i]); else printf("%s\n", v[i]); }
+            else { if (verbose) printf("%s: not found\n", v[i]); return 1; }
+        }
+        return 0;
+    }
     if (!strcmp(c, "type")) { int start = 1; while (start < n && v[start][0] == '-') start++; for (int i = start; i < n; i++) { char b[1200]; if (is_builtin(v[i])) printf("%s is a shell builtin\n", v[i]); else if (which_file(v[i], b, sizeof(b))) printf("%s is %s\n", v[i], b); else if (is_applet(v[i]) && prettybox_path()) printf("%s is a prettybox applet\n", v[i]); else { printf("%s: not found\n", v[i]); rc = 1; } } return rc; }
     if (!strcmp(c, "trap")) { if (n >= 2 && !strcmp(v[n - 1], "EXIT")) { free(sh.trap_exit); sh.trap_exit = NULL; if (n >= 3 && strcmp(v[1], "-")) sh.trap_exit = dupstr(v[1]); return 0; } if (n >= 2) { sp_err(node->line, "trap: only EXIT traps are supported"); return 2; } return 0; }
     if (!strcmp(c, "break") || !strcmp(c, "continue")) { if (sh.loop_depth > 0) { if (!strcmp(c, "break")) sh.brk = 1; else sh.cont = 1; } else { sp_err(node->line, "%s: only meaningful in a loop", c); return 1; } return 0; }
@@ -1077,8 +1095,23 @@ static int eval_simple(Cmd *c)
     }
     if (nw_exp == 0) { int sr = sp_last_subst_status; free(words); if (sr >= 0) { sh.status = sr; return sr; } return 0; }
     argv0 = words[0];
+    int skip_func = 0;
+    if (!strcmp(argv0, "command") && nw_exp >= 2) {
+        int ci = 1, clookup = 0, cinvalid = 0;
+        while (ci < nw_exp && words[ci][0] == '-' && words[ci][1]) {
+            if (!strcmp(words[ci], "--")) { ci++; break; }
+            if (!strcmp(words[ci], "-p")) { ci++; continue; }
+            if (!strcmp(words[ci], "-v") || !strcmp(words[ci], "-V")) { clookup = 1; break; }
+            cinvalid = 1; break;
+        }
+        if (!clookup && !cinvalid && ci < nw_exp && ci >= 1) {
+            for (int k = 0; k < ci; k++) free(words[k]);
+            for (int k = ci; k < nw_exp; k++) words[k - ci] = words[k];
+            nw_exp -= ci; argv0 = words[0]; skip_func = 1;
+        }
+    }
     /* functions */
-    for (Func *fn = sh.funcs; fn; fn = fn->next) if (!strcmp(fn->name, argv0)) {
+    if (!skip_func) for (Func *fn = sh.funcs; fn; fn = fn->next) if (!strcmp(fn->name, argv0)) {
         char **oldargs = sh.args; int oldn = sh.nargs; char *old0 = sh.arg0;
         sh.args = words + 1; sh.nargs = nw_exp - 1; sh.arg0 = argv0; sh.func_depth++;
         Local *marker = sh.locals;
