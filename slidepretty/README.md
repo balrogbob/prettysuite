@@ -1,6 +1,6 @@
 # slidepretty
 
-**A small Markdown-slide presentation editor, 16:9 presenter and standalone HTML deck exporter.** It is part of [prettysuite](../README.md): pure C11 on the shared `prettyui`/`prettycore` stack, reusable mdpretty Markdown parsing/layout and docpretty's original Markdown-to-HTML converter. No presentation/office suite, GUI toolkit, Markdown library or HTML library is linked.
+**A small Markdown-slide presentation editor, 16:9 presenter and HTML/PowerPoint exporter.** It is part of [prettysuite](../README.md): pure C11 on the shared `prettyui`/`prettycore` stack, reusable mdpretty Markdown parsing/layout, docpretty's original Markdown-to-HTML converter and shrinkpretty's reusable in-memory ZIP/DEFLATE writer for `.pptx` packaging. No presentation/office suite, GUI toolkit, Markdown library, HTML library or ZIP library is linked.
 
 ![slidepretty editing a sample deck: slide list, 16:9 slide canvas, current-slide Markdown source and Inspector](docs/screenshot-slidepretty.png)
 
@@ -18,6 +18,7 @@
 - **Current-slide Markdown editor.** Reuses docpretty's document engine for the slide source: UTF-8-aware editing, line numbers, cursor, horizontal follow, mouse click/drag selection, Shift+arrow/Home/End selection, Ctrl+A, clipboard cut/copy/paste, Tab = two spaces, Enter, Backspace/Delete, Ctrl+Home/End, Ctrl+Left/Right word movement, PageUp/PageDown, and coalesced snapshot undo/redo (Ctrl+Z; Ctrl+Y / Ctrl+Shift+Z) for the current slide. Changing slides syncs the editor back into the deck; undo history is per slide and resets on a slide switch.
 - **Presentation mode.** F5 toggles; the slide is fitted to 16:9 in the content area. Navigation: Right/Down/Space/PageDown next, Left/Up/PageUp previous, Home/End first/last, Esc exits. Clicking the left or right half of the slide navigates; wheel over the presentation also navigates. Save/Open/Export/Quit shortcuts still work. PUI chrome remains; the exported HTML deck provides browser fullscreen.
 - **Standalone HTML export.** **Export** / Ctrl+E prompts for an output path (`.html` next to the current deck, or `slides.html`) and writes one 16:9 `<section>` per slide using docpretty's Markdown-to-HTML fragments. The page includes all CSS inline, an arrow/space/PageUp/PageDown/Home/End keyboard handler, prev/next buttons, a slide counter, a **Fullscreen** button/F key, a fit-to-viewport transform, and print styles that show every slide. Headless `--html FILE` prints the same deck to stdout.
+- **PowerPoint `.pptx` export (v2).** In the Export prompt, a path ending in `.pptx` (or headless `--pptx FILE`) writes a real Office Open XML PresentationML package via shrinkpretty's `archive_zip_pack`: `[Content_Types].xml`, root/document relationships, `ppt/presentation.xml` with 16:9 `sldSz` (12192000×6858000) and slide-id list, `ppt/theme/theme1.xml`, slide master, blank slide layout, per-slide `slideN.xml` + rels, core/app properties and a deterministic manifest. Each slide becomes two text boxes: a **Title** box (first-line title from the deck, large bold Georgia, 32/28/24pt by length) and a **Content** box (remaining Markdown blocks; first heading/paragraph used as title is omitted). Body content maps to DrawingML paragraphs/runs: headings (26/24/22/20pt bold), paragraphs, bold/italic/strike/inline-code runs (Consolas for code), link text + URL suffix in accent color/underline, nested bullet/ordered/task list markers with indentation and checked/unchecked boxes, italic blockquotes with a quote glyph, shaded code blocks as per-line Consolas 14pt paragraphs, horizontal-rule glyph lines, and table rows as pipe-separated bold-header text lines. Images export as italic `[image: alt]` placeholders (not embedded). XML text/attributes are escaped (Unicode and `<>&` round-trip); ZIP content is deterministic byte-for-byte. `deck_export_pptx` exposes the writer; the package opens in PowerPoint-compatible readers (verified with python-pptx). Import of existing `.pptx` decks remains backlog.
 - **Files and guards.** Open via the shared file picker (`.md`, `.markdown`, `.txt`, `.slides`; starts next to the current deck); Save with Ctrl+S (prompt for a path when untitled); Save As via Ctrl+Shift+S prompt; New Ctrl+N; Export Ctrl+E. Writes use `pc_write_file_atomic`. Open/Close/Quit/New while dirty confirm with a "Discard" danger action; cancelling keeps the deck. Read/write/export failures show in the status bar; an unreadable initial input leaves an empty Untitled deck with the error status.
 - **Inspector and shared shell.** Topbar **Open**, **Save** (primary), **Export**; brand `sp`, chip `sl`, theme toggle F2/Ctrl+T. Inspector shows deck path/state/counts, current slide title/word/byte counts, fit/overflow state, editing vs presentation mode, theme and shortcut + deck-format reference. The editor pane header shows line count; the canvas header shows `slide / total` (plus `overflow` when clipping).
 
@@ -58,6 +59,7 @@ cd prettysuite/slidepretty
 ```text
 slidepretty [options] [FILE]      GUI; FILE is an optional Markdown-slide deck
 slidepretty --html FILE           headless Markdown-slide deck -> complete HTML on stdout
+slidepretty --pptx FILE           headless Markdown-slide deck -> binary .pptx on stdout
 ```
 
 | Option | Meaning |
@@ -66,10 +68,11 @@ slidepretty --html FILE           headless Markdown-slide deck -> complete HTML 
 | `--theme light\|dark` | GUI theme (default light) |
 | `--width N`, `--height N` | window/render size (default 1280×860, minimum 1024×700) |
 | `--render OUT.png` | render the current GUI/presentation state offscreen and exit |
-| `--html FILE` | headless: read FILE (max 2 MiB), print presentation HTML; cannot be combined with an input file, `--render` or `--present` |
+| `--html FILE` | headless: read FILE (max 2 MiB), print presentation HTML; cannot be combined with an input file, `--render`, `--present` or `--pptx` |
+| `--pptx FILE` | headless: read FILE (max 2 MiB), print a binary PowerPoint `.pptx` PresentationML package to stdout; same conflicts as `--html` |
 | `--version`, `--help` | version / usage, deck format, shortcuts and v1 limits |
 
-`--option=value` is accepted for value options. Usage errors (unknown options, missing values, bad theme, out-of-range size, multiple inputs, `--html` with input/`--render`/`--present`) exit 2; headless read/split/export errors exit 1. GUI read failures are shown in the status bar and still allow interaction/rendering; `--render` returns 0 unless the PNG cannot be written.
+`--option=value` is accepted for value options. Usage errors (unknown options, missing values, bad theme, out-of-range size, multiple inputs, `--html`/`--pptx` with input/`--render`/`--present`/each other) exit 2; headless read/split/export errors exit 1. GUI read failures are shown in the status bar and still allow interaction/rendering; `--render` returns 0 unless the PNG cannot be written.
 
 ### Deck format and behavior
 
@@ -77,7 +80,7 @@ slidepretty --html FILE           headless Markdown-slide deck -> complete HTML 
 - **Slide content:** Markdown handled by mdpretty's parser/layout: ATX headings, paragraphs, soft/hard breaks, emphasis/strong/strike, inline/fenced/indented code, quotes, bullet/ordered/task lists, tables with alignment, links/autolinks, images, horizontal rules and optional front-matter metadata. Relative image paths resolve from the deck file's directory in preview and stay relative in exported HTML (relative to wherever the HTML is opened).
 - **Save format:** slides are joined with a `---` line; a newline is ensured before separators and after non-empty slides lacking one. Opening a deck normalizes CRLF in lines and uses that joined text as the saved baseline; saving writes the canonical joined text atomically.
 - **Titles:** only used for the slide list/Inspector; they do not change slide content. The first non-empty line is used; marker stripping is deliberately simple (no full Markdown inline renderer).
-- **Not in this v1:** `.pptx` import/export, direct slide-object manipulation/dragging, arbitrary shapes beyond the built-in accent decorations, transition/animation authoring, speaker notes, slide templates/themes beyond the app light/dark theme, per-slide undo history across slide switches, deck-level undo for add/delete/move, and OS-level borderless fullscreen inside the GUI (use the exported HTML deck's fullscreen, or F5's content-area presentation). These remain roadmap items.
+- **Not in this v1/v2-export:** `.pptx` import (PPTX export is implemented as title/content text slides with the Markdown formatting subset above; tables become pipe-text rows and images become alt-text placeholders, not embedded pictures), direct slide-object manipulation/dragging, arbitrary shapes beyond the built-in accent decorations, transition/animation authoring, speaker notes, slide templates/themes beyond the app light/dark theme, per-slide undo history across slide switches, deck-level undo for add/delete/move, and OS-level borderless fullscreen inside the GUI (use the exported HTML deck's fullscreen, or F5's content-area presentation). These remain roadmap items.
 
 ## Layout and building
 
@@ -85,12 +88,15 @@ slidepretty --html FILE           headless Markdown-slide deck -> complete HTML 
 slidepretty/
 ├── src/
 │   ├── deck.h/.c    Markdown-slide splitter/joiner, slide array with add/
-│   │                delete/move/set, title extraction, standalone HTML/CSS/
-│   │                JS presentation export using docpretty fragments
+│   │                delete/move/set, title extraction, HTML/CSS/JS
+│   │                presentation export using docpretty fragments
+│   ├── pptx.c       Markdown AST -> PresentationML .pptx package (theme,
+│   │                master/layout, per-slide Title/Content text boxes + runs,
+│   │                ZIP via shrinkpretty archive_zip_pack)
 │   ├── app.h/.c     state, layout, PUI callbacks, slide list/operations,
 │   │                current-slide Doc editor, presentation navigation,
 │   │                slide add/delete/move, file open/save/save-as/export,
-│   │                dirty guards, headless --html and GUI CLI
+│   │                dirty guards, headless --html/--pptx and GUI CLI
 │   └── draw.c       slide sidebar + Add/Delete/Up/Down buttons, 16:9 slide
 │                    canvas (mdpretty display-list ops + accent shapes),
 │                    current-slide editor, Inspector, presentation view
@@ -100,7 +106,7 @@ slidepretty/
 ├── README.md, NOTICE, LICENSE
 ```
 
-The native build compiles 12 sources: `deck`, `app`, `draw`, docpretty's `doc`, mdpretty's `md`/`layout`, `pc`, and the five shared prettyui units (`font`, `gfx`, `x11`, `pui`, `pui_modal`). `layout.c` supplies stb_image for preview images; no other third-party code is added. `build.sh` links the same units for Linux and can invoke `build.ps1` through PowerShell when no native `andoc` is on PATH.
+The native build compiles 15 sources: `deck`, `pptx`, `app`, `draw`, docpretty's `doc`, mdpretty's `md`/`layout`, shrinkpretty's `archive`/`deflate`, `pc`, and the five shared prettyui units (`font`, `gfx`, `x11`, `pui`, `pui_modal`). `layout.c` supplies stb_image for preview images; `pui.c` supplies stb_image_write; `pptx.c` is slidepretty's original PresentationML writer reusing shrinkpretty's Apache-2.0 ZIP/DEFLATE code. `build.sh` links the same units for Linux and can invoke `build.ps1` through PowerShell when no native `andoc` is on PATH.
 
 ### Verification performed
 
@@ -112,10 +118,14 @@ Test sources live outside the repo in the suite's `paint-test/` scratch director
 | Engine under ASan/UBSan + LeakSanitizer | 51 | Pass, no findings/leaks |
 | Native Windows engine harness (AndoC, same deck test) | 51 | Pass |
 | Synthetic X11 GUI flow on WSLg (initial copy; sidebar click slide 3/1; Ctrl+PageDown; F5 presentation Right then exit; Ctrl+Up reorder + Ctrl+S verified on disk; Ctrl+Enter add slide with dirty `*`, save and file check; Ctrl+Shift+D delete and file check; Ctrl+E HTML export to derived path with section count; Ctrl+Shift+S prompt cancel; Ctrl+O picker cancel; Ctrl+N dirty guard cancel; save after cancel; Ctrl+Q) | 15 | Pass on dev gcc, built Linux ELF and ASan/UBSan |
-| Native CLI/render/window suite (version/help; headless --html 4-slide sample including title/heading/image/counter/script; missing file exit 1; usage/conflict/exit-2 cases; edit/presentation/dark/minimum/empty/missing-input/image-slide/README renders; edit and presentation window launches) | 24 | Pass |
+| Native CLI/render/window suite (version/help; headless --html 4-slide sample including title/heading/image/counter/script; missing file exit 1; usage/conflict/exit-2 cases; edit/presentation/dark/minimum/empty/missing-input/image-slide/README renders; edit and presentation window launches) | 24 | Pass (re-run after PPTX build) |
+| PPTX export suite on Linux ELF (custom 4-slide deck: ZIP magic/CRC/20 parts, every XML/rels well-formed, content types for presentation/master/layout/theme/each slide, rels targets, presentation 16:9 size and slide ids, core/app props, deterministic bytes; slide1 title/content split, Unicode, bold/italic/strike/Consolas/link-color runs; slide2 bullet/nested/task/ordered markers; slide3 quote/code/table lines and Consolas 14pt/shading-free code runs; slide4 XML-special title escape/round-trip; empty deck one valid slide; missing input/exit codes/conflicts/help; HTML regression) | 60 | Pass |
+| PPTX exporter under gcc ASan/UBSan (custom deck; generated ZIP CRC and all XML parts re-parsed) | 1 run | Pass, no sanitizer findings |
+| Native Windows PPTX suite using python-pptx (copied `slidepretty.exe --pptx`: binary stdout, ZIP CRC, byte-identical to Linux ELF output; python-pptx opens 4 slides at 12192000×6858000, Title+Content shapes each slide, core title/author, titles including `<>&`, bold/italic/Consolas runs and link URL text, Unicode, bullet/nested/task/ordered markers, quote/code/table text, deterministic output, empty deck one slide, missing/missing-value/extra/conflict exit codes, help, HTML regression) | 23 | Pass |
+| Native GUI `--render` regression (markdown/image slides through native CLI suite) | 24-suite | Pass (see native CLI row) |
 
-The deck engine test also verifies docpretty's reusable `doc_markdown_to_html_fragment` (without HTML wrapper). The GUI driver reads the actual X11 clipboard and verifies saved Markdown and exported HTML on disk; renders are pixel-readable in `docs/`. Sizes: native `slidepretty.exe` about 1.40 MB, Linux ELF about 786 KB (includes mdpretty's parser/layout and docpretty's converter).
+The deck engine test also verifies docpretty's reusable `doc_markdown_to_html_fragment` (without HTML wrapper). The GUI driver reads the actual X11 clipboard and verifies saved Markdown and exported HTML on disk; renders are pixel-readable in `docs/`. Sizes with the current PPTX-export build: native `slidepretty.exe` 1,624,064 bytes (~1.62 MB), Linux ELF 799,632 bytes (~800 KB) — includes mdpretty's parser/layout, docpretty's converter, shrinkpretty's ZIP/DEFLATE writer and the PresentationML exporter.
 
 ### License
 
-Original slidepretty code is Apache-2.0 (see [`LICENSE`](LICENSE)); it reuses mdpretty's and docpretty's Apache-2.0 code. See [`NOTICE`](NOTICE) for stb attribution and reused-engine notes.
+Original slidepretty code is Apache-2.0 (see [`LICENSE`](LICENSE)); it reuses mdpretty's, docpretty's and shrinkpretty's Apache-2.0 code. See [`NOTICE`](NOTICE) for stb attribution and reused-engine notes.

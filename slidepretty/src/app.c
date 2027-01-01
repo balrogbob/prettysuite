@@ -440,21 +440,31 @@ static void prompt_cb(PuiApp *ui, const char *text)
         }
         char full[SLIDE_PATH_MAX], err[256] = "";
         resolve_path(text, full, sizeof(full));
-        char *html = NULL;
-        size_t hlen = 0;
+        int as_pptx = pc_ci_ends_with(full, ".pptx");
+        unsigned char *bytes = NULL;
+        size_t olen = 0;
         const char *hint = a->path[0] ? pc_basename(a->path) : "Slides";
-        if (deck_export_html(&a->deck, hint, &html, &hlen, err, sizeof(err)) != 0) {
-            app_error(a, ui, "Export failed: %s", err[0] ? err : "cannot build HTML");
-            return;
+        if (as_pptx) {
+            if (deck_export_pptx(&a->deck, hint, &bytes, &olen, err, sizeof(err)) != 0) {
+                app_error(a, ui, "Export failed: %s", err[0] ? err : "cannot build PPTX");
+                return;
+            }
+        } else {
+            char *html = NULL;
+            if (deck_export_html(&a->deck, hint, &html, &olen, err, sizeof(err)) != 0) {
+                app_error(a, ui, "Export failed: %s", err[0] ? err : "cannot build HTML");
+                return;
+            }
+            bytes = (unsigned char *)html;
         }
-        int rc = pc_write_file_atomic(full, html, hlen, err, sizeof(err));
-        free(html);
+        int rc = pc_write_file_atomic(full, bytes, olen, err, sizeof(err));
+        free(bytes);
         if (rc != 0) {
             app_error(a, ui, "Export failed: %s", err[0] ? err : "write failed");
             return;
         }
-        slide_status(ui, 3.0, "Exported presentation HTML to %s \xC2\xB7 %zu bytes", pc_basename(full),
-                     hlen);
+        slide_status(ui, 3.0, "Exported presentation %s to %s \xC2\xB7 %zu bytes", as_pptx ? "PPTX" : "HTML",
+                     pc_basename(full), olen);
     }
 }
 
@@ -492,8 +502,8 @@ static void export_prompt(SlideApp *a, PuiApp *ui)
         snprintf(hint, sizeof(hint), "slides.html");
     }
     a->prompt_mode = SLIDE_PROMPT_EXPORT;
-    pui_prompt_open(ui, "Export presentation HTML", hint,
-                    "HTML output path (absolute or relative to the current directory)", prompt_cb);
+    pui_prompt_open(ui, "Export presentation HTML or PPTX", hint,
+                    "Output path: .html for a web deck or .pptx for PowerPoint (absolute or relative)", prompt_cb);
 }
 
 static void reset_to_new(SlideApp *a, PuiApp *ui)
@@ -1108,11 +1118,12 @@ static void cb_draw(PuiApp *ui)
 
 static void print_help(void)
 {
-    puts("slidepretty 1.0 - Markdown-slide presentation editor, presenter and HTML export");
+    puts("slidepretty 1.0 - Markdown-slide presentation editor, presenter and HTML/PowerPoint export");
     puts("");
     puts("Usage:");
     puts("  slidepretty [options] [FILE]     open the GUI (FILE optional Markdown-slide deck)");
     puts("  slidepretty --html FILE          write a standalone presentation HTML deck to stdout");
+    puts("  slidepretty --pptx FILE          write a PowerPoint .pptx package to stdout (binary)");
     puts("  slidepretty --version | --help");
     puts("");
     puts("Options:");
@@ -1121,6 +1132,7 @@ static void print_help(void)
     puts("  --width N --height N   window/render size (default 1280x860, minimum 1024x700)");
     puts("  --render OUT.png       render the current state offscreen and exit");
     puts("  --html FILE            headless: read FILE (max 2 MiB) and print presentation HTML");
+    puts("  --pptx FILE            headless: read FILE (max 2 MiB) and print a .pptx PowerPoint package");
     puts("  --version              print version");
     puts("  --help                 print this help");
     puts("");
@@ -1136,11 +1148,12 @@ static void print_help(void)
     puts("  slide; Ctrl+Up/Down moves the current slide earlier/later. The source editor");
     puts("  supports selection/mouse drag, Ctrl+C/X/V, Ctrl+Z/Y undo/redo (current slide),");
     puts("  Ctrl+A, Home/End, word movement and Tab=2 spaces.");
-    puts("  Ctrl+O open; Ctrl+S save; Ctrl+Shift+S save as; Ctrl+E export HTML; Ctrl+N new;");
-    puts("  Ctrl+Q quit. Unsaved decks prompt before close/open/new.");
+    puts("  Ctrl+O open; Ctrl+S save; Ctrl+Shift+S save as; Ctrl+E export HTML or PPTX;");
+    puts("  Ctrl+N new; Ctrl+Q quit. Unsaved decks prompt before close/open/new.");
     puts("");
-    puts("Limits (v1): 2 MiB deck, 500 slides, no .pptx import/export, shapes beyond the");
-    puts("  built-in accent decorations, per-slide edit undo across slide switches,");
+    puts("Limits (v1): 2 MiB deck, 500 slides, no .pptx import yet (PPTX export is");
+    puts("  supported as a package of 16:9 title/content text slides), no shapes beyond");
+    puts("  the built-in accent decorations, per-slide edit undo across slide switches,");
     puts("  transition/animation editor, speaker notes or object dragging. The exported");
     puts("  HTML has arrow-key navigation and fullscreen support.");
     puts("");
@@ -1159,6 +1172,7 @@ static int parse_dim(const char *s, int lo, int hi, int *out)
 int main(int argc, char **argv)
 {
     const char *html_in = NULL;
+    const char *pptx_in = NULL;
     const char *input = NULL;
     const char *render_out = NULL;
     const char *theme = "light";
@@ -1180,6 +1194,9 @@ int main(int argc, char **argv)
         if (!strcmp(arg, "--html")) {
             if (!val) { if (++i >= argc) { fprintf(stderr, "slidepretty: --html needs a file\n"); return 2; } val = argv[i]; }
             html_in = val;
+        } else if (!strcmp(arg, "--pptx")) {
+            if (!val) { if (++i >= argc) { fprintf(stderr, "slidepretty: --pptx needs a file\n"); return 2; } val = argv[i]; }
+            pptx_in = val;
         } else if (!strcmp(arg, "--theme")) {
             if (!val) { if (++i >= argc) { fprintf(stderr, "slidepretty: --theme needs a value\n"); return 2; } val = argv[i]; }
             theme = val;
@@ -1204,9 +1221,39 @@ int main(int argc, char **argv)
         fprintf(stderr, "slidepretty: theme must be light or dark\n");
         return 2;
     }
-    if (html_in && (input || render_out || start_present)) {
-        fprintf(stderr, "slidepretty: --html cannot be combined with an input file, --render or --present\n");
+    if ((html_in || pptx_in) && (input || render_out || start_present || (html_in && pptx_in))) {
+        fprintf(stderr, "slidepretty: --html/--pptx cannot be combined with each other, an input file, --render or --present\n");
         return 2;
+    }
+    if (pptx_in) {
+        char err[256] = "";
+        size_t len = 0;
+        char *text = pc_read_text(pptx_in, DOC_MAX_FILE, &len, err, sizeof(err));
+        if (!text) {
+            fprintf(stderr, "slidepretty: cannot read %s: %s\n", pptx_in, err[0] ? err : "read failed");
+            return 1;
+        }
+        for (size_t i = 0; i < len; i++) if (text[i] == '\0') text[i] = ' ';
+        Deck deck;
+        deck_init(&deck);
+        if (deck_split(&deck, text, len) != 0) {
+            fprintf(stderr, "slidepretty: cannot split %s into slides\n", pptx_in);
+            free(text); deck_free(&deck); return 1;
+        }
+        free(text);
+        unsigned char *bytes = NULL;
+        size_t blen = 0;
+        if (deck_export_pptx(&deck, pc_basename(pptx_in), &bytes, &blen, err, sizeof(err)) != 0) {
+            fprintf(stderr, "slidepretty: export failed: %s\n", err[0] ? err : "unknown error");
+            deck_free(&deck); return 1;
+        }
+        size_t wrote = fwrite(bytes, 1, blen, stdout);
+        free(bytes); deck_free(&deck);
+        if (wrote != blen) {
+            fprintf(stderr, "slidepretty: write error on standard output\n");
+            return 1;
+        }
+        return 0;
     }
     if (html_in) {
         char err[256] = "";

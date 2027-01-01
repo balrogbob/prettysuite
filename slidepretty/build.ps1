@@ -31,6 +31,7 @@ $sharedThirdParty = Join-Path $sharedRoot 'third_party'
 $pcSrc = Join-Path $root '..\shared\prettycore\src'
 $mdSrc = Join-Path $root '..\mdpretty\src'
 $docSrc = Join-Path $root '..\docpretty\src'
+$shrinkSrc = Join-Path $root '..\shrinkpretty\src'
 $sharedUnits = @('font', 'gfx', 'x11', 'pui', 'pui_modal')
 
 if (-not $Andoc) {
@@ -82,6 +83,7 @@ if ($Target -eq 'windows') {
     $sources += @($sharedUnits | ForEach-Object { Join-Path $sharedSrc "$_.c" })
     $sources += Join-Path $pcSrc 'pc.c'
     $sources += @((Join-Path $mdSrc 'md.c'), (Join-Path $mdSrc 'layout.c'), (Join-Path $docSrc 'doc.c'))
+    $sources += @((Join-Path $shrinkSrc 'archive.c'), (Join-Path $shrinkSrc 'deflate.c'))
     if ($sources.Count -eq 0) {
         Write-Host "error: no C sources found in $src" -ForegroundColor Red
         exit 1
@@ -90,7 +92,7 @@ if ($Target -eq 'windows') {
     Write-Host ("[andoc] x86_64-windows-posix -> $app.exe ({0} sources, $mode subsystem)" -f $sources.Count)
     $a = @('--target=x86_64-windows-posix', '-O2', '-std=c11')
     if (-not $Console) { $a += '-mwindows' }
-    $a += @('-I', $src, '-I', $docSrc, '-I', $mdSrc, '-I', $sharedSrc, '-I', $sharedThirdParty, '-I', $pcSrc)
+    $a += @('-I', $src, '-I', $docSrc, '-I', $mdSrc, '-I', $shrinkSrc, '-I', $sharedSrc, '-I', $sharedThirdParty, '-I', $pcSrc)
     $a += $sources
     $a += @('-o', $outExe, '-lm')
     & $Andoc @a
@@ -166,6 +168,9 @@ $units = @(
     @{ Name = 'deck'; File = (Join-Path $src 'deck.c'); From = 'src' },
     @{ Name = 'app'; File = (Join-Path $src 'app.c'); From = 'src' },
     @{ Name = 'draw'; File = (Join-Path $src 'draw.c'); From = 'src' },
+    @{ Name = 'pptx'; File = (Join-Path $src 'pptx.c'); From = 'src' },
+    @{ Name = 'archive'; File = (Join-Path $shrinkSrc 'archive.c'); From = 'shrinkpretty/src' },
+    @{ Name = 'deflate'; File = (Join-Path $shrinkSrc 'deflate.c'); From = 'shrinkpretty/src' },
     @{ Name = 'doc'; File = (Join-Path $docSrc 'doc.c'); From = 'docpretty/src' },
     @{ Name = 'md'; File = (Join-Path $mdSrc 'md.c'); From = 'mdpretty/src' },
     @{ Name = 'layout'; File = (Join-Path $mdSrc 'layout.c'); From = 'mdpretty/src' },
@@ -178,7 +183,7 @@ $objects = @()
 foreach ($u in $units) {
     $objFile = Join-Path $build "$($u.Name).o"
     Write-Host ("[andoc] {0}/{1}.c -> build/{1}.o" -f $u.From, $u.Name)
-    & $Andoc --target=x86_64-linux-gnu -O2 -std=c11 -I $src -I $docSrc -I $mdSrc -I $sharedSrc -I $sharedThirdParty -I $pcSrc "--sysroot=$Sysroot" -c $u.File -o $objFile
+    & $Andoc --target=x86_64-linux-gnu -O2 -std=c11 -I $src -I $docSrc -I $mdSrc -I $shrinkSrc -I $sharedSrc -I $sharedThirdParty -I $pcSrc "--sysroot=$Sysroot" -c $u.File -o $objFile
     if ($LASTEXITCODE -ne 0) { Write-Host "error: compile failed: $($u.Name).c" -ForegroundColor Red; exit 1 }
     $objects += $objFile
 }

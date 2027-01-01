@@ -1330,11 +1330,11 @@ Split Markdown document editor/preview, standalone HTML export and Word
   text with clear exit 3/4/5 errors for unsupported, damaged and encrypted
   inputs, and reports referenced fonts/embedded images).
 
-### slidepretty (shipped v1)
+### slidepretty (shipped v1 + v2 PPTX export)
 
-Markdown-slide presentation editor, 16:9 presenter and standalone HTML deck
-exporter. See [`slidepretty/README.md`](slidepretty/README.md). v2 items
-(`.pptx` import/export, direct object editing/arbitrary shapes,
+Markdown-slide presentation editor, 16:9 presenter and standalone HTML /
+PowerPoint `.pptx` exporter. See [`slidepretty/README.md`](slidepretty/README.md).
+v2 items (`.pptx` import, direct object editing/arbitrary shapes,
 transitions/animations, speaker notes) remain in the roadmap.
 
 - [x] Deck engine (`src/deck.h/.c`): Markdown-slide split on `---` lines
@@ -1354,9 +1354,30 @@ transitions/animations, speaker notes) remain in the roadmap.
   clicks, wheel); Ctrl+Enter add, Ctrl+Shift+D delete, Ctrl+Up/Down move,
   Ctrl+PageUp/PageDown select; Open/Save/Save As/New/Export prompts, atomic
   writes, dirty guards; Inspector.
-- [x] CLI: headless `--html FILE` (stdout, exit 1 on read/split/export error);
-  GUI optional positional FILE, `--present`, `--theme`, `--width`/`--height`,
+- [x] CLI: headless `--html FILE` and `--pptx FILE` (stdout HTML / binary
+  PresentationML, exit 1 on read/split/export error, conflicts exit 2); GUI
+  optional positional FILE, `--present`, `--theme`, `--width`/`--height`,
   `--render`, `--version`, `--help` with documented conflicts and exit codes.
+- [x] v2 PowerPoint `.pptx` export (`src/pptx.c`, `deck_export_pptx`): each
+  deck slide becomes a 16:9 PresentationML slide via shrinkpretty's
+  `archive_zip_pack` (deterministic ZIP): `[Content_Types].xml`, root rels,
+  core/app props/manifest, `ppt/presentation.xml` (16:9 12192000×6858000,
+  sldMasterId, sldId 256+N list), presentation rels (master/theme/slides),
+  original theme1.xml (colour/font/format schemes), slideMaster1.xml + rels,
+  blank slideLayout1.xml + rels, per-slide `slideN.xml` + rels. Each slide
+  has a Title text box (first-line deck title, bold Georgia, responsive
+  32/28/24pt) and Content text box (first heading/paragraph omitted when used
+  as title). Markdown body maps to styled DrawingML paragraphs/runs: headings
+  26/24/22/20pt bold; bold/italic/strike/Consolas inline-code runs; link
+  text + URL suffix in accent colour/underline; nested bullet/ordered/task
+  list markers with indentation and ☑/☐ glyphs; italic blockquotes with quote
+  glyph; per-line Consolas 14pt code blocks; horizontal-rule glyph lines;
+  tables as pipe-separated rows with bold headers; image alt-text
+  placeholders; Unicode/XML escaping; theme colours/fonts, 16:9 screen size,
+  `normAutofit` text boxes. Wired into GUI Ctrl+E when export path ends
+  `.pptx` (atomic write, status reports PPTX bytes) and headless `--pptx FILE`
+  binary stdout; `--html` remains the default derived extension and previous
+  HTML/help tests pass.
 - [x] Tests and builds: 51-check deck engine suite and 78-check docpretty
   engine recheck passing under gcc `-Wall -Wextra` and ASan/UBSan +
   LeakSanitizer; 51-check native AndoC engine harness; 15-check synthetic-WSLg
@@ -1367,12 +1388,29 @@ transitions/animations, speaker notes) remain in the roadmap.
   Ctrl+Q) passing on dev gcc, built Linux ELF and ASan/UBSan; 24-check native
   CLI/render/window suite (headless export/errors/usage; edit/presentation/
   dark/minimum/empty/missing-input/image-slide/README renders; edit and
-  presentation window launches). Native `slidepretty.exe` about 1.40 MB,
-  Linux ELF about 786 KB.
-- [ ] v2 backlog: `.pptx` import/export, direct slide-object editing and
-  arbitrary/movable shapes, templates/themes beyond app light/dark, transitions
-  and animations, speaker notes, per-slide undo across switches and deck-level
-  undo for add/delete/move, OS borderless fullscreen in the GUI.
+  presentation window launches). Round 39 PPTX export adds: 60-check Linux ELF
+  structural suite (20 ZIP parts/CRC, all XML/relationships well-formed,
+  content types, 16:9 sldSz, slide ids/rels, core/app props, deterministic
+  bytes; Title/Content split, skipped title heading, Unicode, bold/italic/
+  strike/Consolas/link-color runs, title styling; bullets/nested/tasks/
+  ordered; quote/code/table content and Consolas 14pt indented code runs;
+  XML-special title escape; empty deck one valid slide; missing/extra/conflict
+  exit codes/help; HTML regression), 1-run gcc ASan/UBSan exporter check
+  (generated package CRC/XML re-parsed, zero diagnostics), 23-check native
+  Windows suite via python-pptx (native output byte-identical to ELF; opens 4
+  slides at 12192000×6858000 with Title+Content shapes, core title/author,
+  titles including `<>&`, bold/italic/Consolas runs, link URL, Unicode,
+  bullets/nested/tasks/ordered, quote/code/table, deterministic, empty deck,
+  exit-1/exit-2 error/conflict/help, HTML regression); existing 51-check
+  engine and 24-check native CLI/render suites re-run pass. Native
+  `slidepretty.exe` 1,624,064 bytes (~1.62 MB), Linux ELF 799,632 bytes
+  (~800 KB), 15 sources (adds pptx.c and shrinkpretty archive.c/deflate.c).
+- [ ] v2 backlog: `.pptx` import (export shipped), direct slide-object editing
+  and arbitrary/movable shapes, embedded images as pictures in PPTX, real
+  PowerPoint tables (currently text rows), templates/themes beyond app
+  light/dark, transitions and animations, speaker notes, per-slide undo across
+  switches and deck-level undo for add/delete/move, OS borderless fullscreen
+  in the GUI.
 
 ## Desktop utility apps
 

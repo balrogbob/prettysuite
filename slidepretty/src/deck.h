@@ -47,4 +47,9 @@ void deck_slide_title(const Deck *d, int idx, char *out, size_t cap);
 int deck_export_html(const Deck *d, const char *title_hint, char **out,
                      size_t *out_len, char *err, size_t errcap);
 
+/* Export the deck as a PowerPoint .pptx (PresentationML) package: 16:9 slides
+ * with a title text box and a formatted body text box. Caller frees *out. */
+int deck_export_pptx(const Deck *d, const char *title_hint, unsigned char **out,
+                     size_t *out_len, char *err, size_t errcap);
+
 #endif /* SLIDE_DECK_H */
