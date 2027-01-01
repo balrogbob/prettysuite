@@ -612,10 +612,85 @@ static int sp_glob_match_ci(const char *pat, const char *name)
     for (char *q = n; *q; q++) *q = (char)tolower((unsigned char)*q);
     int r = glob_match(p, n); free(p); free(n); return r;
 }
+static int sp_has_wild(const char *s)
+{
+    for (const char *q = s; *q; q++) { if (*q == '\\' && q[1]) { q++; continue; } if (*q == '*' || *q == '?' || *q == '[') return 1; }
+    return 0;
+}
+static char *sp_join_path(const char *disp, const char *name)
+{
+    size_t a = strlen(disp), b = strlen(name); char *r = (char *)malloc(a + b + 2);
+    if (a == 0) memcpy(r, name, b + 1);
+    else if (a == 1 && disp[0] == '/') { r[0] = '/'; memcpy(r + 1, name, b + 1); }
+    else { memcpy(r, disp, a); r[a] = '/'; memcpy(r + a + 1, name, b + 1); }
+    return r;
+}
+static void sp_glob_walk(const char *disp, const char *rest, int dotglob, int nocase, int globstar, SV *out)
+{
+    while (*rest == '/') rest++;
+    if (!*rest) return;
+    const char *sl = strchr(rest, '/'); size_t clen = sl ? (size_t)(sl - rest) : strlen(rest);
+    if (clen >= 512) return; char comp[512]; memcpy(comp, rest, clen); comp[clen] = 0;
+    const char *next = sl ? sl + 1 : NULL; int is_last = next == NULL;
+    if (!strcmp(comp, "**") && globstar) {
+        if (!is_last) sp_glob_walk(disp, next, dotglob, nocase, globstar, out);
+        const char *dir = *disp ? disp : "."; DIR *d = opendir(dir); if (!d) return; struct dirent *de;
+        while ((de = readdir(d))) {
+            if (!strcmp(de->d_name, ".") || !strcmp(de->d_name, "..")) continue;
+            if (de->d_name[0] == '.' && !dotglob) continue;
+            char *nd = sp_join_path(disp, de->d_name); struct stat st; int isdir = stat(nd, &st) == 0 && S_ISDIR(st.st_mode);
+            if (isdir) { if (is_last) svadd(out, nd); else sp_glob_walk(nd, rest, dotglob, nocase, globstar, out); }
+            else if (is_last) svadd(out, nd);
+            free(nd);
+        }
+        closedir(d); return;
+    }
+    if (sp_has_wild(comp)) {
+        const char *dir = *disp ? disp : "."; DIR *d = opendir(dir); if (!d) return; struct dirent *de;
+        while ((de = readdir(d))) {
+            if (!strcmp(de->d_name, ".") || !strcmp(de->d_name, "..")) continue;
+            if (de->d_name[0] == '.' && comp[0] != '.' && !dotglob) continue;
+            int hit = nocase ? sp_glob_match_ci(comp, de->d_name) : glob_match(comp, de->d_name);
+            if (!hit) continue;
+            char *nd = sp_join_path(disp, de->d_name);
+            if (is_last) svadd(out, nd);
+            else { struct stat st; if (stat(nd, &st) == 0 && S_ISDIR(st.st_mode)) sp_glob_walk(nd, next, dotglob, nocase, globstar, out); }
+            free(nd);
+        }
+        closedir(d); return;
+    }
+    char lit[512]; unesc_copy(comp, lit, sizeof(lit)); char *nd = sp_join_path(disp, lit);
+    if (is_last) { struct stat st; if (stat(nd, &st) == 0) svadd(out, nd); }
+    else { struct stat st; if (stat(nd, &st) == 0 && S_ISDIR(st.st_mode)) sp_glob_walk(nd, next, dotglob, nocase, globstar, out); }
+    free(nd);
+}
+static void glob_add_path(SV *out, const char *word)
+{
+    int nullglob = (sp_shopt_opts >> 1) & 1, dotglob = (sp_shopt_opts >> 2) & 1, globstar = (sp_shopt_opts >> 3) & 1, nocaseglob = (sp_shopt_opts >> 5) & 1;
+    size_t wl = strlen(word); int trailing = wl > 1 && word[wl - 1] == '/';
+    char *wc = dupstr(word); if (trailing) { while (strlen(wc) > 1 && wc[strlen(wc) - 1] == '/') wc[strlen(wc) - 1] = 0; }
+    SV found; memset(&found, 0, sizeof(found));
+    if (wc[0] == '/') { char *rest = dupstr(wc + 1); sp_glob_walk("/", rest, dotglob, nocaseglob, globstar, &found); free(rest); }
+    else sp_glob_walk("", wc, dotglob, nocaseglob, globstar, &found);
+    if (trailing) {
+        SV dirs; memset(&dirs, 0, sizeof(dirs));
+        for (int i = 0; i < found.n; i++) { struct stat st; if (stat(found.v[i], &st) == 0 && S_ISDIR(st.st_mode)) { size_t l = strlen(found.v[i]); char *d = (char *)malloc(l + 2); memcpy(d, found.v[i], l); d[l] = '/'; d[l + 1] = 0; svadd(&dirs, d); free(d); } }
+        svfree(&found); found = dirs;
+    }
+    free(wc);
+    if (!found.n) { svfree(&found); if (!nullglob) add_unescaped(out, word); return; }
+    for (int i = 0; i < found.n; i++) for (int j = i + 1; j < found.n; j++) if (strcmp(found.v[i], found.v[j]) > 0) { char *t = found.v[i]; found.v[i] = found.v[j]; found.v[j] = t; }
+    for (int i = 0; i < found.n; i++) { if (i == 0 || strcmp(found.v[i], found.v[i - 1]) != 0) svadd(out, found.v[i]); } svfree(&found);
+}
 static void glob_add(SV *out, const char *word)
 {
     if (sh.opt_f || !field_wild(word)) { add_unescaped(out, word); return; }
     int nullglob = (sp_shopt_opts >> 1) & 1, dotglob = (sp_shopt_opts >> 2) & 1, nocaseglob = (sp_shopt_opts >> 5) & 1;
+    const char *lastslash = strrchr(word, '/');
+    if (lastslash) {
+        int dirwild = 0; for (const char *q = word; q < lastslash; q++) { if (*q == '\\' && q + 1 < lastslash) { q++; continue; } if (*q == '*' || *q == '?' || *q == '[') { dirwild = 1; break; } }
+        if (dirwild || strstr(word, "**")) { glob_add_path(out, word); return; }
+    }
     char dir[1024] = "."; const char *pat = word; const char *slash = strrchr(word, '/');
     if (slash) { size_t n = (size_t)(slash - word); if (n == 0) { dir[0] = '/'; dir[1] = 0; } else { char rawdir[1024]; if (n >= sizeof(rawdir)) n = sizeof(rawdir) - 1; memcpy(rawdir, word, n); rawdir[n] = 0; unesc_copy(rawdir, dir, sizeof(dir)); } pat = slash + 1; }
     DIR *d = opendir(dir); if (!d) { if (!nullglob) add_unescaped(out, word); return; }
