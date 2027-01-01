@@ -2785,18 +2785,27 @@ static int builtin(char **v, int n, Cmd *node)
                 const char *arg; int arg_missing = 0; if (posidx > 0) { int avi = pi + posidx; arg = (avi >= 0 && avi < n) ? v[avi] : ""; used_pos = 1; } else if (ai < n) arg = v[ai++]; else { arg = ""; arg_missing = 1; } any = 1; char fmt2[96];
                 if (spec == 's') { size_t need = strlen(flags) + strlen(width) + 2; if (need >= sizeof(fmt2)) need = sizeof(fmt2) - 1; snprintf(fmt2, sizeof(fmt2), "%s%ss", flags, width); fprintf(out, fmt2, arg); }
                 else if (spec == 'b') {
-                    const char *r = arg;
+                    const char *r = arg; PcBuf bb; memset(&bb, 0, sizeof(bb)); pc_buf_init(&bb); int stopall = 0;
                     while (*r) {
-                        if (*r != '\\') { fputc(*r++, out); continue; }
+                        if (*r != '\\') { pc_buf_appendc(&bb, *r++); continue; }
                         r++; if (!*r) break; char pe = *r++;
-                        if (pe == 'n') fputc('\n', out); else if (pe == 't') fputc('\t', out); else if (pe == 'r') fputc('\r', out); else if (pe == 'a') fputc('\a', out); else if (pe == 'b') fputc('\b', out); else if (pe == 'f') fputc('\f', out); else if (pe == 'v') fputc('\v', out); else if (pe == 'e' || pe == 'E') fputc(27, out);
-                        else if (pe == '\\') fputc('\\', out);
-                        else if (pe == 'c') goto printf_done;
-                        else if (pe == 'x') { int v = 0, nn = 0; while (nn < 2 && isxdigit((unsigned char)*r)) { char h = *r++; v = v * 16 + (isdigit((unsigned char)h) ? h - '0' : tolower((unsigned char)h) - 'a' + 10); nn++; } if (nn) fputc(v, out); else fputs("\\x", out); }
-                        else if (pe == 'u' || pe == 'U') { int md = pe == 'u' ? 4 : 8, v = 0, nn = 0; while (nn < md && isxdigit((unsigned char)*r)) { char h = *r++; v = v * 16 + (isdigit((unsigned char)h) ? h - '0' : tolower((unsigned char)h) - 'a' + 10); nn++; } if (nn) { char u8[5]; int un = pc_utf8_encode((unsigned)v, u8); if (un > 0) fwrite(u8, 1, (size_t)un, out); } else { fputc('\\', out); fputc(pe, out); } }
-                        else if (pe >= '0' && pe <= '7') { int v = pe - '0', nn = 1; while (nn < 3 && *r >= '0' && *r <= '7') { v = v * 8 + (*r++ - '0'); nn++; } fputc(v, out); }
-                        else { fputc('\\', out); fputc(pe, out); }
+                        if (pe == 'n') pc_buf_appendc(&bb, '\n'); else if (pe == 't') pc_buf_appendc(&bb, '\t'); else if (pe == 'r') pc_buf_appendc(&bb, '\r'); else if (pe == 'a') pc_buf_appendc(&bb, '\a'); else if (pe == 'b') pc_buf_appendc(&bb, '\b'); else if (pe == 'f') pc_buf_appendc(&bb, '\f'); else if (pe == 'v') pc_buf_appendc(&bb, '\v'); else if (pe == 'e' || pe == 'E') pc_buf_appendc(&bb, 27);
+                        else if (pe == '\\') pc_buf_appendc(&bb, '\\');
+                        else if (pe == 'c') { stopall = 1; break; }
+                        else if (pe == 'x') { int v = 0, nn = 0; while (nn < 2 && isxdigit((unsigned char)*r)) { char h = *r++; v = v * 16 + (isdigit((unsigned char)h) ? h - '0' : tolower((unsigned char)h) - 'a' + 10); nn++; } if (nn) pc_buf_appendc(&bb, (char)v); else { pc_buf_appendc(&bb, '\\'); pc_buf_appendc(&bb, 'x'); } }
+                        else if (pe == 'u' || pe == 'U') { int md = pe == 'u' ? 4 : 8, v = 0, nn = 0; while (nn < md && isxdigit((unsigned char)*r)) { char h = *r++; v = v * 16 + (isdigit((unsigned char)h) ? h - '0' : tolower((unsigned char)h) - 'a' + 10); nn++; } if (nn) { char u8[5]; int un = pc_utf8_encode((unsigned)v, u8); if (un > 0) pc_buf_append(&bb, u8, (size_t)un); } else { pc_buf_appendc(&bb, '\\'); pc_buf_appendc(&bb, pe); } }
+                        else if (pe >= '0' && pe <= '7') { int v = pe - '0', nn = 1; while (nn < 3 && *r >= '0' && *r <= '7') { v = v * 8 + (*r++ - '0'); nn++; } pc_buf_appendc(&bb, (char)v); }
+                        else { pc_buf_appendc(&bb, '\\'); pc_buf_appendc(&bb, pe); }
                     }
+                    long bprec = -1; const char *bdot = strchr(width, '.'); if (bdot) bprec = atol(bdot + 1);
+                    if (bprec >= 0 && (size_t)bprec < bb.len) bb.len = (size_t)bprec;
+                    long bwid = atol(width); int bleft = strchr(flags, '-') != NULL;
+                    long bpad = bwid > (long)bb.len ? bwid - (long)bb.len : 0;
+                    if (!bleft) for (long bp = 0; bp < bpad; bp++) fputc(' ', out);
+                    if (bb.s && bb.len) fwrite(bb.s, 1, bb.len, out);
+                    if (bleft) for (long bp = 0; bp < bpad; bp++) fputc(' ', out);
+                    pc_buf_free(&bb);
+                    if (stopall) goto printf_done;
                 }
                 else if (spec == 'd' || spec == 'i') { long long nv = 0; if ((arg[0] == '\'' || arg[0] == '"') && arg[1]) nv = (unsigned char)arg[1]; else { char *ep = NULL; nv = strtoll(arg, &ep, 0); if (!arg_missing && (ep == arg || (ep && *ep))) { perr = 1; sp_err(node->line, "printf: %s: invalid number", arg); } } snprintf(fmt2, sizeof(fmt2), "%s%sll%c", flags, width, spec); fprintf(out, fmt2, nv); }
                 else if (spec == 'u' || spec == 'o' || spec == 'x' || spec == 'X') { unsigned long long nv = 0; if ((arg[0] == '\'' || arg[0] == '"') && arg[1]) nv = (unsigned char)arg[1]; else { char *ep = NULL; nv = strtoull(arg, &ep, 0); if (!arg_missing && (ep == arg || (ep && *ep))) { perr = 1; sp_err(node->line, "printf: %s: invalid number", arg); } } snprintf(fmt2, sizeof(fmt2), "%s%sll%c", flags, width, spec); fprintf(out, fmt2, nv); }
