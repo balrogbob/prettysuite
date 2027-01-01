@@ -381,7 +381,17 @@ static Cmd *parse_cmd(void)
         n->right = parse_list(3); if (!n->right) { seterr("for: missing body", line); return NULL; }
         if (!wd("done")) { seterr("for: missing 'done'", tv[tp].line); return NULL; } tp++; trailing_redirs(n); return n;
     }
-    if (wd("select")) { seterr("select is not supported", line); return NULL; }
+    if (wd("select")) {
+        tp++;
+        if (tv[tp].type != TW) { seterr("select: missing variable", line); return NULL; }
+        Cmd *n = ncmd(C_FOR, line); n->neg = 3; n->name = pc_strdup(tv[tp].s); tp++;
+        if (wd("in")) { n->has_in = 1; tp++; while (tv[tp].type == TW) { addw(n, tv[tp].s, tv[tp].line); tp++; } }
+        while (tv[tp].type == TNL || opp(";")) tp++;
+        if (!wd("do")) { seterr("select: expected 'do'", tv[tp].line); return NULL; } tp++;
+        n->right = parse_list(3); if (!n->right) { seterr("select: missing body", line); return NULL; }
+        if (!wd("done")) { seterr("select: missing 'done'", tv[tp].line); return NULL; } tp++;
+        trailing_redirs(n); return n;
+    }
     if (wd("while") || wd("until")) {
         int until = wd("until"); tp++; Cmd *n = ncmd(C_WHILE, line); n->neg = until ? 2 : 0;
         n->left = parse_list(2); if (!n->left) { seterr("while: missing condition", line); return NULL; }

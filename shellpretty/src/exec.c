@@ -3226,6 +3226,35 @@ static int eval_inner(Cmd *c)
         char **vals = NULL; int nv = 0;
         if (c->nw > 0) { nv = expand_words(c->words, c->nw, &vals); if (nv < 0) return 1; }
         else if (!c->has_in && sh.nargs > 0) { vals = malloc(sizeof(char *) * (size_t)sh.nargs); for (int i = 0; i < sh.nargs; i++) vals[i] = dupstr(sh.args[i]); nv = sh.nargs; }
+        if (c->neg == 3) {
+            if (nv <= 0) return 0;
+            int src = 1, last_rc = 0, eof = 0; sh.loop_depth++;
+            for (;;) {
+                if (src) { for (int i = 0; i < nv; i++) fprintf(stderr, "%d) %s\n", i + 1, vals[i]); src = 0; fflush(stderr); }
+                const char *ps3 = var_get("PS3"); if (!ps3) ps3 = "#? ";
+                fputs(ps3, stderr); fflush(stderr);
+                PcBuf lb; memset(&lb, 0, sizeof(lb)); pc_buf_init(&lb);
+                int any = 0, ch = 0;
+                while ((ch = fgetc(stdin)) != EOF) { any = 1; if (ch == '\n') break; pc_buf_appendc(&lb, (char)ch); }
+                if (!any) { pc_buf_free(&lb); putchar('\n'); fflush(stdout); eof = 1; break; }
+                size_t ln = lb.len; char *ls = pc_buf_take(&lb, &ln); if (!ls) ls = dupstr("");
+                while (ln > 0 && ls[ln - 1] == '\r') ls[--ln] = 0;
+                if (!ln) { free(ls); src = 1; continue; }
+                var_set("REPLY", ls, 0);
+                const char *p = ls; while (*p == ' ' || *p == '\t') p++;
+                char *endp = NULL; long idx = strtol(p, &endp, 10); while (endp && (*endp == ' ' || *endp == '\t')) endp++;
+                int valid = (endp && endp != p && *endp == 0 && idx >= 1 && idx <= nv);
+                const char *sel = valid ? vals[idx - 1] : "";
+                var_set(c->name, sel, 0); free(ls);
+                src = 0;
+                int rc = eval_cmd(c->right); last_rc = rc;
+                if (sh.exit_req || sh.ret_flag) break;
+                int stp = sp_loop_step(); if (stp == 1) continue; if (stp == 2) break;
+                if (rc) { /* keep rc from body */ }
+            }
+            int frc = eof ? 1 : last_rc;
+            sh.loop_depth--; for (int i = 0; i < nv; i++) free(vals[i]); free(vals); return frc;
+        }
         int rc = 0; sh.loop_depth++;
         for (int i = 0; i < nv; i++) { var_set(c->name, vals[i], 0); rc = eval_cmd(c->right); if (sh.exit_req || sh.ret_flag) break; int ls = sp_loop_step(); if (ls == 1) continue; if (ls == 2) break; }
         sh.loop_depth--; for (int i = 0; i < nv; i++) free(vals[i]); free(vals); return rc;
