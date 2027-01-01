@@ -3245,11 +3245,24 @@ void eval_script(const char *src, const char *name, char *err, size_t ec)
     sh.root = root; sh.status = eval_cmd(root); if (sh.exit_req) sh.status = sh.exit_code;
 }
 
-static void sp_trace_prefix(void)
+static char *sp_trace_prefix_str(void)
 {
     const char *ps4 = var_get("PS4"); if (!ps4) ps4 = "+ ";
     sp_in_ps4_expand = 1; char *px = sp_trans_P(ps4); sp_in_ps4_expand = 0;
-    fputs(px ? px : "", stderr); free(px);
+    return px ? px : dupstr("");
+}
+static void sp_trace_emit_line(const char *body)
+{
+    char *px = sp_trace_prefix_str();
+    PcBuf b; memset(&b, 0, sizeof(b)); pc_buf_init(&b);
+    if (px) pc_buf_append(&b, px, strlen(px));
+    if (body) pc_buf_append(&b, body, strlen(body));
+    pc_buf_appendc(&b, '\n');
+    int fd = 2; const char *xfd = var_get("BASH_XTRACEFD");
+    if (xfd && *xfd) { char *xe = NULL; long xv = strtol(xfd, &xe, 10); if (xe != xfd && xe && *xe == 0 && xv >= 0 && xv < 10000) fd = (int)xv; }
+    if (fd == 2) { if (b.s && b.len) fwrite(b.s, 1, b.len, stderr); }
+    else if (b.s && b.len) { const char *bp = b.s; size_t left = b.len; while (left) { ssize_t wr = write(fd, bp, left); if (wr <= 0) break; bp += wr; left -= (size_t)wr; } }
+    pc_buf_free(&b); free(px);
 }
 static int eval_simple(Cmd *c)
 {
@@ -3329,7 +3342,7 @@ static int eval_simple(Cmd *c)
     }
     if (nw_exp == 0) {
         if (sh.opt_x && !sp_in_ps4_expand) {
-            for (int ai = 0; ai < first_cmd; ai++) { char *aw = expand_one(c->words[ai].raw); sp_trace_prefix(); fputs(aw ? aw : "", stderr); fputc('\n', stderr); free(aw); }
+            for (int ai = 0; ai < first_cmd; ai++) { char *aw = expand_one(c->words[ai].raw); sp_trace_emit_line(aw ? aw : ""); free(aw); }
         }
         int sr = sp_last_subst_status; free(words); words = NULL;
         if (c->redirs) {
@@ -3390,10 +3403,11 @@ static int eval_simple(Cmd *c)
         }
     }
     if (sh.opt_x && !sp_in_ps4_expand) {
-        for (int ai = 0; ai < first_cmd; ai++) { char *aw = expand_one(c->words[ai].raw); sp_trace_prefix(); fputs(aw ? aw : "", stderr); fputc('\n', stderr); free(aw); }
-        sp_trace_prefix();
-        for (int ti = 0; ti < nw_exp; ti++) { if (ti) fputc(' ', stderr); fputs(words[ti], stderr); }
-        fputc('\n', stderr);
+        for (int ai = 0; ai < first_cmd; ai++) { char *aw = expand_one(c->words[ai].raw); sp_trace_emit_line(aw ? aw : ""); free(aw); }
+        PcBuf tb; memset(&tb, 0, sizeof(tb)); pc_buf_init(&tb);
+        for (int ti = 0; ti < nw_exp; ti++) { if (ti) pc_buf_appendc(&tb, ' '); pc_buf_append(&tb, words[ti], strlen(words[ti])); }
+        if (!tb.s) pc_buf_init(&tb); if (tb.s) tb.s[tb.len] = 0;
+        sp_trace_emit_line(tb.s ? tb.s : ""); pc_buf_free(&tb);
     }
     /* functions */
     if (!skip_func) for (Func *fn = sh.funcs; fn; fn = fn->next) if (!strcmp(fn->name, argv0)) {
@@ -3757,10 +3771,11 @@ static int native_spawn_pipeline(Cmd *c, int *handled)
     }
     if (sh.opt_x && !sp_in_ps4_expand) {
         for (int ti = 0; ti < ns; ti++) {
-            for (int pk = 0; pk < ss[ti].npref; pk++) { sp_trace_prefix(); fputs(ss[ti].pnames[pk], stderr); fputc('=', stderr); fputs(ss[ti].pvals[pk], stderr); fputc('\n', stderr); }
-            sp_trace_prefix();
-            for (int ak = 0; ak < ss[ti].nstrings; ak++) { if (ak) fputc(' ', stderr); fputs(ss[ti].argv[ak], stderr); }
-            fputc('\n', stderr);
+            for (int pk = 0; pk < ss[ti].npref; pk++) { PcBuf ab; memset(&ab, 0, sizeof(ab)); pc_buf_init(&ab); pc_buf_append(&ab, ss[ti].pnames[pk], strlen(ss[ti].pnames[pk])); pc_buf_appendc(&ab, '='); pc_buf_append(&ab, ss[ti].pvals[pk], strlen(ss[ti].pvals[pk])); if (ab.s) ab.s[ab.len] = 0; sp_trace_emit_line(ab.s ? ab.s : ""); pc_buf_free(&ab); }
+            PcBuf cb; memset(&cb, 0, sizeof(cb)); pc_buf_init(&cb);
+            for (int ak = 0; ak < ss[ti].nstrings; ak++) { if (ak) pc_buf_appendc(&cb, ' '); pc_buf_append(&cb, ss[ti].argv[ak], strlen(ss[ti].argv[ak])); }
+            if (!cb.s) pc_buf_init(&cb); if (cb.s) cb.s[cb.len] = 0;
+            sp_trace_emit_line(cb.s ? cb.s : ""); pc_buf_free(&cb);
         }
     }
     char *pb = prettybox_path();
