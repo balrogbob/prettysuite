@@ -513,6 +513,15 @@ static char *param_expand(const char *raw, size_t *used, int *quoted)
         if (!strcmp(expr, "?")) { snprintf(scratch, sizeof(scratch), "%d", sh.status); return dupstr(scratch); }
         if (!strcmp(expr, "#")) { snprintf(scratch, sizeof(scratch), "%d", sh.nargs); return dupstr(scratch); }
         if (!strcmp(expr, "$")) { snprintf(scratch, sizeof(scratch), "%ld", (long)getpid()); return dupstr(scratch); }
+        if (!strncmp(expr, "BASH_VERSINFO[", 14)) {
+            const char *vi = expr + 14; int idx = 0; int okref = vi[0] >= '0' && vi[0] <= '9';
+            while (*vi >= '0' && *vi <= '9') { idx = idx * 10 + (*vi - '0'); vi++; }
+            if (okref && vi[0] == ']' && vi[1] == 0) {
+                static const char *vv[] = { "5", "3", "9", "1", "release", "x86_64-pc-linux-gnu" };
+                if (idx >= 0 && idx <= 5) return dupstr(vv[idx]);
+                return dupstr("");
+            }
+        }
         if (!strcmp(expr, "0")) return dupstr(sh.arg0 ? sh.arg0 : "shellpretty");
         if (!strcmp(expr, "@") || !strcmp(expr, "*")) { PcBuf ab; memset(&ab, 0, sizeof(ab)); pc_buf_init(&ab); for (int i = 0; i < sh.nargs; i++) { if (i) pc_buf_appendc(&ab, ' '); pc_buf_append(&ab, sh.args[i], strlen(sh.args[i])); } size_t an = ab.len; char *ar = pc_buf_take(&ab, &an); return ar ? ar : dupstr(""); }
         { int alld = expr[0] != 0; for (const char *dq = expr; *dq; dq++) if (!isdigit((unsigned char)*dq)) { alld = 0; break; } if (alld) { int idx = atoi(expr); if (idx >= 1 && idx <= sh.nargs) return dupstr(sh.args[idx - 1]); if (sh.opt_u) { sp_err(sp_line, "%s: unbound variable", expr); sh.exit_req = 1; sh.exit_code = 1; } return dupstr(""); } }
@@ -2904,6 +2913,8 @@ int main(int argc, char **argv)
         var_set(nm, eq + 1, 1);
     }
     { char pcwd[1200]; if (getcwd(pcwd, sizeof(pcwd))) var_set("PWD", pcwd, 1); }
+    var_set("BASH_VERSION", "5.3.9(1)-release", 0);
+    var_set("BASH_VERSINFO", "5", 0);
     if (argc < 2) { help(); return 2; }
     if (!strcmp(argv[1], "--help") || !strcmp(argv[1], "-h")) { help(); return 0; }
     if (!strcmp(argv[1], "--version")) { printf("shellpretty 1.0\n"); return 0; }

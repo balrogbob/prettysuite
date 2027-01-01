@@ -458,7 +458,14 @@ static Cmd *parse_cmd(void)
                         const char *nb = nm; if (nb < e && (*nb == '#' || *nb == '!')) nb++;
                         while (nb < e && (isalnum((unsigned char)*nb) || *nb == '_')) nb++;
                         int pattern_bracket = nb < e && strchr("^,/#%:-+=?", *nb) != NULL;
-                        if (!pattern_bracket) arr = 1;
+                        int versinfo_ref = (strncmp(nm, "BASH_VERSINFO[", 14) == 0 && nb == nm + 13 && nb < e && *nb == '[');
+                        if (versinfo_ref) {
+                            const char *vi = nb + 1; int okref = vi < e && *vi >= '0' && *vi <= '9';
+                            while (vi < e && *vi >= '0' && *vi <= '9') vi++;
+                            if (!(vi + 1 == e && *vi == ']')) okref = 0;
+                            versinfo_ref = okref;
+                        }
+                        if (!pattern_bracket && !versinfo_ref) arr = 1;
                     }
                     int special = (elen == 1 && (nm[0] == '@' || nm[0] == '*')) || (elen == 2 && nm[0] == '#' && (nm[1] == '@' || nm[1] == '*'));
                     if (!special) {
