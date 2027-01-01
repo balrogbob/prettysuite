@@ -592,7 +592,19 @@ static int builtin(char **v, int n, Cmd *node)
                 char spec = *q; if (!spec) break;
                 const char *arg = ai < n ? v[ai++] : ""; any = 1; char fmt2[96];
                 if (spec == 's') { size_t need = strlen(flags) + strlen(width) + 2; if (need >= sizeof(fmt2)) need = sizeof(fmt2) - 1; snprintf(fmt2, sizeof(fmt2), "%s%ss", flags, width); printf(fmt2, arg); }
-                else if (spec == 'b') { for (const char *t = arg; *t; t++) { if (*t == '\\' && t[1]) { t++; if (*t == 'n') fputc('\n', stdout); else if (*t == 't') fputc('\t', stdout); else if (*t == 'r') fputc('\r', stdout); else if (*t == 'c') return 0; else fputc(*t, stdout); } else fputc(*t, stdout); } }
+                else if (spec == 'b') {
+                    const char *r = arg;
+                    while (*r) {
+                        if (*r != '\\') { fputc(*r++, stdout); continue; }
+                        r++; if (!*r) break; char pe = *r++;
+                        if (pe == 'n') fputc('\n', stdout); else if (pe == 't') fputc('\t', stdout); else if (pe == 'r') fputc('\r', stdout); else if (pe == 'a') fputc('\a', stdout); else if (pe == 'b') fputc('\b', stdout); else if (pe == 'f') fputc('\f', stdout); else if (pe == 'v') fputc('\v', stdout); else if (pe == 'e' || pe == 'E') fputc(27, stdout);
+                        else if (pe == 'c') return 0;
+                        else if (pe == 'x') { int v = 0, nn = 0; while (nn < 2 && isxdigit((unsigned char)*r)) { char h = *r++; v = v * 16 + (isdigit((unsigned char)h) ? h - '0' : tolower((unsigned char)h) - 'a' + 10); nn++; } if (nn) fputc(v, stdout); else fputs("\\x", stdout); }
+                        else if (pe == 'u' || pe == 'U') { int md = pe == 'u' ? 4 : 8, v = 0, nn = 0; while (nn < md && isxdigit((unsigned char)*r)) { char h = *r++; v = v * 16 + (isdigit((unsigned char)h) ? h - '0' : tolower((unsigned char)h) - 'a' + 10); nn++; } if (nn) { char u8[5]; int un = pc_utf8_encode((unsigned)v, u8); if (un > 0) fwrite(u8, 1, (size_t)un, stdout); } else { fputc('\\', stdout); fputc(pe, stdout); } }
+                        else if (pe >= '0' && pe <= '7') { int v = pe - '0', nn = 1; while (nn < 3 && *r >= '0' && *r <= '7') { v = v * 8 + (*r++ - '0'); nn++; } fputc(v, stdout); }
+                        else fputc(pe, stdout);
+                    }
+                }
                 else if (spec == 'd' || spec == 'i') { snprintf(fmt2, sizeof(fmt2), "%s%sll%c", flags, width, spec); printf(fmt2, (long long)atoll(arg)); }
                 else if (spec == 'u' || spec == 'o' || spec == 'x' || spec == 'X') { snprintf(fmt2, sizeof(fmt2), "%s%sll%c", flags, width, spec); printf(fmt2, (unsigned long long)strtoull(arg, NULL, 0)); }
                 else if (spec == 'c') { snprintf(fmt2, sizeof(fmt2), "%s%sc", flags, width); printf(fmt2, (arg && *arg) ? *arg : 0); }
@@ -607,7 +619,7 @@ static int builtin(char **v, int n, Cmd *node)
     if (!strcmp(c, "test") || !strcmp(c, "[")) return do_test(v, n);
     if (!strcmp(c, "export")) { for (int i = 1; i < n; i++) { char *eq = strchr(v[i], '='); if (eq) { char *nm = strndup(v[i], (size_t)(eq - v[i])); var_set(nm, eq + 1, 1); free(nm); } else { Var *va = vfind(v[i]); var_set(v[i], va ? va->val : "", 1); } } return 0; }
     if (!strcmp(c, "unset")) { int funcs = 0, i = 1; while (i < n && v[i][0] == '-' && v[i][1]) { if (!strcmp(v[i], "-f")) funcs = 1; else if (strcmp(v[i], "-v")) { sp_err(node->line, "unset: unsupported option %s", v[i]); return 2; } i++; } for (; i < n; i++) { if (funcs) { Func **fp = &sh.funcs; while (*fp) { Func *ff = *fp; if (!strcmp(ff->name, v[i])) { *fp = ff->next; free(ff->name); free(ff); } else fp = &ff->next; } } else var_unset(v[i]); } return 0; }
-    if (!strcmp(c, "shift")) { int k = n > 1 ? atoi(v[1]) : 1; if (k < 0) k = 0; if (k > sh.nargs) k = sh.nargs; sh.args += k; sh.nargs -= k; return 0; }
+    if (!strcmp(c, "shift")) { int k = n > 1 ? atoi(v[1]) : 1; if (k < 0) k = 0; if (k > sh.nargs) { sp_err(node->line, "shift: shift count out of range"); return 1; } sh.args += k; sh.nargs -= k; return 0; }
     if (!strcmp(c, "exit")) { sh.exit_code = n > 1 ? atoi(v[1]) : sh.status; sh.exit_req = 1; return sh.exit_code; }
     if (!strcmp(c, "set")) {
         int i = 1; while (i < n) { const char *o = v[i]; if (o[0] != '-' && o[0] != '+') break; int on = o[0] == '-'; if (!strcmp(o, "--")) { i++; break; }
@@ -655,7 +667,7 @@ static int builtin(char **v, int n, Cmd *node)
         if (n > 2) { newargs = malloc(sizeof(char *) * (size_t)(n - 2)); for (int k = 0; k < n - 2; k++) newargs[k] = dupstr(v[2 + k]); sh.args = newargs; sh.nargs = n - 2; }
         Cmd *sr = NULL; char serr[400]; int src_rc = 0;
         if (parse_script(sb.s ? sb.s : "", &sr, serr, sizeof(serr)) != 0) { sp_err(node->line, "%s", serr); src_rc = 2; }
-        else { src_rc = eval_cmd(sr); if (sh.exit_req) src_rc = sh.exit_code; }
+        else { int saved_ret = sh.ret_flag, saved_retc = sh.ret_code; sh.ret_flag = 0; src_rc = eval_cmd(sr); if (sh.ret_flag) { src_rc = sh.ret_code; sh.ret_flag = 0; } if (sh.exit_req) src_rc = sh.exit_code; sh.ret_flag = saved_ret; sh.ret_code = saved_retc; }
         if (newargs) { for (int k = 0; k < n - 2; k++) free(newargs[k]); free(newargs); }
         sh.arg0 = sa0; sh.args = sargs; sh.nargs = snargs; pc_buf_free(&sb); return src_rc;
     }
@@ -956,7 +968,7 @@ static int finish_exit_trap(int rc)
 {
     if (sh.trap_exit && sh.trap_exit[0]) {
         char *code = sh.trap_exit; sh.trap_exit = NULL; char e2[256]; Cmd *tr = NULL;
-        if (parse_script(code, &tr, e2, sizeof(e2)) == 0) { sh.exit_req = 0; eval_cmd(tr); if (sh.exit_req) rc = sh.exit_code; }
+        if (parse_script(code, &tr, e2, sizeof(e2)) == 0) { sh.exit_req = 0; sh.status = rc; eval_cmd(tr); if (sh.exit_req) rc = sh.exit_code; }
     }
     return rc & 255;
 }
