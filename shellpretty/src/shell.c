@@ -334,11 +334,14 @@ static Cmd *parse_cmd(void)
                 for (const char *q = s; (q = strstr(q, "${")) != NULL; q += 2) {
                     const char *e = strchr(q, '}'); if (!e) continue;
                     if (memchr(q, '[', (size_t)(e - q))) arr = 1;
-                    const char *nm = q + 2;
-                    if (nm < e && (*nm == '!' || *nm == '^' || *nm == ',' || *nm == '@' || *nm == '*')) { seterr(*nm == '!' ? "indirect parameter expansion is not supported" : "parameter expansion operators ^ , @ are not supported", tv[tp].line); return NULL; }
-                    if (nm < e && (*nm == '#' || *nm == '!')) nm++;
-                    while (nm < e && (isalnum((unsigned char)*nm) || *nm == '_')) nm++;
-                    if (nm < e && (*nm == '^' || *nm == ',' || *nm == '@' || *nm == '*')) { seterr("parameter expansion operators ^ , @ are not supported", tv[tp].line); return NULL; }
+                    const char *nm = q + 2; size_t elen = (size_t)(e - nm);
+                    int special = (elen == 1 && (nm[0] == '@' || nm[0] == '*')) || (elen == 2 && nm[0] == '#' && (nm[1] == '@' || nm[1] == '*'));
+                    if (!special) {
+                        if (nm < e && (*nm == '!' || *nm == '^' || *nm == ',' || *nm == '@' || *nm == '*')) { seterr(*nm == '!' ? "indirect parameter expansion is not supported" : "parameter expansion operators ^ , @ are not supported", tv[tp].line); return NULL; }
+                        if (nm < e && (*nm == '#' || *nm == '!')) nm++;
+                        while (nm < e && (isalnum((unsigned char)*nm) || *nm == '_')) nm++;
+                        if (nm < e && (*nm == '^' || *nm == ',' || *nm == '@' || *nm == '*')) { seterr("parameter expansion operators ^ , @ are not supported", tv[tp].line); return NULL; }
+                    }
                 }
                 for (const char *q = s; (q = strstr(q, "$((")) != NULL; q += 3) { const char *e = strstr(q, "))"); if (e && memchr(q, '[', (size_t)(e - q))) arr = 1; }
                 if (arr) { seterr("arrays are not supported", tv[tp].line); return NULL; }
