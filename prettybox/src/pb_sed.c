@@ -1,8 +1,9 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 /* Copyright 2026 balrogbob */
 /* pb_sed.c - prettybox v2 sed subset: stream editor with regular-expression
- * addresses/ranges and s///, p, d, q, = commands. Regex matching reuses
- * searchpretty's original engine; replacement supports & and escapes. */
+ * addresses/ranges; commands s/// (with numeric occurrence), y///, a, i, c,
+ * r, p, d, q, =. Regex matching reuses searchpretty's original engine;
+ * replacement supports & and escapes. */
 #include "pb.h"
 #include "pc.h"
 #include "search.h"
@@ -22,12 +23,13 @@ typedef struct {
 } SedAddr;
 
 typedef struct {
-    int kind;                 /* 's', 'p', 'd', 'q', '=' */
+    int kind;                 /* 's','y','a','i','c','r','p','d','q','=' */
     SedAddr a1, a2;
     int has_a2, negate, in_range;
     char *pat, *repl;
     SeRegex *sre;
     int global, icase, print_flag;
+    int nth;                  /* s///N: 1-based occurrence, 0 = first; g+N = Nth onward */
 } SedCmd;
 
 typedef struct {
@@ -83,12 +85,22 @@ static void sed_usage(void)
            "  -i[SUFFIX]                edit files in place, optionally saving SUFFIX backup\n"
            "  -E, -r, --regexp-extended accepted; the regex engine is ERE-style\n"
            "  -s, --separate            process files as separate streams\n"
-           "Commands: [ADDR[,ADDR2]][!] s<d>REGEX<d>REPL<d>[gip] | p | d | q | =\n"
+           "Commands: [ADDR[,ADDR2]][!] s<d>REGEX<d>REPL<d>[gipN] | y<d>SRC<d>DST<d>\n"
+           "          | a\\ TEXT | i\\ TEXT | c\\ TEXT (GNU-style a TEXT accepted too)\n"
+           "          | r FILE | p | d | q | =\n"
            "Addresses: line number, $ (last line), /REGEX/; ranges are inclusive.\n"
            "Replacement: & is the whole match; \\&, \\\\, \\n, \\t and delimiter\n"
-           "escapes are supported. Scripts may separate commands with ; or newline.\n"
-           "Subset: no capture-group backreferences (\\1..\\9), no y/a/i/c/r/w/e,\n"
-           "no {} blocks, no numeric occurrence flag, no -z/--null-data or in-place\n"
+           "escapes are supported. Flags: g global, p print if substituted,\n"
+           "i/I case-insensitive, N (1-based) replace only the Nth match; with g\n"
+           "replace the Nth and all following matches. y maps equal-length byte\n"
+           "strings (escapes \\n \\t \\r \\\\ \\<delim>). a queues text after the\n"
+           "current line, i prints text before it, c writes text and starts a new\n"
+           "cycle (once at the start of a range), r queues the raw contents of FILE\n"
+           "(missing file is ignored); queued a/r output is emitted even with -n\n"
+           "and after d/q. a/i/c/r text/filename runs to the end of line.\n"
+           "Scripts may separate commands with ; or newline.\n"
+           "Subset: no capture-group backreferences (\\1..\\9), no w/e, no {}\n"
+           "blocks or q exit code, no -z/--null-data or in-place\n"
            "editing of standard input. Pattern syntax is the searchpretty engine's\n"
            "ERE-style syntax even without -E.\n");
 }
@@ -102,9 +114,11 @@ static int sed_add_regex(SedAddr *a, const char *pat, int icase, char *err, size
     return 0;
 }
 
-/* Parse a delimiter-terminated string. For regex addresses/patterns keep regex
- * escapes except that an escaped delimiter becomes a literal delimiter. */
-static int sed_parse_delimited(const char **pp, char delim, int replacement,
+/* Parse a delimiter-terminated string. mode 0 regex (keep regex escapes except
+ * an escaped delimiter becomes literal), mode 1 replacement, mode 2 y///
+ * transliteration string (escapes \n \t \r and escaped delimiter/backslash
+ * become literal bytes). */
+static int sed_parse_delimited(const char **pp, char delim, int mode,
                                char **out, int icase, char *err, size_t errcap)
 {
     const char *p = *pp;
@@ -117,7 +131,7 @@ static int sed_parse_delimited(const char **pp, char delim, int replacement,
         if (c == '\\') {
             if (!*p) { snprintf(err, errcap, "trailing backslash"); pc_buf_free(&b); return -1; }
             char n = *p++;
-            if (replacement) {
+            if (mode == 1) {
                 if (n >= '1' && n <= '9') {
                     snprintf(err, errcap, "capture-group backreferences are not supported");
                     pc_buf_free(&b);
@@ -131,6 +145,13 @@ static int sed_parse_delimited(const char **pp, char delim, int replacement,
                     pc_buf_append(&b, esc, 2);
                     continue;
                 }
+                pc_buf_append(&b, &n, 1);
+                continue;
+            }
+            if (mode == 2) {
+                if (n == 'n') { pc_buf_append(&b, "\n", 1); continue; }
+                if (n == 't') { pc_buf_append(&b, "\t", 1); continue; }
+                if (n == 'r') { pc_buf_append(&b, "\r", 1); continue; }
                 pc_buf_append(&b, &n, 1);
                 continue;
             }
@@ -223,6 +244,17 @@ static int sed_parse_program(SedProg *pr, const char *script, int icase, char *e
                 if (f == 'g') c->global = 1;
                 else if (f == 'p') c->print_flag = 1;
                 else if (f == 'i' || f == 'I') ic = 1;
+                else if (isdigit((unsigned char)f)) {
+                    long n = 0;
+                    while (isdigit((unsigned char)*p)) {
+                        if (n > 100000000L) { snprintf(err, errcap, "occurrence number too large"); free(pat); free(repl); return -1; }
+                        n = n * 10 + (*p - '0');
+                        p++;
+                    }
+                    p--;
+                    if (n < 1) { snprintf(err, errcap, "invalid occurrence number 0"); free(pat); free(repl); return -1; }
+                    c->nth = (int)n;
+                }
                 else if (f == '#') { while (*p && *p != '\n') p++; break; }
                 else {
                     snprintf(err, errcap, "unsupported s flag '%c'", f);
@@ -236,6 +268,77 @@ static int sed_parse_program(SedProg *pr, const char *script, int icase, char *e
             if (!c->pat[0]) { snprintf(err, errcap, "empty regular expression"); free(pat); free(repl); return -1; }
             c->sre = se_regex_compile(c->pat, c->icase, err, errcap);
             if (!c->sre) return -1;
+        } else if (cmd == 'y') {
+            char delim = *p++;
+            if (!delim || delim == '\n' || delim == '\\') {
+                snprintf(err, errcap, "invalid y command delimiter");
+                return -1;
+            }
+            char *src = NULL, *dst = NULL;
+            if (sed_parse_delimited(&p, delim, 2, &src, icase, err, errcap) != 0) return -1;
+            if (sed_parse_delimited(&p, delim, 2, &dst, icase, err, errcap) != 0) { free(src); return -1; }
+            size_t sl = strlen(src), dl = strlen(dst);
+            if (sl != dl) {
+                snprintf(err, errcap, "strings for y command are different lengths");
+                free(src); free(dst);
+                return -1;
+            }
+            for (size_t k = 0; k < sl; k++) {
+                for (size_t j = k + 1; j < sl; j++) {
+                    if (src[k] == src[j]) {
+                        snprintf(err, errcap, "duplicate character '%c' in y source", src[k]);
+                        free(src); free(dst);
+                        return -1;
+                    }
+                }
+            }
+            while (*p == ' ' || *p == '\t' || *p == '\r') p++;
+            if (*p && *p != ';' && *p != '\n' && *p != '#') {
+                snprintf(err, errcap, "unexpected text after y command");
+                free(src); free(dst);
+                return -1;
+            }
+            if (*p == '#') { while (*p && *p != '\n') p++; }
+            c->pat = src;
+            c->repl = dst;
+        } else if (cmd == 'a' || cmd == 'i' || cmd == 'c') {
+            if (*p == '\\') {
+                p++;
+                if (*p == '\n') p++;
+                else if (*p == '\r' && p[1] == '\n') p += 2;
+            } else {
+                while (*p == ' ' || *p == '\t') p++;
+            }
+            PcBuf text;
+            pc_buf_init(&text);
+            while (*p && *p != '\n') {
+                if (*p == '\\' && p[1] == '\n') {
+                    pc_buf_appendc(&text, '\n');
+                    p += 2;
+                } else if (*p == '\\' && p[1] == '\r' && p[2] == '\n') {
+                    pc_buf_appendc(&text, '\n');
+                    p += 3;
+                } else {
+                    pc_buf_appendc(&text, *p++);
+                }
+            }
+            if (*p == '\n') p++;
+            size_t tn = text.len;
+            char *tp = pc_buf_take(&text, &tn);
+            if (!tp) tp = pb_xstrdup("");
+            c->pat = tp;
+        } else if (cmd == 'r') {
+            while (*p == ' ' || *p == '\t') p++;
+            PcBuf name;
+            pc_buf_init(&name);
+            while (*p && *p != '\n') pc_buf_appendc(&name, *p++);
+            while (name.len > 0 && (name.s[name.len - 1] == '\r' || name.s[name.len - 1] == ' ' || name.s[name.len - 1] == '\t')) name.len--;
+            if (*p == '\n') p++;
+            size_t rn = name.len;
+            char *rp = pc_buf_take(&name, &rn);
+            if (!rp) rp = pb_xstrdup("");
+            if (!rp[0]) { snprintf(err, errcap, "missing filename after r command"); free(rp); return -1; }
+            c->pat = rp;
         } else if (cmd == 'p' || cmd == 'd' || cmd == 'q' || cmd == '=') {
             while (*p == ' ' || *p == '\t' || *p == '\r') p++;
             if (*p && *p != ';' && *p != '\n' && *p != '#') {
@@ -276,10 +379,9 @@ static int sed_substitute(const SedCmd *c, char **ps, size_t *plen)
     PcBuf out;
     pc_buf_init(&out);
     size_t pos = 0;
-    int count = 0;
-    while (pos <= len) {
+    int seen = 0, replaced = 0;
+    while (pos < len) {
         int ms = 0, ml = 0;
-        if (pos == len) break;
         /* The regex engine anchors ^ to the supplied substring; sed anchors it
          * to the start of the pattern space, so it cannot match again later. */
         if (pos > 0 && c->pat[0] == '^') break;
@@ -288,6 +390,24 @@ static int sed_substitute(const SedCmd *c, char **ps, size_t *plen)
         size_t mlen = (size_t)ml;
         if (mstart > len) break;
         if (mstart + mlen > len) mlen = len - mstart;
+        seen++;
+        int do_repl;
+        if (c->nth > 0) do_repl = (seen == c->nth) || (c->global && seen > c->nth);
+        else if (c->global) do_repl = 1;
+        else do_repl = (seen == 1);
+        if (!do_repl) {
+            /* Keep this match verbatim and continue looking for the target occurrence. */
+            if (sed_append(&out, line + pos, (mstart - pos) + mlen) != 0) { pc_buf_free(&out); return -1; }
+            size_t next = mstart + mlen;
+            if (mlen == 0) {
+                if (next < len) {
+                    if (sed_append(&out, line + next, 1) != 0) { pc_buf_free(&out); return -1; }
+                    next++;
+                } else { pos = len; break; }
+            }
+            pos = next;
+            continue;
+        }
         if (sed_append(&out, line + pos, mstart - pos) != 0) { pc_buf_free(&out); return -1; }
         const char *r = c->repl;
         while (*r) {
@@ -303,9 +423,8 @@ static int sed_substitute(const SedCmd *c, char **ps, size_t *plen)
                 r++;
             }
         }
-        count++;
+        replaced++;
         size_t next = mstart + mlen;
-        if (!c->global) { pos = next; break; }
         if (mlen == 0) {
             if (next < len) {
                 if (sed_append(&out, line + next, 1) != 0) { pc_buf_free(&out); return -1; }
@@ -316,8 +435,9 @@ static int sed_substitute(const SedCmd *c, char **ps, size_t *plen)
             }
         }
         pos = next;
+        if (!c->global && (c->nth == 0 || seen >= c->nth)) break;
     }
-    if (count == 0) { pc_buf_free(&out); return 0; }
+    if (replaced == 0) { pc_buf_free(&out); return 0; }
     if (pos < len) {
         if (sed_append(&out, line + pos, len - pos) != 0) { pc_buf_free(&out); return -1; }
     }
@@ -340,6 +460,8 @@ static long sed_count_lines(const char *data, size_t len)
     return n;
 }
 
+static int sed_read_all(const char *path, PcBuf *out);
+
 /* Run program over a buffer, appending output. Returns 0 okay, -1 OOM. */
 static int sed_run_buffer(SedProg *pr, const char *data, size_t len, int quiet, PcBuf *out)
 {
@@ -347,6 +469,9 @@ static int sed_run_buffer(SedProg *pr, const char *data, size_t len, int quiet, 
     long total = sed_count_lines(data, len);
     long lineno = 0;
     size_t pos = 0;
+    PcBuf pending;
+    memset(&pending, 0, sizeof(pending));
+    pc_buf_init(&pending);
     while (pos < len) {
         size_t line_start = pos;
         while (pos < len && data[pos] != '\n') pos++;
@@ -363,6 +488,7 @@ static int sed_run_buffer(SedProg *pr, const char *data, size_t len, int quiet, 
         for (int i = 0; i < pr->n; i++) {
             SedCmd *c = &pr->cmds[i];
             int matched = 0, end_range = 0;
+            int was_in_range = c->in_range;
             if (c->a1.type == 0) {
                 matched = 1;
             } else if (c->has_a2) {
@@ -384,9 +510,9 @@ static int sed_run_buffer(SedProg *pr, const char *data, size_t len, int quiet, 
                 if (c->kind == '=') {
                     char nb[64];
                     int n = snprintf(nb, sizeof(nb), "%ld\n", lineno);
-                    if (n > 0 && sed_append(out, nb, (size_t)n) != 0) { free(ps); return -1; }
+                    if (n > 0 && sed_append(out, nb, (size_t)n) != 0) { pc_buf_free(&pending); free(ps); return -1; }
                 } else if (c->kind == 'p') {
-                    if (sed_append(out, ps, plen) != 0 || sed_append(out, "\n", 1) != 0) { free(ps); return -1; }
+                    if (sed_append(out, ps, plen) != 0 || sed_append(out, "\n", 1) != 0) { pc_buf_free(&pending); free(ps); return -1; }
                 } else if (c->kind == 'd') {
                     deleted = 1;
                     if (end_range) c->in_range = 0;
@@ -397,21 +523,50 @@ static int sed_run_buffer(SedProg *pr, const char *data, size_t len, int quiet, 
                     break;
                 } else if (c->kind == 's') {
                     int r = sed_substitute(c, &ps, &plen);
-                    if (r < 0) { free(ps); return -1; }
+                    if (r < 0) { pc_buf_free(&pending); free(ps); return -1; }
                     if (r && c->print_flag) {
-                        if (sed_append(out, ps, plen) != 0 || sed_append(out, "\n", 1) != 0) { free(ps); return -1; }
+                        if (sed_append(out, ps, plen) != 0 || sed_append(out, "\n", 1) != 0) { pc_buf_free(&pending); free(ps); return -1; }
                     }
+                } else if (c->kind == 'y') {
+                    size_t sl = strlen(c->pat);
+                    for (size_t k = 0; k < plen; k++) {
+                        const char *hit = (const char *)memchr(c->pat, ps[k], sl);
+                        if (hit) ps[k] = c->repl[hit - c->pat];
+                    }
+                } else if (c->kind == 'i') {
+                    if (sed_append(out, c->pat, strlen(c->pat)) != 0 || sed_append(out, "\n", 1) != 0) { pc_buf_free(&pending); free(ps); return -1; }
+                } else if (c->kind == 'a') {
+                    if (sed_append(&pending, c->pat, strlen(c->pat)) != 0 || sed_append(&pending, "\n", 1) != 0) { pc_buf_free(&pending); free(ps); return -1; }
+                } else if (c->kind == 'r') {
+                    PcBuf rf;
+                    memset(&rf, 0, sizeof(rf));
+                    pc_buf_init(&rf);
+                    if (sed_read_all(c->pat, &rf) == 0 && rf.len > 0) {
+                        if (sed_append(&pending, rf.s, rf.len) != 0) { pc_buf_free(&rf); pc_buf_free(&pending); free(ps); return -1; }
+                    }
+                    pc_buf_free(&rf);
+                } else if (c->kind == 'c') {
+                    int emit = !(c->has_a2 && was_in_range);
+                    if (emit && (sed_append(out, c->pat, strlen(c->pat)) != 0 || sed_append(out, "\n", 1) != 0)) { pc_buf_free(&pending); free(ps); return -1; }
+                    deleted = 1;
+                    if (end_range) c->in_range = 0;
+                    break;
                 }
             }
             if (end_range) c->in_range = 0;
         }
         if (!quiet && !deleted) {
             if (sed_append(out, ps, plen) != 0 ||
-                (had_nl && sed_append(out, "\n", 1) != 0)) { free(ps); return -1; }
+                (had_nl && sed_append(out, "\n", 1) != 0)) { pc_buf_free(&pending); free(ps); return -1; }
+        }
+        if (pending.len) {
+            if (sed_append(out, pending.s, pending.len) != 0) { pc_buf_free(&pending); free(ps); return -1; }
+            pc_buf_clear(&pending);
         }
         free(ps);
         if (quit) break;
     }
+    pc_buf_free(&pending);
     return 0;
 }
 
@@ -508,7 +663,7 @@ int pb_sed(int argc, char **argv, const char *name)
     int i = 1;
     for (; i < argc; i++) {
         char *a = argv[i];
-        if (!strcmp(a, "--help")) { sed_usage(); free(files); pc_buf_free(&script); return 0; }
+        if (!strcmp(a, "--help") || !strcmp(a, "-h")) { sed_usage(); free(files); pc_buf_free(&script); return 0; }
         if (!strcmp(a, "--")) { i++; break; }
         if (a[0] != '-' || !a[1]) break;
         if (a[0] == '-' && a[1] == '-') {

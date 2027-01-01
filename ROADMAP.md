@@ -132,11 +132,25 @@ work is marked done; everything else is backlog.
   ELF suite (also ASan/UBSan+LeakSanitizer clean), 40-check native Windows
   suite; rebuilt regressions pass (ELF search 57 + extended 53, native search
   25 + extended 31, ELF core suites `pb_test1/2`, broad native-vs-ELF suite).
-  Native total 428 checks; final sizes `prettybox.exe` 925,184 bytes, Linux
-  ELF `prettybox` 686,024 bytes. Backlog: `xargs -p`, find `-exec ... +`/
-  `-execdir`/`-ok`/`-user`/`-group`/`-perm`/`-empty`/`-depth`/printf widths and
-  other extended options below. See `prettybox/README.md`; further extended
-  options and alias-installer links remain backlog.
+  Round 45 final native total 428 checks; sizes `prettybox.exe` 925,184 bytes,
+  Linux ELF `prettybox` 686,024 bytes. **Round 46** extends `sed` with
+  `y<d>SRC<d>DST<d>` byte transliteration (equal-length source/dest, duplicate
+  source rejected, `\n\t\r\\\<delim>` escapes), `a`/`i`/`c` text commands
+  (leading backslash or GNU-style plain text, backslash-newline continuation;
+  `a` queues after cycle output, `i` prints before it, `c` prints and deletes
+  with range-start-only text), `r FILE` raw-file queueing (missing ignored),
+  and `s///N` numeric occurrence flags (Nth only; with `g` Nth and following;
+  combined with `g`/`p`/`i/I`; invalid 0/huge numbers rejected). Queued `a`/`r`
+  output survives `-n`/`d`/`q` and preserves command order. Verified: 63-check
+  Linux ELF suite comparing GNU sed, 58-check native Windows suite including
+  in-place `-i`/`-i.bak`; new Linux suite ASan/UBSan+LeakSanitizer clean;
+  rebuilt existing sed suite 58 checks and native sed/df 39 checks pass. Final
+  sizes native `prettybox.exe` 930,816 bytes, Linux ELF `prettybox` 691,656
+  bytes; native total 486 checks. Backlog: `xargs -p`, find `-exec ... +`/
+  `-execdir`/`-ok`/`-user`/`-group`/`-perm`/`-empty`/`-depth`/printf widths,
+  sed capture backreferences/`w`/`e`/`{}` blocks/`q` exit code/`-z` and other
+  extended options below. See `prettybox/README.md`; further extended options
+  and alias-installer links remain backlog.
 - [x] **tablepretty (table mode + spreadsheet face + `.xlsx`)** — table
   viewer/transformer and spreadsheet workbook with OOXML import/export; both
   faces and `.xlsx` shipped and verified (see *Recently shipped applications*
