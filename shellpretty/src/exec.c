@@ -270,6 +270,7 @@ typedef struct { char **v; int n, cap; } SV;
 static void svadd(SV *s, const char *x) { if (s->n == s->cap) { s->cap = s->cap ? s->cap * 2 : 8; s->v = realloc(s->v, sizeof(char *) * (size_t)s->cap); } s->v[s->n++] = dupstr(x); }
 static void svfree(SV *s) { for (int i = 0; i < s->n; i++) free(s->v[i]); free(s->v); s->v = NULL; s->n = s->cap = 0; }
 static char *command_subst(const char *code);
+static int finish_exit_trap(int rc);
 static char *expand_one_mode(const char *raw, int keep_pattern);
 static int sp_pos_slice(const char *spec, int *start, int *count)
 {
@@ -746,7 +747,7 @@ static char *command_subst(const char *code)
     NativeSnap ns = sp_ns_begin();
     Cmd *root = NULL; char err[400]; int rc = 0;
     if (parse_script(code, &root, err, sizeof(err)) != 0) { fprintf(stderr, "shellpretty: %s\n", err); rc = 2; }
-    else { rc = eval_cmd(root); if (sh.exit_req) rc = sh.exit_code; }
+    else { rc = eval_cmd(root); if (sh.exit_req) rc = sh.exit_code; rc = finish_exit_trap(rc); }
     fflush(stdout); if (saved >= 0) { dup2(saved, 1); close(saved); }
     int subst_rc = sp_ns_end(&ns, rc);
     sp_last_subst_status = subst_rc & 255;
@@ -759,7 +760,7 @@ static char *command_subst(const char *code)
 #else
     int pp[2]; if (pipe(pp) != 0) return dupstr("");
     fflush(stdout); pid_t pid = fork();
-    if (pid == 0) { sp_enter_child(); close(pp[0]); dup2(pp[1], 1); close(pp[1]); sp_no_split = 0; Shell saved = sh; saved.exit_req = 0; saved.exit_code = 0; saved.ret_flag = 0; Cmd *root = NULL; char err[400]; if (parse_script(code, &root, err, sizeof(err)) != 0) { fprintf(stderr, "shellpretty: %s\n", err); _exit(2); } int rc = eval_cmd(root); child_exit(saved.exit_req ? saved.exit_code : rc); }
+    if (pid == 0) { sp_enter_child(); close(pp[0]); dup2(pp[1], 1); close(pp[1]); sp_no_split = 0; Shell saved = sh; saved.exit_req = 0; saved.exit_code = 0; saved.ret_flag = 0; Cmd *root = NULL; char err[400]; if (parse_script(code, &root, err, sizeof(err)) != 0) { fprintf(stderr, "shellpretty: %s\n", err); _exit(2); } int rc = eval_cmd(root); if (saved.exit_req) rc = saved.exit_code; rc = finish_exit_trap(rc); child_exit(rc); }
     sp_add_kid(pid); close(pp[1]); PcBuf b; memset(&b, 0, sizeof(b)); pc_buf_init(&b); char buf[4096]; ssize_t n;
     while ((n = read(pp[0], buf, sizeof(buf))) > 0) pc_buf_append(&b, buf, (size_t)n);
     close(pp[0]); int st = 0; waitpid(pid, &st, 0); sp_del_kid(pid);
@@ -1023,6 +1024,7 @@ static int test2_expr(char **v, int n)
     return do_test(v, n);
 }
 
+static int sp_source_depth = 0;
 static int builtin(char **v, int n, Cmd *node)
 {
     const char *c = v[0]; int rc = 0;
@@ -1079,8 +1081,28 @@ static int builtin(char **v, int n, Cmd *node)
                 q++; if (!*q) break;
                 if (*q == '%') { fputc('%', stdout); continue; }
                 char flags[32]; int fl = 0; flags[fl++] = '%'; while (*q && strchr("-+ #0", *q) && fl < 24) flags[fl++] = *q++;
-                char width[24]; int wl = 0; while (isdigit((unsigned char)*q) && wl < 20) width[wl++] = *q++; while (*q == '*' && wl < 20) { int wv = ai < n ? atoi(v[ai++]) : 0; width[wl++] = '0'; (void)wv; q++; }
-                if (*q == '.') { width[wl++] = *q++; while (isdigit((unsigned char)*q) && wl < 20) width[wl++] = *q++; }
+                char width[48]; int wl = 0;
+                while (*q) {
+                    if (*q == '*') {
+                        int wv = ai < n ? atoi(v[ai++]) : 0; q++;
+                        if (wv < 0) { if (!strchr(flags, '-') && fl < 28) flags[fl++] = '-'; wv = -wv; }
+                        int wn = snprintf(width + wl, sizeof(width) - (size_t)wl, "%d", wv); if (wn > 0) wl += wn;
+                        break;
+                    }
+                    if (isdigit((unsigned char)*q) && wl < 40) { width[wl++] = *q++; continue; }
+                    break;
+                }
+                width[wl] = 0;
+                if (*q == '.') {
+                    q++;
+                    if (*q == '*') {
+                        int pv = ai < n ? atoi(v[ai++]) : 0; q++;
+                        if (pv >= 0 && wl < 32) { int wn = snprintf(width + wl, sizeof(width) - (size_t)wl, ".%d", pv); if (wn > 0) wl += wn; }
+                    } else {
+                        if (wl < 40) width[wl++] = '.';
+                        while (isdigit((unsigned char)*q) && wl < 40) width[wl++] = *q++;
+                    }
+                }
                 width[wl] = 0; flags[fl] = 0;
                 char spec = *q; if (!spec) break;
                 const char *arg = ai < n ? v[ai++] : ""; any = 1; char fmt2[96];
@@ -1098,7 +1120,7 @@ static int builtin(char **v, int n, Cmd *node)
                         else fputc(pe, stdout);
                     }
                 }
-                else if (spec == 'd' || spec == 'i') { snprintf(fmt2, sizeof(fmt2), "%s%sll%c", flags, width, spec); printf(fmt2, (long long)atoll(arg)); }
+                else if (spec == 'd' || spec == 'i') { snprintf(fmt2, sizeof(fmt2), "%s%sll%c", flags, width, spec); printf(fmt2, (long long)strtoll(arg, NULL, 0)); }
                 else if (spec == 'u' || spec == 'o' || spec == 'x' || spec == 'X') { snprintf(fmt2, sizeof(fmt2), "%s%sll%c", flags, width, spec); printf(fmt2, (unsigned long long)strtoull(arg, NULL, 0)); }
                 else if (spec == 'c') { snprintf(fmt2, sizeof(fmt2), "%s%sc", flags, width); printf(fmt2, (arg && *arg) ? *arg : 0); }
                 else if (spec == 'f' || spec == 'F' || spec == 'e' || spec == 'g') { snprintf(fmt2, sizeof(fmt2), "%s%s%c", flags, width, spec); printf(fmt2, strtod(arg, NULL)); }
@@ -1208,14 +1230,14 @@ static int builtin(char **v, int n, Cmd *node)
     if (!strcmp(c, "eval")) { PcBuf b; memset(&b, 0, sizeof(b)); pc_buf_init(&b); for (int i = 1; i < n; i++) { if (i > 1) pc_buf_appendc(&b, ' '); pc_buf_append(&b, v[i], strlen(v[i])); } Cmd *root = NULL; char err[400]; if (parse_script(b.s ? b.s : "", &root, err, sizeof(err)) != 0) { sp_err(node->line, "%s", err); pc_buf_free(&b); return 2; } pc_buf_free(&b); return eval_cmd(root); }
     if (!strcmp(c, "source") || !strcmp(c, ".")) {
         if (n < 2) { sp_err(node->line, "%s: filename argument required", c); return 2; }
-        FILE *sf = fopen(v[1], "rb"); if (!sf) { sp_err(node->line, "%s: %s", v[1], strerror(errno)); return 127; }
+        FILE *sf = fopen(v[1], "rb"); if (!sf) { sp_err(node->line, "%s: %s", v[1], strerror(errno)); return 1; }
         PcBuf sb; memset(&sb, 0, sizeof(sb)); pc_buf_init(&sb); char rb[4096]; size_t rn;
         while ((rn = fread(rb, 1, sizeof(rb), sf)) > 0) pc_buf_append(&sb, rb, rn); fclose(sf);
         char *sa0 = sh.arg0; char **sargs = sh.args; int snargs = sh.nargs; char **newargs = NULL;
         if (n > 2) { newargs = malloc(sizeof(char *) * (size_t)(n - 2)); for (int k = 0; k < n - 2; k++) newargs[k] = dupstr(v[2 + k]); sh.args = newargs; sh.nargs = n - 2; }
         Cmd *sr = NULL; char serr[400]; int src_rc = 0;
         if (parse_script(sb.s ? sb.s : "", &sr, serr, sizeof(serr)) != 0) { sp_err(node->line, "%s", serr); src_rc = 2; }
-        else { int saved_ret = sh.ret_flag, saved_retc = sh.ret_code; sh.ret_flag = 0; src_rc = eval_cmd(sr); if (sh.ret_flag) { src_rc = sh.ret_code; sh.ret_flag = 0; } if (sh.exit_req) src_rc = sh.exit_code; sh.ret_flag = saved_ret; sh.ret_code = saved_retc; }
+        else { int saved_ret = sh.ret_flag, saved_retc = sh.ret_code; sh.ret_flag = 0; sp_source_depth++; src_rc = eval_cmd(sr); sp_source_depth--; if (sh.ret_flag) { src_rc = sh.ret_code; sh.ret_flag = 0; } if (sh.exit_req) src_rc = sh.exit_code; sh.ret_flag = saved_ret; sh.ret_code = saved_retc; }
         if (newargs) { for (int k = 0; k < n - 2; k++) free(newargs[k]); free(newargs); }
         sh.arg0 = sa0; sh.args = sargs; sh.nargs = snargs; pc_buf_free(&sb); return src_rc;
     }
@@ -1288,7 +1310,7 @@ static int builtin(char **v, int n, Cmd *node)
         if (!strcmp(c, "break")) sh.brk = lvl; else sh.cont = lvl;
         return 0;
     }
-    if (!strcmp(c, "return")) { sh.ret_code = n > 1 ? atoi(v[1]) : sh.status; sh.ret_flag = 1; return sh.ret_code; }
+    if (!strcmp(c, "return")) { if (sh.func_depth <= 0 && sp_source_depth <= 0) { sp_err(node->line, "return: can only `return' from a function or sourced script"); return 2; } sh.ret_code = n > 1 ? atoi(v[1]) : sh.status; sh.ret_flag = 1; return sh.ret_code; }
     if (!strcmp(c, "local")) { if (sh.func_depth <= 0) { sp_err(node->line, "local: can only be used in a function"); return 1; } for (int i = 1; i < n; i++) { char *eq = strchr(v[i], '='); char nm[128]; size_t l = eq ? (size_t)(eq - v[i]) : strlen(v[i]); if (l >= sizeof(nm)) l = sizeof(nm) - 1; memcpy(nm, v[i], l); nm[l] = 0; Local *lo = calloc(1, sizeof(Local)); lo->name = dupstr(nm); char *ov = var_get(nm); lo->had = ov != NULL; lo->val = ov ? dupstr(ov) : NULL; lo->next = sh.locals; sh.locals = lo; var_set(nm, eq ? eq + 1 : "", 0); } return 0; }
     if (!strcmp(c, "shopt")) return 0;
     if (!strcmp(c, "umask")) return 0;
