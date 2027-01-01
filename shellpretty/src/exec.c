@@ -971,7 +971,14 @@ static int builtin(char **v, int n, Cmd *node)
     }
     if (!strcmp(c, "type")) { int start = 1; while (start < n && v[start][0] == '-') start++; for (int i = start; i < n; i++) { char b[1200]; if (is_builtin(v[i])) printf("%s is a shell builtin\n", v[i]); else if (which_file(v[i], b, sizeof(b))) printf("%s is %s\n", v[i], b); else if (is_applet(v[i]) && prettybox_path()) printf("%s is a prettybox applet\n", v[i]); else { printf("%s: not found\n", v[i]); rc = 1; } } return rc; }
     if (!strcmp(c, "trap")) { if (n >= 2 && !strcmp(v[n - 1], "EXIT")) { free(sh.trap_exit); sh.trap_exit = NULL; if (n >= 3 && strcmp(v[1], "-")) sh.trap_exit = dupstr(v[1]); return 0; } if (n >= 2) { sp_err(node->line, "trap: only EXIT traps are supported"); return 2; } return 0; }
-    if (!strcmp(c, "break") || !strcmp(c, "continue")) { if (sh.loop_depth > 0) { if (!strcmp(c, "break")) sh.brk = 1; else sh.cont = 1; } else { sp_err(node->line, "%s: only meaningful in a loop", c); return 1; } return 0; }
+    if (!strcmp(c, "break") || !strcmp(c, "continue")) {
+        int lvl = n > 1 ? atoi(v[1]) : 1;
+        if (n > 1) { char *endp; long lv = strtol(v[1], &endp, 10); if (!v[1][0] || *endp || lv < 1) { sp_err(node->line, "%s: %s: invalid loop level", c, v[1]); return 1; } lvl = (int)lv; }
+        if (sh.loop_depth <= 0) { sp_err(node->line, "%s: only meaningful in a loop", c); return 1; }
+        if (lvl > sh.loop_depth) { sp_err(node->line, "%s: %d: loop count out of range", c, lvl); return 1; }
+        if (!strcmp(c, "break")) sh.brk = lvl; else sh.cont = lvl;
+        return 0;
+    }
     if (!strcmp(c, "return")) { sh.ret_code = n > 1 ? atoi(v[1]) : sh.status; sh.ret_flag = 1; return sh.ret_code; }
     if (!strcmp(c, "local")) { if (sh.func_depth <= 0) { sp_err(node->line, "local: can only be used in a function"); return 1; } for (int i = 1; i < n; i++) { char *eq = strchr(v[i], '='); char nm[128]; size_t l = eq ? (size_t)(eq - v[i]) : strlen(v[i]); if (l >= sizeof(nm)) l = sizeof(nm) - 1; memcpy(nm, v[i], l); nm[l] = 0; Local *lo = calloc(1, sizeof(Local)); lo->name = dupstr(nm); char *ov = var_get(nm); lo->had = ov != NULL; lo->val = ov ? dupstr(ov) : NULL; lo->next = sh.locals; sh.locals = lo; var_set(nm, eq ? eq + 1 : "", 0); } return 0; }
     if (!strcmp(c, "shopt")) return 0;
@@ -1239,6 +1246,13 @@ static int with_redirs(Cmd *c, int (*fn)(Cmd *), Cmd *arg)
     for (int k = 0; k < 3; k++) { dup2(save[k], k); close(save[k]); }
     return rc;
 }
+static int sp_loop_step(void)
+{
+    if (sh.cont > 0) { sh.cont--; return sh.cont == 0 ? 1 : 2; }
+    if (sh.brk > 0) { sh.brk--; return 2; }
+    return 0;
+}
+
 static int eval_inner(Cmd *c)
 {
     if (!c) return 0;
@@ -1300,7 +1314,7 @@ static int eval_inner(Cmd *c)
         if (c->nw > 0) nv = expand_words(c->words, c->nw, &vals);
         else if (!c->has_in && sh.nargs > 0) { vals = malloc(sizeof(char *) * (size_t)sh.nargs); for (int i = 0; i < sh.nargs; i++) vals[i] = dupstr(sh.args[i]); nv = sh.nargs; }
         int rc = 0; sh.loop_depth++;
-        for (int i = 0; i < nv; i++) { var_set(c->name, vals[i], 0); rc = eval_cmd(c->right); if (sh.exit_req || sh.ret_flag) break; if (sh.cont) { sh.cont = 0; continue; } if (sh.brk) { sh.brk = 0; break; } }
+        for (int i = 0; i < nv; i++) { var_set(c->name, vals[i], 0); rc = eval_cmd(c->right); if (sh.exit_req || sh.ret_flag) break; int ls = sp_loop_step(); if (ls == 1) continue; if (ls == 2) break; }
         sh.loop_depth--; for (int i = 0; i < nv; i++) free(vals[i]); free(vals); return rc;
     }
     case C_FOR_ARITH: {
@@ -1309,15 +1323,15 @@ static int eval_inner(Cmd *c)
             if (c->a2 && c->a2[0] && arith(c->a2, NULL) == 0) break;
             rc = eval_cmd(c->right);
             if (sh.exit_req || sh.ret_flag) break;
-            if (sh.cont) sh.cont = 0;
-            if (sh.brk) { sh.brk = 0; break; }
+            if (sh.cont) { sh.cont--; if (sh.cont > 0) break; }
+            else if (sh.brk) { sh.brk--; break; }
             if (c->a3 && c->a3[0]) arith(c->a3, NULL);
         }
         sh.loop_depth--; return rc;
     }
     case C_WHILE: {
         int rc = 0; sh.loop_depth++;
-        for (;;) { sh.no_errexit++; int cr = eval_cmd(c->left); sh.no_errexit--; if (c->neg == 2) cr = !cr; if (cr != 0) break; rc = eval_cmd(c->right); if (sh.exit_req || sh.ret_flag) break; if (sh.cont) { sh.cont = 0; continue; } if (sh.brk) { sh.brk = 0; break; } }
+        for (;;) { sh.no_errexit++; int cr = eval_cmd(c->left); sh.no_errexit--; if (c->neg == 2) cr = !cr; if (cr != 0) break; rc = eval_cmd(c->right); if (sh.exit_req || sh.ret_flag) break; int ls = sp_loop_step(); if (ls == 1) continue; if (ls == 2) break; }
         sh.loop_depth--; return rc;
     }
     case C_CASE: {
