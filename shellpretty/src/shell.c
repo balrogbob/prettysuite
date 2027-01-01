@@ -55,7 +55,7 @@ static int lex_all(const char *src, char *err, size_t ec)
                     size_t ts = 0; if (h->type == 11) while (ts < ll && ls[ts] == '\t') ts++;
                     size_t ee = ll; if (ee > ts && ls[ee - 1] == '\r') ee--;
                     if (ee - ts == strlen(h->s) && !memcmp(ls + ts, h->s, ee - ts)) { i += (int)ll + (le ? 1 : 0); if (le) line++; break; }
-                    pc_buf_append(&b, ls + ts, ll - ts); if (le) { pc_buf_appendc(&b, '\n'); i += (int)ll + 1; line++; } else i += (int)ll;
+                    { size_t al = ll - ts; if (al && ls[ts + al - 1] == '\r') al--; pc_buf_append(&b, ls + ts, al); } if (le) { pc_buf_appendc(&b, '\n'); i += (int)ll + 1; line++; } else i += (int)ll;
                     if (!le) break;
                 }
                 h->here = b.s ? b.s : pc_strdup(""); np = 0;

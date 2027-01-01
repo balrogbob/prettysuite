@@ -203,6 +203,23 @@ static char *expand_heredoc(const char *raw) { SV s; memset(&s, 0, sizeof(s)); e
 
 static char *command_subst(const char *code)
 {
+#ifdef __ANDOC_WINDOWS__
+    static unsigned long cseq = 0;
+    char cpath[256]; snprintf(cpath, sizeof(cpath), "shellpretty-subst-%ld-%lu.tmp", (long)getpid(), ++cseq);
+    fflush(stdout); int saved = dup(1); int fd = open(cpath, O_WRONLY | O_CREAT | O_TRUNC, 0666);
+    if (fd < 0) { if (saved >= 0) close(saved); return dupstr(""); }
+    dup2(fd, 1); if (fd > 1) close(fd);
+    Shell snap = sh; Cmd *root = NULL; char err[400]; int rc = 0;
+    if (parse_script(code, &root, err, sizeof(err)) != 0) { fprintf(stderr, "shellpretty: %s\n", err); rc = 2; }
+    else { rc = eval_cmd(root); if (snap.exit_req) rc = snap.exit_code; }
+    fflush(stdout); if (saved >= 0) { dup2(saved, 1); close(saved); }
+    sh = snap; sh.exit_req = 0; sh.exit_code = 0; sh.ret_flag = 0; sh.brk = 0; sh.cont = 0;
+    PcBuf b; memset(&b, 0, sizeof(b)); pc_buf_init(&b); fd = open(cpath, O_RDONLY);
+    if (fd >= 0) { char rb[4096]; ssize_t n; while ((n = read(fd, rb, sizeof(rb))) > 0) pc_buf_append(&b, rb, (size_t)n); close(fd); }
+    unlink(cpath);
+    if (b.len) { while (b.len && (b.s[b.len - 1] == '\n' || b.s[b.len - 1] == '\r')) b.len--; b.s[b.len] = 0; }
+    size_t l = b.len; char *r = pc_buf_take(&b, &l); return r ? r : dupstr("");
+#else
     int pp[2]; if (pipe(pp) != 0) return dupstr("");
     fflush(stdout); pid_t pid = fork();
     if (pid == 0) { close(pp[0]); dup2(pp[1], 1); close(pp[1]); Shell saved = sh; saved.exit_req = 0; saved.exit_code = 0; saved.ret_flag = 0; Cmd *root = NULL; char err[400]; if (parse_script(code, &root, err, sizeof(err)) != 0) { fprintf(stderr, "shellpretty: %s\n", err); _exit(2); } int rc = eval_cmd(root); child_exit(saved.exit_req ? saved.exit_code : rc); }
@@ -211,6 +228,7 @@ static char *command_subst(const char *code)
     close(pp[0]); int st = 0; waitpid(pid, &st, 0);
     if (b.len) { while (b.len && (b.s[b.len - 1] == '\n' || b.s[b.len - 1] == '\r')) b.len--; b.s[b.len] = 0; }
     size_t l = b.len; char *r = pc_buf_take(&b, &l); return r ? r : dupstr("");
+#endif
 }
 
 /* ---------------------------- redirections ---------------------------- */
@@ -444,25 +462,18 @@ static int which_file(const char *name, char *out, size_t cap)
     struct stat st;
     char cand[1400];
     if (strchr(name, '/')) {
+        if (!strchr(name, '.')) { snprintf(cand, sizeof(cand), "%s.exe", name); for (char *cq = cand; *cq; cq++) if (*cq == '\\') *cq = '/'; if (stat(cand, &st) == 0 && S_ISREG(st.st_mode)) { if (out) snprintf(out, cap, "%s", cand); return 1; } }
         if (stat(name, &st) == 0 && S_ISREG(st.st_mode)) { if (out) snprintf(out, cap, "%s", name); return 1; }
-        snprintf(cand, sizeof(cand), "%s.exe", name);
-        for (char *cq = cand; *cq; cq++) if (*cq == '\\') *cq = '/'; if (stat(cand, &st) == 0 && S_ISREG(st.st_mode)) { if (out) snprintf(out, cap, "%s", cand); return 1; }
         return 0;
     }
     const char *path = getenv("PATH"); if (!path) path = "";
-#ifdef __ANDOC_WINDOWS__
-    const char *seps = ";";
-#else
-    const char *seps = ":";
-#endif
+    const char *seps = strchr(path, ';') ? ";" : ":";
     const char *p = path;
     while (*p) {
         const char *e = p; while (*e && !strchr(seps, *e)) e++;
         size_t dl = (size_t)(e - p);
+        if (!strchr(name, '.')) { snprintf(cand, sizeof(cand), "%.*s/%s.exe", dl ? (int)dl : 1, dl ? p : ".", name); for (char *cq = cand; *cq; cq++) if (*cq == '\\') *cq = '/'; if (stat(cand, &st) == 0 && S_ISREG(st.st_mode)) { if (out) snprintf(out, cap, "%s", cand); return 1; } }
         if (dl == 0) snprintf(cand, sizeof(cand), "./%s", name); else snprintf(cand, sizeof(cand), "%.*s/%s", (int)dl, p, name);
-        for (char *cq = cand; *cq; cq++) if (*cq == '\\') *cq = '/'; if (stat(cand, &st) == 0 && S_ISREG(st.st_mode)) { if (out) snprintf(out, cap, "%s", cand); return 1; }
-        snprintf(cand, sizeof(cand), "%.*s/%s.exe", dl ? (int)dl : 1, dl ? p : ".", name);
-        for (char *cq = cand; *cq; cq++) if (*cq == '\\') *cq = '/';
         for (char *cq = cand; *cq; cq++) if (*cq == '\\') *cq = '/'; if (stat(cand, &st) == 0 && S_ISREG(st.st_mode)) { if (out) snprintf(out, cap, "%s", cand); return 1; }
         p = *e ? e + 1 : e;
     }
@@ -537,7 +548,7 @@ static int eval_simple(Cmd *c)
     if (sh.opt_x) { fprintf(stderr, "+"); for (int i = 0; i < nw_exp; i++) fprintf(stderr, " %s", words[i]); fputc('\n', stderr); }
     if (is_builtin(argv0)) {
         int save[3] = { -1, -1, -1 };
-        if (c->redirs) { for (int k = 0; k < 3; k++) save[k] = dup(k); if (apply_redirs(c->redirs) != 0) { sp_err(c->line, "redirection failed"); for (int k = 0; k < 3; k++) if (save[k] >= 0) { dup2(save[k], k); close(save[k]); } for (int i = 0; i < nw_exp; i++) free(words[i]); free(words); return 1; } }
+        if (c->redirs) { for (int k = 0; k < 3; k++) save[k] = dup(k); if (apply_redirs(c->redirs) != 0) { sp_err(c->line, "redirection failed: %s", strerror(errno)); for (int k = 0; k < 3; k++) if (save[k] >= 0) { dup2(save[k], k); close(save[k]); } for (int i = 0; i < nw_exp; i++) free(words[i]); free(words); return 1; } }
         /* temporary prefix env for builtins */
         for (int k = 0; k < np; k++) var_set(prefix_names[k], prefix_vals[k], 0);
         fflush(stdout); int rc = builtin(words, nw_exp, c);
@@ -546,7 +557,7 @@ static int eval_simple(Cmd *c)
     }
     int line = c->line; pid_t pid = fork();
     if (pid == 0) {
-        if (apply_redirs(c->redirs) != 0) { sp_err(line, "redirection failed"); _exit(1); }
+        if (apply_redirs(c->redirs) != 0) { sp_err(line, "redirection failed: %s", strerror(errno)); _exit(1); }
         for (int k = 0; k < np; k++) { var_set(prefix_names[k], prefix_vals[k], 1); setenv(prefix_names[k], prefix_vals[k], 1); }
         for (Var *v = sh.vars; v; v = v->next) if (v->exported) setenv(v->name, v->val, 1);
         if (!strcmp(argv0, "sh") || !strcmp(argv0, "bash") || !strcmp(argv0, "shellpretty")) {
@@ -583,7 +594,7 @@ static int with_redirs(Cmd *c, int (*fn)(Cmd *), Cmd *arg)
 {
     if (!c->redirs) return fn(arg);
     int save[3]; for (int k = 0; k < 3; k++) save[k] = dup(k);
-    if (apply_redirs(c->redirs) != 0) { sp_err(c->line, "redirection failed"); for (int k = 0; k < 3; k++) { dup2(save[k], k); close(save[k]); } return 1; }
+    if (apply_redirs(c->redirs) != 0) { sp_err(c->line, "redirection failed: %s", strerror(errno)); for (int k = 0; k < 3; k++) { dup2(save[k], k); close(save[k]); } return 1; }
     fflush(stdout); int rc = fn(arg); fflush(stdout);
     for (int k = 0; k < 3; k++) { dup2(save[k], k); close(save[k]); }
     return rc;
@@ -597,6 +608,25 @@ static int eval_inner(Cmd *c)
     case C_AND: { int r = eval_cmd(c->left); if (sh.exit_req || sh.brk || sh.cont || sh.ret_flag) return r; if (r == 0) return eval_cmd(c->right); return r; }
     case C_OR: { int r = eval_cmd(c->left); if (sh.exit_req || sh.brk || sh.cont || sh.ret_flag) return r; if (r != 0) return eval_cmd(c->right); return r; }
     case C_PIPE: {
+#ifdef __ANDOC_WINDOWS__
+        /* Native BP fallback: native pipe/dup2 across fork does not carry data.
+         * Connect stages sequentially through a private temp file in the
+         * current directory, redirecting this process's fds around each stage. */
+        static unsigned long pseq = 0;
+        char tpath[256]; snprintf(tpath, sizeof(tpath), "shellpretty-pipe-%ld-%lu.tmp", (long)getpid(), ++pseq);
+        fflush(stdout); fflush(stderr);
+        int save1 = dup(1); int fd = open(tpath, O_WRONLY | O_CREAT | O_TRUNC, 0666);
+        if (fd < 0) { if (save1 >= 0) close(save1); return 1; }
+        dup2(fd, 1); if (fd > 1) close(fd);
+        int r1 = eval_cmd(c->left);
+        fflush(stdout); if (save1 >= 0) { dup2(save1, 1); close(save1); }
+        if (sh.exit_req) { unlink(tpath); return sh.exit_code; }
+        int save0 = dup(0); fd = open(tpath, O_RDONLY); int r2 = 1;
+        if (fd >= 0) { dup2(fd, 0); if (fd > 0) close(fd); r2 = eval_cmd(c->right); fflush(stdout); if (save0 >= 0) { dup2(save0, 0); close(save0); } }
+        else if (save0 >= 0) close(save0);
+        unlink(tpath);
+        if (sh.pipefail) return r2 ? r2 : r1; return r2;
+#else
         int p[2]; if (pipe(p) != 0) return 1; fflush(stdout); fflush(stderr);
         pid_t l = fork();
         if (l == 0) { close(p[0]); dup2(p[1], 1); close(p[1]); int r = eval_cmd(c->left); child_exit(sh.exit_req ? sh.exit_code : r); }
@@ -605,11 +635,13 @@ static int eval_inner(Cmd *c)
         close(p[0]); close(p[1]); int s1 = 0, s2 = 0; waitpid(l, &s1, 0); waitpid(rpid, &s2, 0);
         int r1 = WIFEXITED(s1) ? WEXITSTATUS(s1) : 128 + WTERMSIG(s1); int r2 = WIFEXITED(s2) ? WEXITSTATUS(s2) : 128 + WTERMSIG(s2);
         if (sh.pipefail) return r2 ? r2 : r1; return r2;
+#endif
     }
     case C_SUBSHELL: {
+        int se = sh.exit_req, sc = sh.exit_code, sbt = sh.ret_flag;
         fflush(stdout); fflush(stderr); pid_t pid = fork();
         if (pid == 0) { int r = eval_cmd(c->left); child_exit(sh.exit_req ? sh.exit_code : r); }
-        int st = 0; waitpid(pid, &st, 0); return WIFEXITED(st) ? WEXITSTATUS(st) : 128 + WTERMSIG(st);
+        int st = 0; waitpid(pid, &st, 0); sh.exit_req = se; sh.exit_code = sc; sh.ret_flag = sbt; sh.brk = sh.cont = 0; return WIFEXITED(st) ? WEXITSTATUS(st) : 128 + WTERMSIG(st);
     }
     case C_GROUP: return eval_cmd(c->left);
     case C_IF: {
@@ -648,7 +680,7 @@ int eval_cmd(Cmd *c)
     if (c->kind == C_SIMPLE || !c->redirs) rc = eval_inner(c);
     else {
         int save[3]; for (int k = 0; k < 3; k++) save[k] = dup(k);
-        if (apply_redirs(c->redirs) != 0) { sp_err(c->line, "redirection failed"); rc = 1; }
+        if (apply_redirs(c->redirs) != 0) { sp_err(c->line, "redirection failed: %s", strerror(errno)); rc = 1; }
         else { fflush(stdout); rc = eval_inner(c); fflush(stdout); }
         for (int k = 0; k < 3; k++) { dup2(save[k], k); close(save[k]); }
     }
