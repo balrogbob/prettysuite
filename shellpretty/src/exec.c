@@ -3584,7 +3584,12 @@ static int native_spawn_pipeline(Cmd *c, int *handled)
             const char *ov = getenv(ss[i].pnames[k]); envhad[k] = ov != NULL; envold[k] = ov ? dupstr(ov) : NULL;
             setenv(ss[i].pnames[k], ss[i].pvals[k], 1);
         }
+        char *selfx = sp_self_exe(); int selfstage = selfx && ss[i].path && !strcmp(selfx, ss[i].path); free(selfx);
+        const char *markold = selfstage ? getenv("SHELLPRETTY_INTERNAL_STAGE") : NULL; char *marksave = markold ? dupstr(markold) : NULL;
+        if (selfstage) setenv("SHELLPRETTY_INTERNAL_STAGE", "1", 1);
         pid_t pid = 0; int sr = posix_spawn(&pid, ss[i].path, &fa, NULL, ss[i].argv, environ);
+        if (selfstage) { if (marksave) setenv("SHELLPRETTY_INTERNAL_STAGE", marksave, 1); else unsetenv("SHELLPRETTY_INTERNAL_STAGE"); }
+        free(marksave);
         for (int k = 0; k < ss[i].npref; k++) {
             if (envhad[k]) setenv(ss[i].pnames[k], envold[k], 1); else unsetenv(ss[i].pnames[k]);
             free(envold[k]);
@@ -3859,12 +3864,21 @@ int main(int argc, char **argv)
     sp_install_handlers();
     memset(&sh, 0, sizeof(sh)); sh.args = NULL; sh.arg0 = dupstr("shellpretty");
     sh.opt_extra = (1u << 1) | (1u << 6) | (1u << 10);
+    int internal_stage = getenv("SHELLPRETTY_INTERNAL_STAGE") != NULL;
+    if (internal_stage) unsetenv("SHELLPRETTY_INTERNAL_STAGE");
     for (char **e = environ; e && *e; e++) {
         const char *eq = strchr(*e, '='); if (!eq) continue;
         size_t l = (size_t)(eq - *e); if (l >= 256) continue; char nm[256]; memcpy(nm, *e, l); nm[l] = 0;
         var_set(nm, eq + 1, 1);
     }
     { char pcwd[1200]; if (getcwd(pcwd, sizeof(pcwd))) var_set("PWD", pcwd, 1); }
+    if (!internal_stage) {
+        const char *sv = var_get("SHLVL"); long sl = 1; int valid = 0;
+        if (sv && *sv) { char *send = NULL; long v = strtol(sv, &send, 10); if (send != sv && send && *send == 0) { sl = v + 1; valid = 1; } }
+        if (!valid) sl = 1;
+        if (sl < 0) sl = 0;
+        char sb[32]; snprintf(sb, sizeof(sb), "%ld", sl); var_set("SHLVL", sb, 1);
+    }
     var_set("BASH_VERSION", "5.3.9(1)-release", 0);
     var_set("BASH_VERSINFO", "5", 0);
     if (argc < 2) { help(); return 2; }
