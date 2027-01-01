@@ -3337,6 +3337,18 @@ static int eval_simple(Cmd *c)
         if (nw_exp == 0) var_set(nm, val, 0); else if (np < 32) { prefix_names[np] = dupstr(nm); prefix_vals[np] = dupstr(val); np++; }
         free(val);
     }
+    if ((sh.opt_extra & (1u << 11)) && nw_exp > 1) {
+        int dst = 1;
+        for (int wi = 1; wi < nw_exp; wi++) {
+            char *weq = strchr(words[wi], '='); int wvalid = weq && weq > words[wi];
+            if (wvalid) { for (const char *wq = words[wi]; wq < weq; wq++) if (!isalnum((unsigned char)*wq) && *wq != '_') { wvalid = 0; break; } if (!(isalpha((unsigned char)words[wi][0]) || words[wi][0] == '_')) wvalid = 0; }
+            if (wvalid) {
+                if (np < 32) { size_t nl = (size_t)(weq - words[wi]); char *kn = (char *)malloc(nl + 1); memcpy(kn, words[wi], nl); kn[nl] = 0; prefix_names[np] = kn; prefix_vals[np] = dupstr(weq + 1); np++; }
+                free(words[wi]);
+            } else words[dst++] = words[wi];
+        }
+        nw_exp = dst; words[nw_exp] = NULL;
+    }
     if (nw_exp == 1 && words[0] && words[0][0] == '\0' && c->nw > first_cmd && !strncmp(c->words[first_cmd].raw, "$(", 2)) {
         free(words[0]); free(words); words = NULL; nw_exp = 0;
     }
@@ -3414,6 +3426,8 @@ static int eval_simple(Cmd *c)
         char **oldargs = sh.args; int oldn = sh.nargs; char *old0 = sh.arg0;
         char *oldfn = var_get("FUNCNAME"); char *oldfnv = oldfn ? dupstr(oldfn) : NULL; var_set("FUNCNAME", fn->name, 0);
         sh.args = words + 1; sh.nargs = nw_exp - 1; sh.arg0 = argv0; sh.func_depth++;
+        char *fp_old[32]; int fp_had[32], fp_exp[32];
+        for (int fk = 0; fk < np && fk < 32; fk++) { char *ov = var_get(prefix_names[fk]); fp_had[fk] = ov != NULL; fp_old[fk] = ov ? dupstr(ov) : NULL; Var *fv = vfind(prefix_names[fk]); fp_exp[fk] = fv ? fv->exported : 0; var_set(prefix_names[fk], prefix_vals[fk], 1); }
         int call_pushed = 0;
         if (sp_call_n > 0 && sp_call_n < SP_CALL_MAX) {
             SpCallFrame *cf = &sp_calls[sp_call_n - 1]; SpCallFrame *nf = &sp_calls[sp_call_n];
@@ -3453,6 +3467,11 @@ static int eval_simple(Cmd *c)
         }
         if (oldfnv) { var_set("FUNCNAME", oldfnv, 0); free(oldfnv); } else var_unset("FUNCNAME");
         if (call_pushed) sp_call_n--;
+        for (int fk = 0; fk < np && fk < 32; fk++) {
+            if (fp_had[fk]) { var_set(prefix_names[fk], fp_old[fk] ? fp_old[fk] : "", fp_exp[fk]); Var *fv = vfind(prefix_names[fk]); if (fv) fv->exported = fp_exp[fk]; }
+            else { var_unset(prefix_names[fk]); unsetenv(prefix_names[fk]); }
+            free(fp_old[fk]);
+        }
         sp_err_trap_ran = 0;
         sh.args = oldargs; sh.nargs = oldn; sh.arg0 = old0; free(words); return rc;
     }
