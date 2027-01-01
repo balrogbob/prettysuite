@@ -48,14 +48,24 @@ int deck_export_html(const Deck *d, const char *title_hint, char **out,
                      size_t *out_len, char *err, size_t errcap);
 
 /* Export the deck as a PowerPoint .pptx (PresentationML) package: 16:9 slides
- * with a title text box and a formatted body text box. Caller frees *out. */
+ * with a title/content text box, formatted text, native picture shapes for
+ * decodable local images (embedded PNG media, alt text) and pipe-text rows
+ * for tables. Caller frees *out. */
 int deck_export_pptx(const Deck *d, const char *title_hint, unsigned char **out,
                      size_t *out_len, char *err, size_t errcap);
+/* Extended export: resolves local image references relative to base_dir and
+ * embeds decodable raster images as PNG media parts with picture shapes and
+ * per-slide image relationships. Unresolvable images remain alt placeholders. */
+int deck_export_pptx_ex(const Deck *d, const char *title_hint, const char *base_dir,
+                        unsigned char **out, size_t *out_len, char *err, size_t errcap);
 
 /* Import a PowerPoint .pptx package (ZIP + PresentationML XML) back into a
  * Markdown-slide deck: each slide becomes "# Title" plus recovered text
  * blocks (paragraphs, emphasis runs, bullet/task/ordered lists, quotes, code
- * blocks, table text lines). Replaces *d only on success; returns 0 / -1. */
+ * blocks, pipe tables restored from consecutive pipe-separated rows, embedded
+ * pictures extracted as normalized PNG assets beside the input and linked as
+ * Markdown images; unsupported/unreadable pictures remain alt placeholders).
+ * Replaces *d only on success; returns 0 / -1. */
 int deck_import_pptx(const char *path, Deck *d, char *err, size_t errcap);
 
 #endif /* SLIDE_DECK_H */

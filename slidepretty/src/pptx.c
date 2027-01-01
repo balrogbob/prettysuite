@@ -7,9 +7,12 @@
 #include "pc.h"
 #include "archive.h"
 
+#include <ctype.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include "stb_image.h"
+#include "stb_image_write.h"
 
 static void px_esc(PcBuf *out, const char *s, size_t n)
 {
@@ -31,6 +34,155 @@ static void px_esc(PcBuf *out, const char *s, size_t n)
 }
 
 typedef struct { int size; int bold, italic, strike, code, link, quote; } PxStyle;
+
+typedef struct {
+    char *url;                  /* resolved source reference (cache key) */
+    unsigned char *png;         /* normalized RGBA PNG bytes */
+    size_t len;
+    int w, h;
+} PxMedia;
+
+typedef struct { int media; char *alt; } PxPic;
+
+typedef struct {
+    PxPic *pics;
+    int npics, cpics;
+} PxSlidePics;
+
+typedef struct {
+    const char *base_dir;
+    PxMedia *media;
+    int nmedia, cmedia;
+    char **embedded_urls;       /* URLs successfully embedded on this slide */
+    int nemb, cemb;
+} PxExportCtx;
+
+static PxExportCtx *px_ctx = NULL;
+
+static void px_write_cb(void *ctx, void *data, int size)
+{
+    if (ctx && data && size > 0) pc_buf_append((PcBuf *)ctx, (const char *)data, (size_t)size);
+}
+
+static void px_percent_decode(const char *src, char *dst, size_t cap)
+{
+    size_t o = 0;
+    for (size_t i = 0; src && src[i] && o + 1 < cap; i++) {
+        if (src[i] == '%' && isxdigit((unsigned char)src[i + 1]) && isxdigit((unsigned char)src[i + 2])) {
+            int hi = isdigit((unsigned char)src[i + 1]) ? src[i + 1] - '0' : (tolower((unsigned char)src[i + 1]) - 'a' + 10);
+            int lo = isdigit((unsigned char)src[i + 2]) ? src[i + 2] - '0' : (tolower((unsigned char)src[i + 2]) - 'a' + 10);
+            dst[o++] = (char)((hi << 4) | lo);
+            i += 2;
+        } else dst[o++] = src[i];
+    }
+    dst[o] = '\0';
+}
+
+/* Load a local raster image and encode it as RGBA PNG for the media part.
+ * Remote/data URLs, missing files and unsupported formats return -1. */
+static int px_load_png(PxExportCtx *x, const char *url, unsigned char **out, size_t *outlen, int *ow, int *oh)
+{
+    if (out) *out = NULL;
+    if (outlen) *outlen = 0;
+    if (ow) *ow = 0;
+    if (oh) *oh = 0;
+    if (!x || !url || !url[0]) return -1;
+    if (!strncmp(url, "http://", 7) || !strncmp(url, "https://", 8) || !strncmp(url, "data:", 5) || !strncmp(url, "//", 2)) return -1;
+    const char *p = url;
+    if (!strncmp(p, "file://", 7)) p += 7;
+    char decoded[1024], path[2048];
+    px_percent_decode(p, decoded, sizeof(decoded));
+    if (decoded[0] == '/') snprintf(path, sizeof(path), "%s", decoded);
+    else if (x->base_dir && x->base_dir[0]) snprintf(path, sizeof(path), "%s/%s", x->base_dir, decoded);
+    else snprintf(path, sizeof(path), "%s", decoded);
+    int w = 0, h = 0, n = 0;
+    unsigned char *pix = stbi_load(path, &w, &h, &n, 4);
+    if (!pix || w <= 0 || h <= 0) { if (pix) stbi_image_free(pix); return -1; }
+    PcBuf png;
+    memset(&png, 0, sizeof(png));
+    pc_buf_init(&png);
+    int ok = stbi_write_png_to_func(px_write_cb, &png, w, h, 4, pix, w * 4);
+    stbi_image_free(pix);
+    if (!ok || png.len == 0) { pc_buf_free(&png); return -1; }
+    pc_buf_cstr(&png);
+    size_t l = 0;
+    unsigned char *bytes = (unsigned char *)pc_buf_take(&png, &l);
+    if (!bytes) return -1;
+    if (out) *out = bytes; else free(bytes);
+    if (outlen) *outlen = l;
+    if (ow) *ow = w;
+    if (oh) *oh = h;
+    return 0;
+}
+
+static int px_is_embedded_url(const char *url)
+{
+    if (!px_ctx || !url) return 0;
+    for (int i = 0; i < px_ctx->nemb; i++) if (!strcmp(px_ctx->embedded_urls[i], url)) return 1;
+    return 0;
+}
+
+static void px_mark_embedded_url(PxExportCtx *x, const char *url)
+{
+    if (!x || !url) return;
+    for (int i = 0; i < x->nemb; i++) if (!strcmp(x->embedded_urls[i], url)) return;
+    if (x->nemb == x->cemb) {
+        int nc = x->cemb ? x->cemb * 2 : 8;
+        char **nv = (char **)realloc(x->embedded_urls, sizeof(char *) * (size_t)nc);
+        if (!nv) return;
+        x->embedded_urls = nv; x->cemb = nc;
+    }
+    x->embedded_urls[x->nemb] = pc_strdup(url);
+    if (x->embedded_urls[x->nemb]) x->nemb++;
+}
+
+static int px_media_index(PxExportCtx *x, const char *url, const unsigned char *png, size_t len, int w, int h)
+{
+    for (int i = 0; i < x->nmedia; i++) if (!strcmp(x->media[i].url, url)) return i;
+    if (x->nmedia == x->cmedia) {
+        int nc = x->cmedia ? x->cmedia * 2 : 8;
+        PxMedia *nm = (PxMedia *)realloc(x->media, sizeof(PxMedia) * (size_t)nc);
+        if (!nm) return -1;
+        x->media = nm; x->cmedia = nc;
+    }
+    unsigned char *copy = (unsigned char *)malloc(len ? len : 1);
+    char *urlcopy = pc_strdup(url);
+    if (!copy || !urlcopy) { free(copy); free(urlcopy); return -1; }
+    if (len) memcpy(copy, png, len);
+    PxMedia *m = &x->media[x->nmedia];
+    m->url = urlcopy; m->png = copy; m->len = len; m->w = w; m->h = h;
+    return x->nmedia++;
+}
+
+static void px_add_pic(PxSlidePics *sp, int media, const char *alt)
+{
+    if (sp->npics == sp->cpics) {
+        int nc = sp->cpics ? sp->cpics * 2 : 4;
+        PxPic *npics = (PxPic *)realloc(sp->pics, sizeof(PxPic) * (size_t)nc);
+        if (!npics) return;
+        sp->pics = npics; sp->cpics = nc;
+    }
+    sp->pics[sp->npics].media = media;
+    sp->pics[sp->npics].alt = pc_strdup(alt && alt[0] ? alt : "image");
+    if (!sp->pics[sp->npics].alt) return;
+    sp->npics++;
+}
+
+static void px_free_pics(PxSlidePics *sp)
+{
+    for (int i = 0; i < sp->npics; i++) free(sp->pics[i].alt);
+    free(sp->pics);
+    memset(sp, 0, sizeof(*sp));
+}
+
+static void px_free_ctx(PxExportCtx *x)
+{
+    for (int i = 0; i < x->nmedia; i++) { free(x->media[i].url); free(x->media[i].png); }
+    free(x->media);
+    for (int i = 0; i < x->nemb; i++) free(x->embedded_urls[i]);
+    free(x->embedded_urls);
+    memset(x, 0, sizeof(*x));
+}
 
 static void px_run(PcBuf *out, const char *text, size_t len, const PxStyle *st)
 {
@@ -105,6 +257,7 @@ static void px_inlines(PcBuf *out, MdInline *in, PxStyle st)
             break;
         }
         case MD_IN_IMAGE: {
+            if (px_is_embedded_url(in->url)) break; /* exported as a real picture shape */
             char alt[256] = "";
             if (in->children) md_plain_text(in->children, alt, sizeof(alt));
             if (!alt[0] && in->text) snprintf(alt, sizeof(alt), "%s", in->text);
@@ -287,11 +440,62 @@ static void px_blocks(PcBuf *out, MdBlock *blk, PxStyle base, int in_quote)
     }
 }
 
+/* ------------------------------------------------------------------ */
+/* Image pre-scan (embedded pictures)                                  */
+/* ------------------------------------------------------------------ */
+
+static void px_scan_inlines(PxExportCtx *x, MdInline *in, PxSlidePics *sp);
+
+static void px_scan_image(PxExportCtx *x, MdInline *in, PxSlidePics *sp)
+{
+    if (!in->url || !in->url[0]) return;
+    unsigned char *png = NULL;
+    size_t len = 0;
+    int w = 0, h = 0;
+    if (px_load_png(x, in->url, &png, &len, &w, &h) != 0) return;
+    int media = px_media_index(x, in->url, png, len, w, h);
+    free(png);
+    if (media < 0) return;
+    char alt[512] = "";
+    if (in->children) md_plain_text(in->children, alt, sizeof(alt));
+    if (!alt[0] && in->text) snprintf(alt, sizeof(alt), "%s", in->text);
+    for (char *q = alt; *q; q++) if (*q == '\n' || *q == '\r' || *q == '\t') *q = ' ';
+    px_add_pic(sp, media, alt[0] ? alt : "image");
+    px_mark_embedded_url(x, in->url);
+}
+
+static void px_scan_inlines(PxExportCtx *x, MdInline *in, PxSlidePics *sp)
+{
+    for (; in; in = in->next) {
+        if (in->kind == MD_IN_IMAGE) px_scan_image(x, in, sp);
+        if (in->children) px_scan_inlines(x, in->children, sp);
+    }
+}
+
+static void px_scan_blocks(PxExportCtx *x, MdBlock *b, PxSlidePics *sp)
+{
+    for (; b; b = b->next) {
+        if (b->inlines) px_scan_inlines(x, b->inlines, sp);
+        if (b->children) px_scan_blocks(x, b->children, sp);
+        if (b->kind == MD_BLOCK_TABLE && b->table) {
+            int cells = (b->table->nrows + 1) * b->table->ncols;
+            for (int i = 0; i < cells; i++) px_scan_inlines(x, b->table->cells[i].inlines, sp);
+        }
+    }
+}
+
+static void px_scan_doc(PxExportCtx *x, MdDoc *doc, PxSlidePics *sp)
+{
+    if (!doc || !doc->blocks) return;
+    px_scan_blocks(x, doc->blocks->children, sp);
+}
+
 static const char *PX_CONTENT_TYPES_HEAD =
     "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n"
     "<Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\">"
     "<Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/>"
     "<Default Extension=\"xml\" ContentType=\"application/xml\"/>"
+    "<Default Extension=\"png\" ContentType=\"image/png\"/>"
     "<Default Extension=\"txt\" ContentType=\"text/plain\"/>"
     "<Override PartName=\"/ppt/presentation.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.presentationml.presentation.main+xml\"/>"
     "<Override PartName=\"/ppt/slideMasters/slideMaster1.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.presentationml.slideMaster+xml\"/>"
@@ -408,11 +612,36 @@ static void px_text_shape(PcBuf *out, int id, const char *name, long x, long y, 
     pc_buf_append(out, "</p:txBody></p:sp>", strlen("</p:txBody></p:sp>"));
 }
 
-static void px_slide_xml(PcBuf *out, const Deck *d, int idx)
+static void px_picture_xml(PcBuf *out, int id, int rid, const char *alt, long x, long y, long cx, long cy)
+{
+    pc_buf_append(out, "<p:pic><p:nvPicPr><p:cNvPr id=\"", strlen("<p:pic><p:nvPicPr><p:cNvPr id=\""));
+    pc_buf_appendf(out, "%d", id);
+    pc_buf_append(out, "\" name=\"Picture ", strlen("\" name=\"Picture "));
+    pc_buf_appendf(out, "%d", id - 3);
+    pc_buf_append(out, "\" descr=\"", strlen("\" descr=\""));
+    px_esc(out, alt ? alt : "", alt ? strlen(alt) : 0);
+    pc_buf_append(out, "\"/><p:cNvPicPr><a:picLocks noChangeAspect=\"1\"/></p:cNvPicPr><p:nvPr/></p:nvPicPr>", strlen("\"/><p:cNvPicPr><a:picLocks noChangeAspect=\"1\"/></p:cNvPicPr><p:nvPr/></p:nvPicPr>"));
+    pc_buf_append(out, "<p:blipFill><a:blip r:embed=\"rId", strlen("<p:blipFill><a:blip r:embed=\"rId"));
+    pc_buf_appendf(out, "%d", rid);
+    pc_buf_append(out, "\"/><a:stretch><a:fillRect/></a:stretch></p:blipFill>", strlen("\"/><a:stretch><a:fillRect/></a:stretch></p:blipFill>"));
+    pc_buf_append(out, "<p:spPr><a:xfrm><a:off x=\"", strlen("<p:spPr><a:xfrm><a:off x=\""));
+    pc_buf_appendf(out, "%ld", x);
+    pc_buf_append(out, "\" y=\"", strlen("\" y=\""));
+    pc_buf_appendf(out, "%ld", y);
+    pc_buf_append(out, "\"/><a:ext cx=\"", strlen("\"/><a:ext cx=\""));
+    pc_buf_appendf(out, "%ld", cx);
+    pc_buf_append(out, "\" cy=\"", strlen("\" cy=\""));
+    pc_buf_appendf(out, "%ld", cy);
+    pc_buf_append(out, "\"/></a:xfrm><a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom></p:spPr></p:pic>", strlen("\"/></a:xfrm><a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom></p:spPr></p:pic>"));
+}
+
+static void px_slide_xml(PcBuf *out, const Deck *d, int idx, PxExportCtx *ctx, PxSlidePics *sp)
 {
     char title[512];
     deck_slide_title(d, idx, title, sizeof(title));
     MdDoc *doc = md_parse(d->slides[idx].src ? d->slides[idx].src : "", d->slides[idx].len);
+    px_ctx = ctx;
+    if (doc) px_scan_doc(ctx, doc, sp);
     PcBuf body;
     memset(&body, 0, sizeof(body)); pc_buf_init(&body);
     PxStyle base = { 18, 0, 0, 0, 0, 0, 0 };
@@ -440,12 +669,30 @@ static void px_slide_xml(PcBuf *out, const Deck *d, int idx)
     px_run(&title_p, title, strlen(title), &ts);
     px_p_end(&title_p, tsize);
     px_text_shape(out, 2, "Title", 548640, 320040, 11094600, 731520, "t", &title_p);
-    px_text_shape(out, 3, "Content", 685800, 1188720, 10820400, 5212080, "t", &body);
+    int has_pics = sp->npics > 0;
+    px_text_shape(out, 3, "Content", 685800, 1188720, 10820400, has_pics ? 2310000 : 5212080, "t", &body);
+    if (has_pics) {
+        const long rx = 685800, ry = 3860000, rw = 10820400, rh = 2490000;
+        long cell_w = rw / sp->npics;
+        for (int j = 0; j < sp->npics; j++) {
+            const PxMedia *m = &ctx->media[sp->pics[j].media];
+            long avail_w = cell_w - 120000;
+            long avail_h = rh - 120000;
+            long cx = avail_w, cy = (long)((double)m->h * (double)avail_w / (double)m->w);
+            if (cy > avail_h) { cy = avail_h; cx = (long)((double)m->w * (double)avail_h / (double)m->h); }
+            if (cx < 10000) cx = 10000;
+            if (cy < 10000) cy = 10000;
+            long x = rx + (long)j * cell_w + (cell_w - cx) / 2;
+            long y = ry + (rh - cy) / 2;
+            px_picture_xml(out, 4 + j, 2 + j, sp->pics[j].alt, x, y, cx, cy);
+        }
+    }
     pc_buf_append(out, "</p:spTree></p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:sld>",
                  strlen("</p:spTree></p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:sld>"));
     pc_buf_free(&title_p);
     pc_buf_free(&body);
     if (doc) md_free(doc);
+    px_ctx = NULL;
 }
 
 static void px_core(PcBuf *out, const char *title)
@@ -465,8 +712,8 @@ static void px_core(PcBuf *out, const char *title)
     pc_buf_append(out, end, strlen(end));
 }
 
-int deck_export_pptx(const Deck *d, const char *title_hint, unsigned char **out,
-                     size_t *out_len, char *err, size_t errcap)
+int deck_export_pptx_ex(const Deck *d, const char *title_hint, const char *base_dir,
+                        unsigned char **out, size_t *out_len, char *err, size_t errcap)
 {
     if (out) *out = NULL;
     if (out_len) *out_len = 0;
@@ -483,10 +730,21 @@ int deck_export_pptx(const Deck *d, const char *title_hint, unsigned char **out,
     memset(&app, 0, sizeof(app)); pc_buf_init(&app);
     memset(&core, 0, sizeof(core)); pc_buf_init(&core);
     memset(&manifest, 0, sizeof(manifest)); pc_buf_init(&manifest);
+    PxExportCtx ctx;
+    memset(&ctx, 0, sizeof(ctx));
+    ctx.base_dir = (base_dir && base_dir[0]) ? base_dir : ".";
     PcBuf *slide_xml = (PcBuf *)calloc((size_t)n, sizeof(PcBuf));
-    if (!slide_xml) { if (err && errcap) snprintf(err, errcap, "out of memory"); return -1; }
-    for (int i = 0; i < n; i++) pc_buf_init(&slide_xml[i]);
-    for (int i = 0; i < n; i++) px_slide_xml(&slide_xml[i], d, i);
+    PcBuf *slide_relbuf = (PcBuf *)calloc((size_t)n, sizeof(PcBuf));
+    PxSlidePics *slide_pics = (PxSlidePics *)calloc((size_t)n, sizeof(PxSlidePics));
+    ZipPackEntry *entries = NULL;
+    char **names = NULL;
+    int rc = -1;
+    if (!slide_xml || !slide_relbuf || !slide_pics) {
+        if (err && errcap) snprintf(err, errcap, "out of memory");
+        goto done;
+    }
+    for (int i = 0; i < n; i++) { pc_buf_init(&slide_xml[i]); pc_buf_init(&slide_relbuf[i]); }
+    for (int i = 0; i < n; i++) px_slide_xml(&slide_xml[i], d, i, &ctx, &slide_pics[i]);
 
     const char *ct_head = PX_CONTENT_TYPES_HEAD;
     pc_buf_append(&content_types, ct_head, strlen(ct_head));
@@ -533,14 +791,11 @@ int deck_export_pptx(const Deck *d, const char *title_hint, unsigned char **out,
     px_esc(&manifest, title, strlen(title));
     pc_buf_appendf(&manifest, "\nslides=%d\ncreated=2026-01-01T00:00:00Z\n", n);
 
-    ZipPackEntry *entries = (ZipPackEntry *)calloc((size_t)(16 + 2 * n), sizeof(ZipPackEntry));
-    char **names = (char **)calloc((size_t)(2 * n), sizeof(char *));
+    entries = (ZipPackEntry *)calloc((size_t)(16 + 2 * n + ctx.nmedia), sizeof(ZipPackEntry));
+    names = (char **)calloc((size_t)(2 * n + ctx.nmedia), sizeof(char *));
     if (!entries || !names) {
-        free(entries); free(names);
-        for (int i = 0; i < n; i++) pc_buf_free(&slide_xml[i]);
-        free(slide_xml);
         if (err && errcap) snprintf(err, errcap, "out of memory");
-        return -1;
+        goto done;
     }
     int ne = 0;
 #define PX_ADD(nm_, buf_, len_) do { entries[ne].name = (nm_); entries[ne].data = (const uint8_t *)(buf_); entries[ne].len = (len_); ne++; } while (0)
@@ -564,11 +819,33 @@ int deck_export_pptx(const Deck *d, const char *title_hint, unsigned char **out,
         names[2 * i + 1] = pc_strdup(nr);
         if (!names[2 * i] || !names[2 * i + 1]) { ok = 0; if (err && errcap) snprintf(err, errcap, "out of memory"); break; }
         PX_ADD(names[2 * i], slide_xml[i].s ? slide_xml[i].s : "", slide_xml[i].len);
-        PX_ADD(names[2 * i + 1], PX_SLIDE_RELS, strlen(PX_SLIDE_RELS));
+        const char *rdata = PX_SLIDE_RELS;
+        size_t rlen = strlen(PX_SLIDE_RELS);
+        if (slide_pics[i].npics > 0) {
+            PcBuf *rb = &slide_relbuf[i];
+            pc_buf_append(rb, "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n"
+                              "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">"
+                              "<Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/slideLayout\" Target=\"../slideLayouts/slideLayout1.xml\"/>", strlen("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n"
+                              "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">"
+                              "<Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/slideLayout\" Target=\"../slideLayouts/slideLayout1.xml\"/>"));
+            for (int j = 0; j < slide_pics[i].npics; j++) {
+                int media = slide_pics[i].pics[j].media;
+                pc_buf_appendf(rb, "<Relationship Id=\"rId%d\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/image\" Target=\"../media/image%d.png\"/>", j + 2, media + 1);
+            }
+            pc_buf_append(rb, "</Relationships>", strlen("</Relationships>"));
+            rdata = rb->s ? rb->s : ""; rlen = rb->len;
+        }
+        PX_ADD(names[2 * i + 1], rdata, rlen);
+    }
+    for (int i = 0; i < ctx.nmedia && ok; i++) {
+        char nm[64];
+        snprintf(nm, sizeof(nm), "ppt/media/image%d.png", i + 1);
+        names[2 * n + i] = pc_strdup(nm);
+        if (!names[2 * n + i]) { ok = 0; if (err && errcap) snprintf(err, errcap, "out of memory"); break; }
+        PX_ADD(names[2 * n + i], ctx.media[i].png, ctx.media[i].len);
     }
     if (ok) PX_ADD("docProps/pretty-manifest.txt", manifest.s ? manifest.s : "", manifest.len);
 #undef PX_ADD
-    int rc = -1;
     if (ok) {
         uint8_t *packed = NULL;
         size_t packed_len = 0;
@@ -579,11 +856,24 @@ int deck_export_pptx(const Deck *d, const char *title_hint, unsigned char **out,
             rc = 0;
         } else if (err && errcap) snprintf(err, errcap, "%s", zerr[0] ? zerr : "ZIP packaging failed");
     }
-    for (int i = 0; i < 2 * n; i++) free(names[i]);
-    free(names); free(entries);
-    for (int i = 0; i < n; i++) pc_buf_free(&slide_xml[i]);
+    if (names) for (int i = 0; i < 2 * n + ctx.nmedia; i++) free(names[i]);
+    free(names);
+done:
+    free(entries);
+    if (slide_pics) for (int i = 0; i < n; i++) px_free_pics(&slide_pics[i]);
+    free(slide_pics);
+    if (slide_relbuf) for (int i = 0; i < n; i++) pc_buf_free(&slide_relbuf[i]);
+    free(slide_relbuf);
+    if (slide_xml) for (int i = 0; i < n; i++) pc_buf_free(&slide_xml[i]);
     free(slide_xml);
+    px_free_ctx(&ctx);
     pc_buf_free(&content_types); pc_buf_free(&presentation); pc_buf_free(&pres_rels);
     pc_buf_free(&app); pc_buf_free(&core); pc_buf_free(&manifest);
     return rc;
+}
+
+int deck_export_pptx(const Deck *d, const char *title_hint, unsigned char **out,
+                     size_t *out_len, char *err, size_t errcap)
+{
+    return deck_export_pptx_ex(d, title_hint, ".", out, out_len, err, errcap);
 }

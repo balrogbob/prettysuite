@@ -253,6 +253,7 @@ void slide_app_preview_rebuild(SlideApp *a, PuiApp *ui, float width)
         return;
     }
     if (a->path[0]) dirname_of(a->path, a->layout_base, sizeof(a->layout_base));
+    else if (a->asset_base[0]) snprintf(a->layout_base, sizeof(a->layout_base), "%s", a->asset_base);
     else snprintf(a->layout_base, sizeof(a->layout_base), ".");
     if (layout_build(&a->layout, a->md, ui->th, a->layout_base, width, 1.0f) != 0) {
         snprintf(a->preview_error, sizeof(a->preview_error), "Cannot lay out this slide.");
@@ -365,6 +366,7 @@ static int load_file(SlideApp *a, PuiApp *ui, const char *path)
         a->saved_len = 0;
         free(canon);
         a->path[0] = '\0';
+        pc_dirname(full, a->asset_base, sizeof(a->asset_base));
         a->cur = 0;
         a->slide_scroll = 0;
         a->presenting = 0;
@@ -408,6 +410,7 @@ static int load_file(SlideApp *a, PuiApp *ui, const char *path)
     a->saved_deck = canon;
     a->saved_len = cn;
     snprintf(a->path, sizeof(a->path), "%s", full);
+    a->asset_base[0] = '\0';
     a->cur = 0;
     a->slide_scroll = 0;
     a->presenting = 0;
@@ -451,6 +454,7 @@ static int save_to(SlideApp *a, PuiApp *ui, const char *path)
     a->saved_deck = joined;
     a->saved_len = jn;
     snprintf(a->path, sizeof(a->path), "%s", full);
+    a->asset_base[0] = '\0';
     doc_mark_saved(&a->ed);
     a->layout_dirty = 1;
     slide_app_update_labels(a, ui);
@@ -484,7 +488,10 @@ static void prompt_cb(PuiApp *ui, const char *text)
         size_t olen = 0;
         const char *hint = a->path[0] ? pc_basename(a->path) : "Slides";
         if (as_pptx) {
-            if (deck_export_pptx(&a->deck, hint, &bytes, &olen, err, sizeof(err)) != 0) {
+            char pbase[SLIDE_PATH_MAX];
+            if (a->path[0]) { pc_dirname(a->path, pbase, sizeof(pbase)); if (!pbase[0]) snprintf(pbase, sizeof(pbase), "."); }
+            else snprintf(pbase, sizeof(pbase), ".");
+            if (deck_export_pptx_ex(&a->deck, hint, pbase, &bytes, &olen, err, sizeof(err)) != 0) {
                 app_error(a, ui, "Export failed: %s", err[0] ? err : "cannot build PPTX");
                 return;
             }
@@ -1514,7 +1521,10 @@ int main(int argc, char **argv)
         free(text);
         unsigned char *bytes = NULL;
         size_t blen = 0;
-        if (deck_export_pptx(&deck, pc_basename(pptx_in), &bytes, &blen, err, sizeof(err)) != 0) {
+        char pbase[SLIDE_PATH_MAX];
+        pc_dirname(pptx_in, pbase, sizeof(pbase));
+        if (!pbase[0]) snprintf(pbase, sizeof(pbase), ".");
+        if (deck_export_pptx_ex(&deck, pc_basename(pptx_in), pbase, &bytes, &blen, err, sizeof(err)) != 0) {
             fprintf(stderr, "slidepretty: export failed: %s\n", err[0] ? err : "unknown error");
             deck_free(&deck); return 1;
         }

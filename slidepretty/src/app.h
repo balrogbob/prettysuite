@@ -34,6 +34,7 @@ typedef struct {
     float ed_hscroll;
     int presenting;
     char path[SLIDE_PATH_MAX];
+    char asset_base[SLIDE_PATH_MAX]; /* base for relative images in an imported unsaved deck */
     char *saved_deck;
     size_t saved_len;
     MdDoc *md;

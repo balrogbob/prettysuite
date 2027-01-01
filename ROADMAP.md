@@ -1517,15 +1517,44 @@ transitions/animations, speaker notes) stay in the roadmap.
   ASan/UBSan+LeakSanitizer importer clean and 150 deterministic damaged-PPTX
   fuzz variants with zero sanitizer/crash/hang findings. Remaining round-trip
   fidelity notes from #4 (tables as text rows, image alt placeholders, no
-  media part) are documented v2 backlog limitations below. Final sizes native
-  `slidepretty.exe` 1,668,608 bytes (~1.67 MB), Linux ELF 854,536 bytes
-  (~855 KB), 16 sources.
+  media part) are addressed by the round 43 work below. Round 42 final sizes
+  were native `slidepretty.exe` 1,668,608 bytes, Linux ELF 854,536 bytes,
+  16 sources.
+- [x] Round 43 issue #4 round-trip fidelity: PPTX export embeds decodable
+  local raster images (`src/pptx.c`): resolves relative/`file://` and
+  percent-encoded URLs via `deck_export_pptx_ex` base dir, decodes with
+  stb_image, normalizes to RGBA PNG with stb_image_write, deduplicates by URL
+  into `ppt/media/imageN.png`, declares PNG in content types, adds per-slide
+  image relationships and real DrawingML `<p:pic>` shapes (alt text, `a:blip
+  r:embed`, positioned/scaled image strip) while omitting the old placeholder
+  text; unresolvable/remote images remain placeholders with no media part.
+  CLI `--pptx` and GUI Ctrl+E pass the deck directory. Import
+  (`src/pptx_import.c`): reads per-slide rels, resolves picture relationships,
+  decodes embedded media with stb_image and writes normalized RGBA PNGs beside
+  the input as `<stem>-imageN.png` (dedup per media part), links them as
+  `![alt](file)` in slide order, keeps undecodable images as placeholders;
+  reconstructs consecutive pipe-separated paragraphs (`"  |  "`) into
+  Markdown pipe tables (multi-row header/delimiter/body and bold header-only),
+  flushing pending fenced code correctly; GUI imported decks keep the source
+  directory as relative image base. Verified: 37-check Linux ELF roundtrip
+  suite (relative example sunset picture embedded and re-imported, multi-image
+  deck with dedup/order/alt/rIds/missing placeholder, full table restoration,
+  second-generation roundtrip, generic python-pptx `add_picture` fixture,
+  PPTX->slide PNG export with picture); 2 exports + 5 imports under gcc
+  ASan/UBSan+LeakSanitizer clean; 21-check native Windows suite via
+  python-pptx/Pillow (native multi-image export byte-identical to ELF, real
+  PICTURE shapes with PNG blobs/dimensions/alt/rIds, extracted RGBA assets,
+  byte-identical import Markdown, examples, placeholder fallback); existing
+  suites re-run pass: PPTX export 60 Linux + 23 native, PPTX import 33, slide
+  image export 43, issue4 10 Linux + 17 native, native features 28, deck
+  engine 51. Final sizes native `slidepretty.exe` 1,688,064 bytes (~1.69 MB),
+  Linux ELF 878,464 bytes (~878 KB), 16 sources.
 - [ ] v2 backlog: direct slide-object editing and arbitrary/movable shapes,
-  embedded images as native pictures in PPTX, real PowerPoint tables (currently
-  text rows), SmartArt/charts, templates/themes beyond app light/dark/PPTX
-  theme, transitions and animations, speaker notes, per-slide undo across
-  switches and deck-level undo for add/delete/move, OS borderless fullscreen
-  in the GUI.
+  native PowerPoint table objects (tables export as text rows and are
+  reconstructed heuristically on import), SmartArt/charts,
+  templates/themes beyond app light/dark/PPTX theme, transitions and
+  animations, speaker notes, per-slide undo across switches and deck-level
+  undo for add/delete/move, OS borderless fullscreen in the GUI.
 
 ## Desktop utility apps
 

@@ -11,6 +11,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include "stb_image.h"
+#include "stb_image_write.h"
 
 /* ------------------------------------------------------------------ */
 /* Small XML DOM (tags keep local names, attributes keep full names)   */
@@ -466,6 +468,21 @@ static void mb_free(MdBuf *m)
     free(m->v); memset(m, 0, sizeof(*m));
 }
 
+typedef struct { char *id; char *target; } Rel;
+
+typedef struct { char *part; char *file; int ok; } PxAsset;
+
+typedef struct {
+    const Archive *arc;
+    char dir[2048];
+    char prefix[256];
+    PxAsset *assets;
+    int nassets, cassets;
+    char err[256];
+} PxImport;
+
+static int px_import_picture(PxImport *imp, const char *part, char *out_name, size_t cap);
+
 static int mb_add(MdBuf *m, int kind, const PcBuf *b)
 {
     if (m->n == m->cap) {
@@ -498,7 +515,7 @@ static void body_paragraph(MdBuf *m, RList *runs, int all_bold, int all_code, in
     if (!trim) { pc_buf_free(&plain); return; }
     /* Empty paragraph: close any code block. */
     if (!trim[0]) {
-        if (*in_code) { PcBuf b; memset(&b, 0, sizeof(b)); pc_buf_init(&b); pc_buf_appendc(&b, '`'); pc_buf_append(&b, "``\n", 3); if (code_acc->len) pc_buf_append(&b, code_acc->s, code_acc->len); pc_buf_append(&b, "```", 3); mb_add(m, 3, &b); pc_buf_free(&b); pc_buf_clear(code_acc); *code_lines = 0; *in_code = 0; }
+        if (*in_code) { PcBuf b; memset(&b, 0, sizeof(b)); pc_buf_init(&b); pc_buf_appendc(&b, '`'); pc_buf_append(&b, "``\n", 3); if (code_acc->len) pc_buf_append(&b, code_acc->s, code_acc->len); pc_buf_append(&b, "\n```", 4); mb_add(m, 3, &b); pc_buf_free(&b); pc_buf_clear(code_acc); *code_lines = 0; *in_code = 0; }
         free(trim); pc_buf_free(&plain); return;
     }
     /* Code block line: all non-space runs are Consolas and <= 14pt. */
@@ -588,7 +605,89 @@ static void body_paragraph(MdBuf *m, RList *runs, int all_bold, int all_code, in
     pc_buf_free(&out); free(trim); pc_buf_free(&plain);
 }
 
-static int slide_markdown(XNode *slide, PcBuf *md)
+typedef struct {
+    RList runs;
+    PcBuf plain;
+    int all_bold, all_code, max_size;
+} ParaTmp;
+
+/* Append one pipe-table row from plain text cells separated by "  |  ".
+ * Cells are trimmed and internal pipes escaped. Returns 0 or -1 on mismatch. */
+static int pipe_table_row(PcBuf *out, const char *plain, int want_cols, int *out_cols)
+{
+    int cols = 1;
+    for (const char *q = plain; (q = strstr(q, "  |  ")) != NULL; q += 5) cols++;
+    if (out_cols) *out_cols = cols;
+    if (want_cols > 0 && cols != want_cols) return -1;
+    pc_buf_appendc(out, '|');
+    const char *p = plain;
+    for (;;) {
+        const char *sep = strstr(p, "  |  ");
+        size_t len = sep ? (size_t)(sep - p) : strlen(p);
+        while (len > 0 && (p[0] == ' ' || p[0] == '\t')) { p++; len--; }
+        while (len > 0 && (p[len - 1] == ' ' || p[len - 1] == '\t')) len--;
+        pc_buf_appendc(out, ' ');
+        for (size_t k = 0; k < len; k++) {
+            if (p[k] == '|') pc_buf_appendc(out, '\\');
+            pc_buf_appendc(out, p[k]);
+        }
+        pc_buf_append(out, " |", 2);
+        if (!sep) break;
+        p = sep + 5;
+    }
+    return 0;
+}
+
+static int pipe_table_block(PcBuf *out, ParaTmp *paras, int start, int avail, int *used)
+{
+    *used = 0;
+    if (avail < 1) return 0;
+    const char *hdr = paras[start].plain.s ? paras[start].plain.s : "";
+    if (!strstr(hdr, "  |  ")) return 0;
+    int header_bold = 0;
+    for (int ri = 0; ri < paras[start].runs.n; ri++) {
+        const RSeg *rs = &paras[start].runs.v[ri];
+        if (!rs->len || !strcmp(rs->text, "  |  ")) continue;
+        int only_space = 1;
+        for (size_t z = 0; z < rs->len; z++) if (!isspace((unsigned char)rs->text[z])) { only_space = 0; break; }
+        if (only_space) continue;
+        if (!rs->bold) { header_bold = 0; break; }
+        header_bold = 1;
+    }
+    int cols = 0;
+    PcBuf head; memset(&head, 0, sizeof(head)); pc_buf_init(&head);
+    if (pipe_table_row(&head, hdr, 0, &cols) != 0 || cols < 2) { pc_buf_free(&head); return 0; }
+    PcBuf rows; memset(&rows, 0, sizeof(rows)); pc_buf_init(&rows);
+    int count = 1;
+    while (start + count < start + avail) {
+        const char *rp = paras[start + count].plain.s ? paras[start + count].plain.s : "";
+        if (!strstr(rp, "  |  ")) break;
+        PcBuf row; memset(&row, 0, sizeof(row)); pc_buf_init(&row);
+        if (pipe_table_row(&row, rp, cols, NULL) != 0) { pc_buf_free(&row); break; }
+        pc_buf_appendc(&rows, '\n');
+        pc_buf_append(&rows, row.s ? row.s : "", row.len);
+        pc_buf_free(&row);
+        count++;
+    }
+    if (count < 2 && !header_bold) { pc_buf_free(&head); pc_buf_free(&rows); return 0; }
+    pc_buf_append(out, head.s ? head.s : "", head.len);
+    pc_buf_append(out, "\n|", 2);
+    for (int c = 0; c < cols; c++) pc_buf_append(out, " --- |", strlen(" --- |"));
+    pc_buf_append(out, rows.s ? rows.s : "", rows.len);
+    pc_buf_free(&head);
+    pc_buf_free(&rows);
+    *used = count;
+    return 1;
+}
+
+static void free_para(ParaTmp *t)
+{
+    rl_free(&t->runs);
+    pc_buf_free(&t->plain);
+    memset(t, 0, sizeof(*t));
+}
+
+static int slide_markdown(PxImport *imp, XNode *slide, PcBuf *md, const Rel *rels, int nrels)
 {
     XNode *tree = xfind(slide, "spTree");
     if (!tree) return -1;
@@ -596,37 +695,122 @@ static int slide_markdown(XNode *slide, PcBuf *md)
     int has_title = 0;
     MdBuf body; memset(&body, 0, sizeof(body));
     PcBuf code_acc; memset(&code_acc, 0, sizeof(code_acc)); pc_buf_init(&code_acc);
+    PcBuf pics_md; memset(&pics_md, 0, sizeof(pics_md)); pc_buf_init(&pics_md);
     int code_lines = 0, in_code = 0;
-    for (XNode *sp = tree->children; sp; sp = sp->next) {
-        if (sp->is_text || !sp->tag || strcmp(sp->tag, "sp")) continue;
-        XNode *nv = xch(sp, "nvSpPr");
+    int fatal_pic = 0;
+    for (XNode *node = tree->children; node; node = node->next) {
+        if (node->is_text || !node->tag) continue;
+        if (!strcmp(node->tag, "pic")) {
+            XNode *nvp = xch(node, "nvPicPr");
+            XNode *cnv = nvp ? xch(nvp, "cNvPr") : NULL;
+            const char *alt0 = cnv ? xa(cnv, "descr") : NULL;
+            if (!alt0 || !alt0[0]) alt0 = cnv ? xa(cnv, "name") : "image";
+            if (!alt0 || !alt0[0]) alt0 = "image";
+            char alt[256];
+            snprintf(alt, sizeof(alt), "%s", alt0);
+            for (char *q = alt; *q; q++) if (*q == '[' || *q == ']' || *q == '\n' || *q == '\r' || *q == '\t') *q = ' ';
+            XNode *bf = xch(node, "blipFill");
+            XNode *blip = bf ? xch(bf, "blip") : NULL;
+            const char *rid = blip ? xa(blip, "r:embed") : NULL;
+            if (!rid && blip) rid = xa(blip, "embed");
+            if (rid) {
+                const char *target = NULL;
+                for (int ri = 0; ri < nrels; ri++) if (!strcmp(rels[ri].id, rid)) { target = rels[ri].target; break; }
+                if (target) {
+                    char part[1024];
+                    if (!strncmp(target, "../", 3)) snprintf(part, sizeof(part), "ppt/%s", target + 3);
+                    else if (target[0] == '/') snprintf(part, sizeof(part), "%s", target[1] ? target + 1 : target);
+                    else if (!strncmp(target, "ppt/", 4)) snprintf(part, sizeof(part), "%s", target);
+                    else snprintf(part, sizeof(part), "ppt/slides/%s", target);
+                    char file[512];
+                    int pr = px_import_picture(imp, part, file, sizeof(file));
+                    if (pr == -2) { fatal_pic = 1; break; }
+                    if (pr == 0) {
+                        if (pics_md.len > 0) pc_buf_append(&pics_md, "\n\n", 2);
+                        pc_buf_append(&pics_md, "![", 2);
+                        pc_buf_append(&pics_md, alt, strlen(alt));
+                        pc_buf_append(&pics_md, "](", 2);
+                        pc_buf_append(&pics_md, file, strlen(file));
+                        pc_buf_appendc(&pics_md, ')');
+                    } else if (pr == -1) {
+                        if (pics_md.len > 0) pc_buf_append(&pics_md, "\n\n", 2);
+                        pc_buf_append(&pics_md, "[image: ", 8);
+                        pc_buf_append(&pics_md, alt, strlen(alt));
+                        pc_buf_appendc(&pics_md, ']');
+                    }
+                }
+            }
+            continue;
+        }
+        if (strcmp(node->tag, "sp")) continue;
+        XNode *nv = xch(node, "nvSpPr");
         XNode *cnv = nv ? xch(nv, "cNvPr") : NULL;
         const char *name = cnv ? xa(cnv, "name") : NULL;
         int is_title = 0;
         XNode *nvpr = nv ? xch(nv, "nvPr") : NULL;
         XNode *ph = nvpr ? xch(nvpr, "ph") : NULL;
         if (ph && xa(ph, "type") && (contains_ci(xa(ph, "type"), "title"))) is_title = 1;
-        if (name && (ci_eq(name, "Title") || (strlen(name) >= 5 && ci_eq(name, "Title")))) is_title = 1;
-        XNode *tx = xch(sp, "txBody");
+        if (name && ci_eq(name, "Title")) is_title = 1;
+        XNode *tx = xch(node, "txBody");
         if (!tx) continue;
+        ParaTmp *paras = NULL;
+        int nparas = 0, cparas = 0;
         for (XNode *para = tx->children; para; para = para->next) {
             if (para->is_text || !para->tag || strcmp(para->tag, "p")) continue;
-            RList runs; memset(&runs, 0, sizeof(runs));
-            int all_bold = 0, all_code = 0, max_size = 0;
-            para_runs(para, &runs, &all_bold, &all_code, &max_size);
-            PcBuf plain; memset(&plain, 0, sizeof(plain)); pc_buf_init(&plain);
-            rl_plain(&runs, &plain);
+            ParaTmp p;
+            memset(&p, 0, sizeof(p));
+            pc_buf_init(&p.plain);
+            para_runs(para, &p.runs, &p.all_bold, &p.all_code, &p.max_size);
+            rl_plain(&p.runs, &p.plain);
             if (is_title) {
-                if (plain.len > 0) {
+                if (p.plain.len > 0) {
                     if (has_title) pc_buf_appendc(&title, ' ');
-                    pc_buf_append(&title, plain.s, plain.len);
+                    pc_buf_append(&title, p.plain.s, p.plain.len);
                     has_title = 1;
                 }
-            } else if (plain.len > 0) {
-                body_paragraph(&body, &runs, all_bold, all_code, max_size, &code_acc, &code_lines, &in_code);
+                free_para(&p);
+                continue;
             }
-            pc_buf_free(&plain); rl_free(&runs);
+            if (p.plain.len == 0) { free_para(&p); continue; }
+            if (nparas == cparas) {
+                int nc = cparas ? cparas * 2 : 8;
+                ParaTmp *np = (ParaTmp *)realloc(paras, sizeof(ParaTmp) * (size_t)nc);
+                if (!np) { free_para(&p); for (int z = 0; z < nparas; z++) free_para(&paras[z]); free(paras); fatal_pic = 1; snprintf(imp->err, sizeof(imp->err), "out of memory reading slide paragraphs"); break; }
+                paras = np; cparas = nc;
+            }
+            paras[nparas++] = p;
         }
+        if (fatal_pic) break;
+        for (int k = 0; k < nparas; ) {
+            const char *kp = paras[k].plain.s ? paras[k].plain.s : "";
+            int is_code_line = paras[k].all_code && paras[k].max_size > 0 && paras[k].max_size <= 1400;
+            if (in_code && !is_code_line && strstr(kp, "  |  ")) {
+                /* Close a pending fenced code block before recognizing table rows. */
+                RList empty_runs; memset(&empty_runs, 0, sizeof(empty_runs));
+                body_paragraph(&body, &empty_runs, 0, 0, 0, &code_acc, &code_lines, &in_code);
+            }
+            if (!in_code && !is_code_line && strstr(kp, "  |  ")) {
+                PcBuf tbl; memset(&tbl, 0, sizeof(tbl)); pc_buf_init(&tbl);
+                int used = 0;
+                if (pipe_table_block(&tbl, paras, k, nparas - k, &used)) {
+                    mb_add(&body, 1, &tbl);
+                    pc_buf_free(&tbl);
+                    for (int z = 0; z < used; z++) free_para(&paras[k + z]);
+                    k += used;
+                    continue;
+                }
+                pc_buf_free(&tbl);
+            }
+            body_paragraph(&body, &paras[k].runs, paras[k].all_bold, paras[k].all_code, paras[k].max_size, &code_acc, &code_lines, &in_code);
+            free_para(&paras[k]);
+            k++;
+        }
+        free(paras);
+    }
+    if (fatal_pic) {
+        pc_buf_free(&title); pc_buf_free(&code_acc); pc_buf_free(&pics_md);
+        mb_free(&body);
+        return -1;
     }
     if (in_code) {
         PcBuf b; memset(&b, 0, sizeof(b)); pc_buf_init(&b);
@@ -635,7 +819,9 @@ static int slide_markdown(XNode *slide, PcBuf *md)
         pc_buf_append(&b, "\n```", 4);
         mb_add(&body, 3, &b); pc_buf_free(&b);
     }
+    if (pics_md.len > 0) mb_add(&body, 1, &pics_md);
     pc_buf_free(&code_acc);
+    pc_buf_free(&pics_md);
     if (has_title) {
         pc_buf_append(md, "# ", 2);
         pc_buf_append(md, title.s ? title.s : "", title.len);
@@ -652,12 +838,9 @@ static int slide_markdown(XNode *slide, PcBuf *md)
     mb_free(&body);
     return 0;
 }
-
 /* ------------------------------------------------------------------ */
 /* Package reading                                                     */
 /* ------------------------------------------------------------------ */
-
-typedef struct { char *id; char *target; } Rel;
 
 static void rels_free(Rel *r, int n)
 {
@@ -676,6 +859,57 @@ static int read_part(const Archive *arc, const char *name, uint8_t **data, size_
         if (archive_read_entry(arc, e, data, len, err, errcap) != 0) return -1;
         return 0;
     }
+    return 0;
+}
+
+static void px_write_png_cb(void *ctx, void *data, int size)
+{
+    if (ctx && data && size > 0) pc_buf_append((PcBuf *)ctx, (const char *)data, (size_t)size);
+}
+
+static int px_import_picture(PxImport *imp, const char *part, char *out_name, size_t cap)
+{
+    if (!imp || !part || !part[0]) return -1;
+    for (int i = 0; i < imp->nassets; i++) {
+        if (strcmp(imp->assets[i].part, part)) continue;
+        if (!imp->assets[i].ok) return -1;
+        if (out_name && cap) snprintf(out_name, cap, "%s", imp->assets[i].file);
+        return 0;
+    }
+    if (imp->nassets == imp->cassets) {
+        int nc = imp->cassets ? imp->cassets * 2 : 8;
+        PxAsset *na = (PxAsset *)realloc(imp->assets, sizeof(PxAsset) * (size_t)nc);
+        if (!na) { snprintf(imp->err, sizeof(imp->err), "out of memory reading embedded images"); return -2; }
+        imp->assets = na; imp->cassets = nc;
+    }
+    PxAsset *rec = &imp->assets[imp->nassets++];
+    memset(rec, 0, sizeof(*rec));
+    rec->part = pc_strdup(part);
+    if (!rec->part) { imp->nassets--; snprintf(imp->err, sizeof(imp->err), "out of memory reading embedded images"); return -2; }
+    uint8_t *data = NULL; size_t len = 0; int found = 0;
+    char rerr[256] = "";
+    if (read_part(imp->arc, part, &data, &len, &found, rerr, sizeof(rerr)) != 0 || !found) { free(data); return -1; }
+    int w = 0, h = 0, n = 0;
+    unsigned char *pix = stbi_load_from_memory(data, (int)len, &w, &h, &n, 4);
+    free(data);
+    if (!pix || w <= 0 || h <= 0) { if (pix) stbi_image_free(pix); return -1; }
+    PcBuf png; memset(&png, 0, sizeof(png)); pc_buf_init(&png);
+    int ok = stbi_write_png_to_func(px_write_png_cb, &png, w, h, 4, pix, w * 4);
+    stbi_image_free(pix);
+    if (!ok || png.len == 0) { pc_buf_free(&png); return -1; }
+    char fname[512], path[4096];
+    snprintf(fname, sizeof(fname), "%s-image%d.png", imp->prefix, imp->nassets);
+    if (pc_path_join(path, sizeof(path), imp->dir[0] ? imp->dir : ".", fname) != 0) {
+        pc_buf_free(&png); snprintf(imp->err, sizeof(imp->err), "image output path is too long"); return -2;
+    }
+    if (pc_write_file_atomic(path, png.s ? png.s : "", png.len, imp->err, sizeof(imp->err)) != 0) {
+        pc_buf_free(&png); return -2;
+    }
+    pc_buf_free(&png);
+    rec->file = pc_strdup(fname);
+    if (!rec->file) { snprintf(imp->err, sizeof(imp->err), "out of memory reading embedded images"); return -2; }
+    rec->ok = 1;
+    if (out_name && cap) snprintf(out_name, cap, "%s", fname);
     return 0;
 }
 
@@ -700,6 +934,20 @@ int deck_import_pptx(const char *path, Deck *d, char *err, size_t errcap)
     if (arc.kind != ARCHIVE_ZIP) {
         if (err && errcap) snprintf(err, errcap, "not a ZIP-based .pptx package");
         archive_close(&arc); return -1;
+    }
+    PxImport imp;
+    memset(&imp, 0, sizeof(imp));
+    imp.arc = &arc;
+    pc_dirname(path, imp.dir, sizeof(imp.dir));
+    if (!imp.dir[0]) snprintf(imp.dir, sizeof(imp.dir), ".");
+    {
+        const char *bn = pc_basename(path);
+        if (!bn || !bn[0]) bn = "presentation";
+        char stem[256];
+        snprintf(stem, sizeof(stem), "%s", bn);
+        char *dot = strrchr(stem, '.');
+        if (dot && dot != stem) *dot = '\0';
+        snprintf(imp.prefix, sizeof(imp.prefix), "%s", stem);
     }
     uint8_t *presxml = NULL, *relsxml = NULL;
     size_t preslen = 0, relslen = 0;
@@ -759,11 +1007,47 @@ int deck_import_pptx(const char *path, Deck *d, char *err, size_t errcap)
         XNode *slide = xml_parse((const char *)sxml, slen, xerr, sizeof(xerr));
         free(sxml);
         if (!slide) { if (err && errcap) snprintf(err, errcap, "invalid PowerPoint slide XML (%s): %s", part, xerr[0] ? xerr : "parse error"); goto done_deck; }
-        if (nslides > 0) pc_buf_append(&deckmd, "\n\n---\n\n", 7);
-        if (slide_markdown(slide, &deckmd) != 0) {
-            if (err && errcap) snprintf(err, errcap, "PowerPoint slide has no shape tree (%s)", part);
-            x_free(slide); goto done_deck;
+        /* Optional per-slide relationships (image links and hyperlinks). */
+        char rpart[1200];
+        const char *slash = strrchr(part, '/');
+        if (slash) snprintf(rpart, sizeof(rpart), "%.*s/_rels/%s.rels", (int)(slash - part), part, slash + 1);
+        else rpart[0] = '\0';
+        uint8_t *srelsxml = NULL; size_t srelslen = 0; int srfound = 0;
+        Rel *srelv = NULL; int nsrels = 0, csrels = 0;
+        XNode *srels = NULL;
+        if (rpart[0] && read_part(&arc, rpart, &srelsxml, &srelslen, &srfound, aerr, sizeof(aerr)) != 0) {
+            if (err && errcap) snprintf(err, errcap, "%s", aerr[0] ? aerr : "cannot read slide relationships");
+            free(srelsxml); x_free(slide); goto done_deck;
         }
+        if (srfound && srelslen) {
+            srels = xml_parse((const char *)srelsxml, srelslen, xerr, sizeof(xerr));
+            free(srelsxml); srelsxml = NULL;
+            if (!srels) {
+                if (err && errcap) snprintf(err, errcap, "invalid PowerPoint slide relationships XML (%s): %s", rpart, xerr[0] ? xerr : "parse error");
+                x_free(slide); goto done_deck;
+            }
+            for (XNode *r = srels->children; r; r = r->next) {
+                if (r->is_text || !r->tag || strcmp(r->tag, "Relationship")) continue;
+                const char *id = xa(r, "Id"); if (!id) id = xa(r, "id");
+                const char *tgt = xa(r, "Target");
+                if (!id || !tgt) continue;
+                if (nsrels == csrels) {
+                    int nc = csrels ? csrels * 2 : 8;
+                    Rel *nr = (Rel *)realloc(srelv, sizeof(Rel) * (size_t)nc);
+                    if (!nr) { if (err && errcap) snprintf(err, errcap, "out of memory reading slide relationships"); rels_free(srelv, nsrels); x_free(srels); x_free(slide); goto done_deck; }
+                    srelv = nr; csrels = nc;
+                }
+                srelv[nsrels].id = pc_strdup(id); srelv[nsrels].target = pc_strdup(tgt); nsrels++;
+            }
+        }
+        free(srelsxml);
+        if (nslides > 0) pc_buf_append(&deckmd, "\n\n---\n\n", 7);
+        if (slide_markdown(&imp, slide, &deckmd, srelv, nsrels) != 0) {
+            if (err && errcap) snprintf(err, errcap, "%s", imp.err[0] ? imp.err : "PowerPoint slide has no shape tree or cannot be read");
+            rels_free(srelv, nsrels); x_free(srels); x_free(slide); goto done_deck;
+        }
+        rels_free(srelv, nsrels);
+        x_free(srels);
         x_free(slide);
         nslides++;
     }
@@ -783,6 +1067,8 @@ int deck_import_pptx(const char *path, Deck *d, char *err, size_t errcap)
 done_deck:
     pc_buf_free(&deckmd);
 done_rels:
+    for (int ai = 0; ai < imp.nassets; ai++) { free(imp.assets[ai].part); free(imp.assets[ai].file); }
+    free(imp.assets);
     rels_free(relv, nrels);
     x_free(pres);
     x_free(rels);
