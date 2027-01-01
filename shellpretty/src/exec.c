@@ -1290,6 +1290,23 @@ static void glob_add_path(SV *out, const char *word)
     SV found; memset(&found, 0, sizeof(found));
     if (wc[0] == '/') { char *rest = dupstr(wc + 1); sp_glob_walk("/", rest, dotglob, nocaseglob, globstar, &found); free(rest); }
     else sp_glob_walk("", wc, dotglob, nocaseglob, globstar, &found);
+    if (globstar && wl >= 4) {
+        size_t wcl = strlen(wc);
+        if (wcl > 3 && !strcmp(wc + wcl - 3, "/**")) {
+            size_t plen = wcl - 3; char pre[1400];
+            if (plen == 1 && wc[0] == '/') { svadd(&found, "/"); }
+            else if (plen < sizeof(pre)) {
+                memcpy(pre, wc, plen); pre[plen] = 0;
+                int pw = 0; for (const char *q = pre; *q; q++) { if (*q == '\\' && q[1]) { q++; continue; } if (*q == '*' || *q == '?' || *q == '[') { pw = 1; break; } }
+                if (!pw) { struct stat pst; if (stat(pre, &pst) == 0 && S_ISDIR(pst.st_mode)) { if (trailing) svadd(&found, pre); else { char pbuf[1410]; snprintf(pbuf, sizeof(pbuf), "%s/", pre); svadd(&found, pbuf); } } }
+                else if (!strstr(pre, "**")) {
+                    SV pfx; memset(&pfx, 0, sizeof(pfx)); glob_add_path(&pfx, pre);
+                    for (int pi = 0; pi < pfx.n; pi++) { struct stat pst; if (stat(pfx.v[pi], &pst) == 0 && S_ISDIR(pst.st_mode)) svadd(&found, pfx.v[pi]); }
+                    svfree(&pfx);
+                }
+            }
+        }
+    }
     if (trailing) {
         SV dirs; memset(&dirs, 0, sizeof(dirs));
         for (int i = 0; i < found.n; i++) { struct stat st; if (stat(found.v[i], &st) == 0 && S_ISDIR(st.st_mode)) { size_t l = strlen(found.v[i]); char *d = (char *)malloc(l + 2); memcpy(d, found.v[i], l); d[l] = '/'; d[l + 1] = 0; svadd(&dirs, d); free(d); } }
