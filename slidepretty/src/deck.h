@@ -52,4 +52,10 @@ int deck_export_html(const Deck *d, const char *title_hint, char **out,
 int deck_export_pptx(const Deck *d, const char *title_hint, unsigned char **out,
                      size_t *out_len, char *err, size_t errcap);
 
+/* Import a PowerPoint .pptx package (ZIP + PresentationML XML) back into a
+ * Markdown-slide deck: each slide becomes "# Title" plus recovered text
+ * blocks (paragraphs, emphasis runs, bullet/task/ordered lists, quotes, code
+ * blocks, table text lines). Replaces *d only on success; returns 0 / -1. */
+int deck_import_pptx(const char *path, Deck *d, char *err, size_t errcap);
+
 #endif /* SLIDE_DECK_H */

@@ -1330,12 +1330,13 @@ Split Markdown document editor/preview, standalone HTML export and Word
   text with clear exit 3/4/5 errors for unsupported, damaged and encrypted
   inputs, and reports referenced fonts/embedded images).
 
-### slidepretty (shipped v1 + v2 PPTX export)
+### slidepretty (shipped v1 + v2 PPTX import/export and slide image export)
 
 Markdown-slide presentation editor, 16:9 presenter and standalone HTML /
-PowerPoint `.pptx` exporter. See [`slidepretty/README.md`](slidepretty/README.md).
-v2 items (`.pptx` import, direct object editing/arbitrary shapes,
-transitions/animations, speaker notes) remain in the roadmap.
+PowerPoint `.pptx` / PNG slide exporter, with `.pptx` import. See
+[`slidepretty/README.md`](slidepretty/README.md). Remaining v2 items (direct
+object editing/arbitrary shapes, native picture/table PowerPoint objects,
+transitions/animations, speaker notes) stay in the roadmap.
 
 - [x] Deck engine (`src/deck.h/.c`): Markdown-slide split on `---` lines
   (CRLF/padding tolerant, empty slides, separator-only input), canonical join,
@@ -1378,6 +1379,46 @@ transitions/animations, speaker notes) remain in the roadmap.
   `.pptx` (atomic write, status reports PPTX bytes) and headless `--pptx FILE`
   binary stdout; `--html` remains the default derived extension and previous
   HTML/help tests pass.
+- [x] v2 PowerPoint `.pptx` import (`src/pptx_import.c`, `deck_import_pptx`):
+  opens ZIP via shrinkpretty `archive_open`/`archive_read_entry` (no
+  extraction/macros), parses package XML with an original DOM parser
+  preserving full attribute names, resolves `ppt/presentation.xml` sldIdLst
+  order through `ppt/_rels/presentation.xml.rels` and reads each slide.
+  Recognizes title shapes (`p:ph type="title|ctrTitle"` or name `Title`) and
+  body text from Content/other placeholders and custom text boxes (`p:sp` /
+  `p:txBody/a:p`). Recovers emphasis runs (bold/italic/strike, Consolas code),
+  blockquote glyphs, fenced code blocks from consecutive Consolas 14pt
+  paragraphs preserving indentation, literal bullet/ordered/task markers back
+  to nested Markdown lists/tasks, horizontal-rule glyphs, large bold headings,
+  table text rows, Unicode/XML entity escaping; writes `# Title` plus body
+  blocks per slide and joins with `---`. External hyperlinks remain visible
+  text (URL suffix for exported links), pictures/charts/SmartArt ignored.
+  Wired into headless `--import-pptx FILE` (Markdown deck on stdout) and GUI
+  Ctrl+O `.pptx` (picker filter includes pptx; imported deck is unsaved
+  untitled Markdown; Ctrl+S prompts .md). Clear classification: missing input
+  exit 1; non-pptx to import exit 3 unsupported; non-ZIP/missing presentation/
+  malformed XML/empty slide list/missing slide part/zero-slide deck exit 4
+  damaged with parser details; encrypted ZIP entries and OLE compound
+  containers exit 5 password-protected/encrypted with decrypt-first guidance.
+- [x] v2 slide image directory export (`slide_export_deck_pngs` in draw.c,
+  CLI `--export-images DIR FILE` alias `--images`): headless offscreen
+  rendering (no window/X server, only fonts needed); accepts `.pptx` (imports
+  to Markdown first) or Markdown/plain-text `.md/.markdown/.txt/.text/.log/
+  .slides`/text-like decks; writes deterministic `slide-01.png` …
+  `slide-NN.png` at 1280×720 RGBA PNG (8-bit, opaque, chunk CRC valid) via
+  stb_image_write; creates nested output dirs, overwrites existing files,
+  stdout `exported N slide images (1280x720 PNG) to DIR`. Each slide is laid
+  out at 1280px with mdpretty layout and drawn on a clean 16:9 theme card
+  with soft corner accent circles, full heading/emphasis/code/table/quote/
+  relative-image rendering; `--theme dark` yields dark slide backgrounds.
+  Input classification for image export: missing/unreadable/blocked output
+  exit 1; non-PDF HTML/RTF/Office/archive/image/unknown binary/DOCX/PPTX-
+  without-import exit 3 unsupported; non-ZIP or missing/malformed PPTX parts/
+  zero-slide deck or text deck with binary/NUL data exit 4 damaged; encrypted
+  PPTX ZIP, PDF with `/Encrypt`, or OLE compound Office doc exit 5
+  password-protected/encrypted; rejected inputs create no PNG directory.
+  Usage errors (missing dir/file, empty dir, extra positional, conflicts with
+  headless modes/--render/--present) exit 2; help documents codes 3/4/5.
 - [x] Tests and builds: 51-check deck engine suite and 78-check docpretty
   engine recheck passing under gcc `-Wall -Wextra` and ASan/UBSan +
   LeakSanitizer; 51-check native AndoC engine harness; 15-check synthetic-WSLg
@@ -1402,13 +1443,36 @@ transitions/animations, speaker notes) remain in the roadmap.
   titles including `<>&`, bold/italic/Consolas runs, link URL, Unicode,
   bullets/nested/tasks/ordered, quote/code/table, deterministic, empty deck,
   exit-1/exit-2 error/conflict/help, HTML regression); existing 51-check
-  engine and 24-check native CLI/render suites re-run pass. Native
-  `slidepretty.exe` 1,624,064 bytes (~1.62 MB), Linux ELF 799,632 bytes
-  (~800 KB), 15 sources (adds pptx.c and shrinkpretty archive.c/deflate.c).
-- [ ] v2 backlog: `.pptx` import (export shipped), direct slide-object editing
-  and arbitrary/movable shapes, embedded images as pictures in PPTX, real
-  PowerPoint tables (currently text rows), templates/themes beyond app
-  light/dark, transitions and animations, speaker notes, per-slide undo across
+  engine and 24-check native CLI/render suites re-run pass. Round 40 PPTX
+  import + slide image export adds: 33-check Linux ELF import suite (rich
+  exported PPTX round-trip titles/inline styles/link text/Unicode/lists/
+  tasks/quote/code/table rows/XML-special title, second-generation import
+  stability; generic python-pptx placeholders, nested levels, text boxes and
+  blank-layout slide; missing input exit 1; non-ZIP/missing presentation/
+  malformed XML/no slides/missing slide part exit 4 with specific messages;
+  encrypted PPTX + OLE exit 5; non-PPTX import exit 3; usage/conflicts exit 2;
+  help), 7-run gcc ASan/UBSan + LeakSanitizer importer check clean with no
+  leaks, 43-check Linux ELF slide image export suite (4 PNGs exact names/
+  signature/chunk CRC/IHDR 1280×720 8-bit RGBA opaque/distinct bytes/full
+  canvas size/light background; dark-theme dark background; PPTX generic and
+  rich inputs to images; relative-image example deck; nested output directory;
+  single empty slide; existing dir reuse; blocked path exit 1; unsupported
+  PDF/HTML/DOCX/unknown binary exit 3 with specific messages; damaged PPTX/
+  binary-NUL Markdown exit 4; encrypted PPTX/PDF/OLE exit 5, all with no
+  output directory; usage/conflict/missing dir exit 2; help), 28-check native
+  Windows suite via Pillow (native import Markdown byte-identical to ELF;
+  imported titles/styles/structure; image export from Markdown and PPTX →
+  4 distinct non-trivial PNGs decoded 1280×720 RGBA; light/dark backgrounds;
+  exit 1/3/4/5 error cases with specific messages and no output dir; usage/
+  conflict/help). Existing 60-check Linux PPTX export, 23-check native PPTX
+  export, 51-check engine and 24-check native CLI/render suites all re-run
+  pass. Native `slidepretty.exe` 1,665,536 bytes (~1.67 MB), Linux ELF
+  851,032 bytes (~851 KB), 16 sources (adds pptx_import.c and keeps
+  shrinkpretty archive.c/deflate.c).
+- [ ] v2 backlog: direct slide-object editing and arbitrary/movable shapes,
+  embedded images as native pictures in PPTX, real PowerPoint tables (currently
+  text rows), SmartArt/charts, templates/themes beyond app light/dark/PPTX
+  theme, transitions and animations, speaker notes, per-slide undo across
   switches and deck-level undo for add/delete/move, OS borderless fullscreen
   in the GUI.
 

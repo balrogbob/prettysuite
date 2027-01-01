@@ -340,15 +340,54 @@ static int load_file(SlideApp *a, PuiApp *ui, const char *path)
 {
     char full[SLIDE_PATH_MAX], err[200] = "";
     resolve_path(path, full, sizeof(full));
+    int is_pptx = pc_ci_ends_with(full, ".pptx");
+    Deck nd;
+    deck_init(&nd);
+    if (is_pptx) {
+        char perr[256] = "";
+        if (deck_import_pptx(full, &nd, perr, sizeof(perr)) != 0) {
+            deck_free(&nd);
+            app_error(a, ui, "Cannot import %s: %s", pc_basename(full), perr[0] ? perr : "invalid PowerPoint package");
+            return -1;
+        }
+        char *canon = NULL;
+        size_t cn = 0;
+        if (deck_join(&nd, &canon, &cn) != 0) {
+            deck_free(&nd);
+            app_error(a, ui, "Out of memory importing %s", pc_basename(full));
+            return -1;
+        }
+        deck_free(&a->deck);
+        a->deck = nd;
+        /* Imported Markdown is unsaved: save-as prompts for a .md path. */
+        free(a->saved_deck);
+        a->saved_deck = NULL;
+        a->saved_len = 0;
+        free(canon);
+        a->path[0] = '\0';
+        a->cur = 0;
+        a->slide_scroll = 0;
+        a->presenting = 0;
+        load_current_slide(a);
+        a->layout_dirty = 1;
+        a->last_error[0] = '\0';
+        a->preview_error[0] = '\0';
+        slide_app_layout(a, ui);
+        ensure_cursor_visible(a);
+        slide_app_update_labels(a, ui);
+        slide_app_update_status_right(a, ui);
+        slide_status(ui, 3.0, "Imported %s as unsaved Markdown \xC2\xB7 %d slides", pc_basename(full), a->deck.nslides);
+        pui_mark_dirty(ui);
+        return 0;
+    }
     size_t len = 0;
     char *text = pc_read_text(full, DOC_MAX_FILE, &len, err, sizeof(err));
     if (!text) {
         app_error(a, ui, "Cannot open %s: %s", pc_basename(full), err[0] ? err : "read failed");
+        deck_free(&nd);
         return -1;
     }
     for (size_t i = 0; i < len; i++) if (text[i] == '\0') text[i] = ' ';
-    Deck nd;
-    deck_init(&nd);
     if (deck_split(&nd, text, len) != 0) {
         free(text);
         deck_free(&nd);
@@ -574,7 +613,7 @@ static void open_dialog(SlideApp *a, PuiApp *ui)
     char dir[SLIDE_PATH_MAX];
     if (a->path[0]) dirname_of(a->path, dir, sizeof(dir));
     else snprintf(dir, sizeof(dir), ".");
-    pui_picker_open(ui, "Open slide deck (Markdown slides)", dir, PUI_PICK_OPEN, "md;markdown;txt;slides",
+    pui_picker_open(ui, "Open slide deck (Markdown or import PowerPoint .pptx)", dir, PUI_PICK_OPEN, "md;markdown;txt;slides;pptx",
                     open_file_cb);
 }
 
@@ -1116,14 +1155,167 @@ static void cb_draw(PuiApp *ui)
 /* CLI                                                                 */
 /* ------------------------------------------------------------------ */
 
+/* ------------------------------------------------------------------ */
+/* Headless input loading with clear failure classes                   */
+/* ------------------------------------------------------------------ */
+
+#define SLIDE_EXIT_OK 0
+#define SLIDE_EXIT_IO 1
+#define SLIDE_EXIT_USAGE 2
+#define SLIDE_EXIT_UNSUPPORTED 3
+#define SLIDE_EXIT_DAMAGED 4
+#define SLIDE_EXIT_ENCRYPTED 5
+
+static int cli_contains_ci(const char *s, const char *needle)
+{
+    if (!s || !needle || !needle[0]) return 0;
+    size_t nl = strlen(needle);
+    for (const char *p = s; *p; p++) {
+        size_t k = 0;
+        while (k < nl && p[k] && tolower((unsigned char)p[k]) == tolower((unsigned char)needle[k])) k++;
+        if (k == nl) return 1;
+    }
+    return 0;
+}
+
+static int cli_is_text_like(const unsigned char *d, size_t n)
+{
+    if (n == 0) return 1;
+    size_t bad = 0;
+    for (size_t i = 0; i < n; i++) {
+        unsigned char c = d[i];
+        if (c == 0) return 0;
+        if (c < 0x20 && c != '\n' && c != '\r' && c != '\t' && c != '\f' && c != '\v') bad++;
+    }
+    return bad * 100 <= n;
+}
+
+/* Load a deck for headless export/import. Returns a process exit code:
+ * 0 success, 1 I/O or deck-size error, 3 unsupported format, 4 damaged/corrupt
+ * input, 5 password-protected/encrypted input. err gets a clear explanation. */
+static int cli_load_deck(const char *path, Deck *deck, int only_pptx, int allow_pptx,
+                         char *err, size_t errcap)
+{
+    if (err && errcap) err[0] = '\0';
+    if (!path || !path[0]) {
+        if (err && errcap) snprintf(err, errcap, "input path is required");
+        return SLIDE_EXIT_IO;
+    }
+    if (!pc_file_exists(path)) {
+        if (err && errcap) snprintf(err, errcap, "cannot open input file `%s`: file not found", pc_basename(path) ? pc_basename(path) : path);
+        return SLIDE_EXIT_IO;
+    }
+    int is_pptx = pc_ci_ends_with(path, ".pptx");
+    if (only_pptx && !is_pptx) {
+        if (err && errcap) snprintf(err, errcap, "unsupported input format `%s`: --import-pptx expects a PowerPoint .pptx package", pc_basename(path));
+        return SLIDE_EXIT_UNSUPPORTED;
+    }
+    if (is_pptx && allow_pptx) {
+        /* OLE compound containers are password-protected/legacy Office files. */
+        FILE *pf = fopen(path, "rb");
+        unsigned char magic[8] = {0};
+        size_t got = pf ? fread(magic, 1, sizeof(magic), pf) : 0;
+        if (pf) fclose(pf);
+        int ole = got >= 8 && magic[0] == 0xD0 && magic[1] == 0xCF && magic[2] == 0x11 && magic[3] == 0xE0 &&
+                  magic[4] == 0xA1 && magic[5] == 0xB1 && magic[6] == 0x1A && magic[7] == 0xE1;
+        if (ole) {
+            if (err && errcap) snprintf(err, errcap, "password-protected/encrypted or legacy OLE Office document `%s` is not supported for PPTX import", pc_basename(path));
+            return SLIDE_EXIT_ENCRYPTED;
+        }
+        char perr[256] = "";
+        if (deck_import_pptx(path, deck, perr, sizeof(perr)) != 0) {
+            if (cli_contains_ci(perr, "encrypted") || cli_contains_ci(perr, "password") || cli_contains_ci(perr, "decrypt")) {
+                if (err && errcap) snprintf(err, errcap, "password-protected or encrypted .pptx is not supported for import: %s", perr);
+                return SLIDE_EXIT_ENCRYPTED;
+            }
+            if (cli_contains_ci(perr, "cannot open") || cli_contains_ci(perr, "permission denied") || cli_contains_ci(perr, "no such file")) {
+                if (err && errcap) snprintf(err, errcap, "cannot read input file `%s`: %s", pc_basename(path), perr);
+                return SLIDE_EXIT_IO;
+            }
+            if (err && errcap) snprintf(err, errcap, "damaged or unreadable .pptx: %s", perr[0] ? perr : "invalid PowerPoint package");
+            return SLIDE_EXIT_DAMAGED;
+        }
+        return SLIDE_EXIT_OK;
+    }
+    if (is_pptx) {
+        if (err && errcap) snprintf(err, errcap, "unsupported input format for slide images: `%s` is a .pptx package; use --import-pptx to import it first", pc_basename(path));
+        return SLIDE_EXIT_UNSUPPORTED;
+    }
+    size_t len = 0;
+    unsigned char *data = pc_read_file(path, 2u * 1024u * 1024u, &len, err, errcap);
+    if (!data) {
+        if (err && errcap) {
+            char tmp[256]; snprintf(tmp, sizeof(tmp), "%s", err[0] ? err : "read failed");
+            snprintf(err, errcap, "cannot read input file `%s`: %s", pc_basename(path), tmp);
+        }
+        return SLIDE_EXIT_IO;
+    }
+    const char *base = pc_basename(path);
+    if (!base || !base[0]) base = "input";
+    int ole = len >= 8 && data[0] == 0xD0 && data[1] == 0xCF && data[2] == 0x11 && data[3] == 0xE0 &&
+              data[4] == 0xA1 && data[5] == 0xB1 && data[6] == 0x1A && data[7] == 0xE1;
+    int pdf = len >= 5 && !memcmp(data, "%PDF-", 5);
+    int rtf = len >= 5 && !memcmp(data, "{\\rtf", 5);
+    int html = 0;
+    if (len >= 5) {
+        char head[64]; size_t hn = len < sizeof(head) - 1 ? len : sizeof(head) - 1;
+        memcpy(head, data, hn); head[hn] = '\0';
+        for (size_t i = 0; i < hn; i++) head[i] = (char)tolower((unsigned char)head[i]);
+        html = cli_contains_ci(head, "<!doctype html") || cli_contains_ci(head, "<html");
+    }
+    static const char *doc_ext[] = { ".pdf", ".html", ".htm", ".xhtml", ".rtf", ".odt", ".ods", ".odp", ".doc", ".docx", ".dot", ".xls", ".xlsx", ".ppt", ".pptx", ".pages", ".numbers", ".key", ".epub", ".xps", ".msg", ".eml", ".zip", ".tar", ".gz", ".tgz", ".bz2", ".xz", ".7z", ".rar", ".webp", ".tif", ".tiff", ".svg", ".ico", ".cur", ".emf", ".wmf", ".avif", ".heic", ".heif", ".jxl", ".png", ".jpg", ".jpeg", ".jpe", ".jfif", ".gif", ".bmp", ".dib", ".tga", ".psd", ".hdr", ".pic", ".pnm", ".pgm", ".ppm", ".pbm" };
+    int doc_ext_hit = 0;
+    for (size_t i = 0; i < sizeof(doc_ext) / sizeof(doc_ext[0]); i++) if (pc_ci_ends_with(path, doc_ext[i])) { doc_ext_hit = 1; break; }
+    int text_ext = pc_ci_ends_with(path, ".md") || pc_ci_ends_with(path, ".markdown") || pc_ci_ends_with(path, ".txt") ||
+                   pc_ci_ends_with(path, ".text") || pc_ci_ends_with(path, ".log") || pc_ci_ends_with(path, ".slides");
+    int rc = SLIDE_EXIT_OK;
+    if (ole) {
+        if (err && errcap) snprintf(err, errcap, "password-protected/encrypted or legacy OLE compound document `%s` is not supported (use a .pptx or Markdown deck)", base);
+        rc = SLIDE_EXIT_ENCRYPTED;
+    } else if (pdf || pc_ci_ends_with(path, ".pdf")) {
+        int enc = 0;
+        if (pdf) for (size_t i = 0; i + 8 <= len; i++) if (!memcmp(data + i, "/Encrypt", 8)) { enc = 1; break; }
+        if (enc) {
+            if (err && errcap) snprintf(err, errcap, "password-protected/encrypted PDF `%s` is not supported", base);
+            rc = SLIDE_EXIT_ENCRYPTED;
+        } else {
+            if (err && errcap) snprintf(err, errcap, "PDF input `%s` is not supported for slide images (supported inputs: .pptx, Markdown/plain-text slide decks)", base);
+            rc = SLIDE_EXIT_UNSUPPORTED;
+        }
+    } else if (html || rtf || doc_ext_hit) {
+        if (err && errcap) snprintf(err, errcap, "unsupported input format for slide images: `%s` (supported inputs: .pptx, Markdown/plain-text slide decks)", base);
+        rc = SLIDE_EXIT_UNSUPPORTED;
+    } else if (text_ext) {
+        if (!cli_is_text_like(data, len)) {
+            if (err && errcap) snprintf(err, errcap, "damaged or unreadable text deck `%s`: contains binary/NUL bytes", base);
+            rc = SLIDE_EXIT_DAMAGED;
+        }
+    } else if (!cli_is_text_like(data, len)) {
+        if (err && errcap) snprintf(err, errcap, "unsupported input format for slide images: `%s` is neither a .pptx nor a text/Markdown deck", base);
+        rc = SLIDE_EXIT_UNSUPPORTED;
+    }
+    if (rc == SLIDE_EXIT_OK) {
+        /* Replace NUL-free text is ensured; deck_split enforces slide limits. */
+        for (size_t i = 0; i < len; i++) if (data[i] == '\0') data[i] = ' ';
+        if (deck_split(deck, (const char *)data, len) != 0) {
+            if (err && errcap) snprintf(err, errcap, "cannot load `%s` as a deck (more than 500 slides or out of memory)", base);
+            rc = SLIDE_EXIT_IO;
+        }
+    }
+    free(data);
+    return rc;
+}
+
 static void print_help(void)
 {
-    puts("slidepretty 1.0 - Markdown-slide presentation editor, presenter and HTML/PowerPoint export");
+    puts("slidepretty 1.0 - Markdown-slide presentation editor, presenter and HTML/PowerPoint/PNG exporter");
     puts("");
     puts("Usage:");
     puts("  slidepretty [options] [FILE]     open the GUI (FILE optional Markdown-slide deck)");
     puts("  slidepretty --html FILE          write a standalone presentation HTML deck to stdout");
     puts("  slidepretty --pptx FILE          write a PowerPoint .pptx package to stdout (binary)");
+    puts("  slidepretty --import-pptx FILE   import a .pptx package and print Markdown slides");
+    puts("  slidepretty --export-images DIR FILE  export every slide as PNG images in DIR");
     puts("  slidepretty --version | --help");
     puts("");
     puts("Options:");
@@ -1133,6 +1325,9 @@ static void print_help(void)
     puts("  --render OUT.png       render the current state offscreen and exit");
     puts("  --html FILE            headless: read FILE (max 2 MiB) and print presentation HTML");
     puts("  --pptx FILE            headless: read FILE (max 2 MiB) and print a .pptx PowerPoint package");
+    puts("  --import-pptx FILE     headless: read a .pptx and print an imported Markdown-slide deck");
+    puts("  --export-images DIR FILE  headless: export FILE (.pptx or Markdown/text deck)");
+    puts("                         as 1280x720 16:9 PNGs DIR/slide-01.png, slide-02.png, ...");
     puts("  --version              print version");
     puts("  --help                 print this help");
     puts("");
@@ -1148,16 +1343,22 @@ static void print_help(void)
     puts("  slide; Ctrl+Up/Down moves the current slide earlier/later. The source editor");
     puts("  supports selection/mouse drag, Ctrl+C/X/V, Ctrl+Z/Y undo/redo (current slide),");
     puts("  Ctrl+A, Home/End, word movement and Tab=2 spaces.");
-    puts("  Ctrl+O open; Ctrl+S save; Ctrl+Shift+S save as; Ctrl+E export HTML or PPTX;");
-    puts("  Ctrl+N new; Ctrl+Q quit. Unsaved decks prompt before close/open/new.");
+    puts("  Ctrl+O open Markdown deck or import a .pptx (imported slides are unsaved Markdown);");
+    puts("  Ctrl+S save; Ctrl+Shift+S save as; Ctrl+E export HTML or PPTX; Ctrl+N new; Ctrl+Q quit.");
     puts("");
-    puts("Limits (v1): 2 MiB deck, 500 slides, no .pptx import yet (PPTX export is");
-    puts("  supported as a package of 16:9 title/content text slides), no shapes beyond");
-    puts("  the built-in accent decorations, per-slide edit undo across slide switches,");
-    puts("  transition/animation editor, speaker notes or object dragging. The exported");
+    puts("Limits (v2): 2 MiB deck, 500 slides; PPTX import/export handles 16:9 or 4:3");
+    puts("  packages as text slides (title/body placeholders and text boxes: emphasis runs,");
+    puts("  bullet/ordered/task lists, blockquotes, code blocks, table text, image alt");
+    puts("  placeholders); pictures, charts, SmartArt, shapes and animations are not");
+    puts("  imported, and imported tables become pipe-text lines. No shapes beyond the");
+    puts("  built-in accent decorations, per-slide edit undo across slide switches,");
+    puts("  transition/animation editor, speaker notes or object dragging. Exported");
     puts("  HTML has arrow-key navigation and fullscreen support.");
     puts("");
-    puts("Exit codes: 0 success; 1 headless read/export error or missing input; 2 usage error.");
+    puts("Exit codes: 0 success; 1 I/O/read/export error or missing input; 2 usage error.");
+    puts("  Input classification for --import-pptx/--export-images: 3 unsupported format,");
+    puts("  4 damaged/corrupt input (bad PPTX/XML/ZIP, binary data in a text deck),");
+    puts("  5 password-protected/encrypted input (encrypted PPTX/PDF or OLE Office file).");
 }
 
 static int parse_dim(const char *s, int lo, int hi, int *out)
@@ -1173,6 +1374,8 @@ int main(int argc, char **argv)
 {
     const char *html_in = NULL;
     const char *pptx_in = NULL;
+    const char *import_pptx_in = NULL;
+    const char *images_dir = NULL;
     const char *input = NULL;
     const char *render_out = NULL;
     const char *theme = "light";
@@ -1197,6 +1400,13 @@ int main(int argc, char **argv)
         } else if (!strcmp(arg, "--pptx")) {
             if (!val) { if (++i >= argc) { fprintf(stderr, "slidepretty: --pptx needs a file\n"); return 2; } val = argv[i]; }
             pptx_in = val;
+        } else if (!strcmp(arg, "--import-pptx")) {
+            if (!val) { if (++i >= argc) { fprintf(stderr, "slidepretty: --import-pptx needs a file\n"); return 2; } val = argv[i]; }
+            import_pptx_in = val;
+        } else if (!strcmp(arg, "--export-images") || !strcmp(arg, "--images")) {
+            if (!val) { if (++i >= argc) { fprintf(stderr, "slidepretty: --export-images needs an output directory\n"); return 2; } val = argv[i]; }
+            if (!val[0]) { fprintf(stderr, "slidepretty: --export-images needs a non-empty output directory\n"); return 2; }
+            images_dir = val;
         } else if (!strcmp(arg, "--theme")) {
             if (!val) { if (++i >= argc) { fprintf(stderr, "slidepretty: --theme needs a value\n"); return 2; } val = argv[i]; }
             theme = val;
@@ -1221,9 +1431,70 @@ int main(int argc, char **argv)
         fprintf(stderr, "slidepretty: theme must be light or dark\n");
         return 2;
     }
-    if ((html_in || pptx_in) && (input || render_out || start_present || (html_in && pptx_in))) {
-        fprintf(stderr, "slidepretty: --html/--pptx cannot be combined with each other, an input file, --render or --present\n");
+    if ((html_in || pptx_in || import_pptx_in) && (input || render_out || start_present || images_dir || (html_in && pptx_in) || (import_pptx_in && (html_in || pptx_in)))) {
+        fprintf(stderr, "slidepretty: --html/--pptx/--import-pptx cannot be combined with each other, an input file, --render, --present or --export-images\n");
         return 2;
+    }
+    if (images_dir) {
+        if (!input) { fprintf(stderr, "slidepretty: --export-images DIR requires an input FILE\n"); return 2; }
+        if (render_out || start_present) { fprintf(stderr, "slidepretty: --export-images cannot be combined with --render or --present\n"); return 2; }
+    }
+    if (import_pptx_in) {
+        char err[256] = "";
+        Deck deck;
+        deck_init(&deck);
+        int lrc = cli_load_deck(import_pptx_in, &deck, 1, 1, err, sizeof(err));
+        if (lrc != 0) {
+            fprintf(stderr, "slidepretty: PPTX import failed (exit %d): %s\n", lrc, err[0] ? err : "invalid PowerPoint package");
+            deck_free(&deck);
+            return lrc;
+        }
+        char *md = NULL;
+        size_t mlen = 0;
+        if (deck_join(&deck, &md, &mlen) != 0) {
+            fprintf(stderr, "slidepretty: out of memory joining imported slides\n");
+            deck_free(&deck);
+            return 1;
+        }
+        size_t wrote = mlen ? fwrite(md, 1, mlen, stdout) : 0;
+        free(md);
+        int nslides = deck.nslides;
+        deck_free(&deck);
+        if (wrote != mlen) {
+            fprintf(stderr, "slidepretty: write error on standard output\n");
+            return 1;
+        }
+        (void)nslides;
+        return 0;
+    }
+    if (images_dir) {
+        char err[256] = "";
+        Deck deck;
+        deck_init(&deck);
+        int lrc = cli_load_deck(input, &deck, 0, 1, err, sizeof(err));
+        if (lrc != 0) {
+            fprintf(stderr, "slidepretty: slide image export failed (exit %d): %s\n", lrc, err[0] ? err : "invalid input deck");
+            deck_free(&deck);
+            return lrc;
+        }
+        if (font_init(NULL) != 0) {
+            fprintf(stderr, "slidepretty: slide image export failed (exit 1): cannot load fonts\n");
+            deck_free(&deck);
+            return SLIDE_EXIT_IO;
+        }
+        char basedir[SLIDE_PATH_MAX];
+        pc_dirname(input, basedir, sizeof(basedir));
+        if (!basedir[0]) snprintf(basedir, sizeof(basedir), ".");
+        int count = 0;
+        char xerr[256] = "";
+        if (slide_export_deck_pngs(&deck, basedir, !strcmp(theme, "dark"), images_dir, 1280, 720, &count, xerr, sizeof(xerr)) != 0) {
+            fprintf(stderr, "slidepretty: slide image export failed (exit 1): %s\n", xerr[0] ? xerr : "cannot write slide images");
+            deck_free(&deck);
+            return SLIDE_EXIT_IO;
+        }
+        printf("exported %d slide image%s (%dx%d PNG) to %s\n", count, count == 1 ? "" : "s", 1280, 720, images_dir);
+        deck_free(&deck);
+        return SLIDE_EXIT_OK;
     }
     if (pptx_in) {
         char err[256] = "";

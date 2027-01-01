@@ -4,6 +4,7 @@
  * mdpretty's layout display list, current-slide Markdown editor, Inspector
  * and the presentation view. */
 #include "app.h"
+#include "stb_image_write.h"
 #include "pc.h"
 
 #include <math.h>
@@ -501,4 +502,89 @@ void slide_app_draw(SlideApp *a, PuiApp *ui)
     draw_canvas_panel(a, ui);
     draw_source(a, ui);
     draw_inspector(a, ui);
+}
+
+/* ------------------------------------------------------------------ */
+/* Headless PNG slide export                                           */
+/* ------------------------------------------------------------------ */
+
+int slide_export_deck_pngs(const Deck *deck, const char *base_dir, int dark,
+                           const char *outdir, int width, int height, int *out_count,
+                           char *err, size_t errcap)
+{
+    if (err && errcap) err[0] = '\0';
+    if (out_count) *out_count = 0;
+    if (!deck || !outdir || !outdir[0]) {
+        if (err && errcap) snprintf(err, errcap, "output directory is required");
+        return -1;
+    }
+    if (width < 320 || height < 180 || width > 7680 || height > 4320) {
+        if (err && errcap) snprintf(err, errcap, "image size %dx%d is outside 320x180..7680x4320", width, height);
+        return -1;
+    }
+    if (pc_mkdir_p(outdir) != 0) {
+        if (err && errcap) snprintf(err, errcap, "cannot create output directory %s", outdir);
+        return -1;
+    }
+    const Theme *th = dark ? &THEME_DARK : &THEME_LIGHT;
+    int n = deck->nslides > 0 ? deck->nslides : 1;
+    int digits = n >= 100 ? 3 : 2;
+    for (int i = 0; i < n; i++) {
+        const Slide *s = (i < deck->nslides) ? &deck->slides[i] : NULL;
+        MdDoc *md = NULL;
+        Layout lay;
+        memset(&lay, 0, sizeof(lay));
+        int valid = 0;
+        int empty = !s || s->len == 0;
+        if (!empty) {
+            md = md_parse(s->src ? s->src : "", s->len);
+            if (!md) {
+                if (err && errcap) snprintf(err, errcap, "cannot parse slide %d", i + 1);
+                return -1;
+            }
+            if (layout_build(&lay, md, th, (base_dir && base_dir[0]) ? base_dir : ".", (float)width, 1.0f) == 0) {
+                valid = 1;
+            } else {
+                if (err && errcap) snprintf(err, errcap, "cannot lay out slide %d", i + 1);
+                layout_free(&lay);
+                md_free(md);
+                return -1;
+            }
+        }
+        Canvas cv;
+        if (canvas_init(&cv, width, height) != 0) {
+            if (err && errcap) snprintf(err, errcap, "out of memory allocating %dx%d canvas", width, height);
+            if (valid) layout_free(&lay);
+            if (md) md_free(md);
+            return -1;
+        }
+        canvas_clear(&cv, th->card);
+        float h = (float)height, w = (float)width;
+        gfx_fill_circle(&cv, w - h * 0.075f, h - h * 0.064f, h * 0.22f, th->accent, 0.055f);
+        gfx_fill_circle(&cv, w - h * 0.058f, h - h * 0.056f, h * 0.12f, th->accent, 0.06f);
+        if (empty) {
+            const char *msg = "Empty slide";
+            float mw = gfx_text_width(FONT_SANS_BOLD, 22, msg, strlen(msg), 0.0f);
+            gfx_draw_text(&cv, FONT_SANS_BOLD, 22, (w - mw) * 0.5f, h * 0.5f, th->muted, 0.95f, msg, strlen(msg), 0.0f);
+        } else if (valid) {
+            for (int k = 0; k < lay.nops; k++) draw_op(&cv, &lay.ops[k], 0.0f, 0.0f, 0.0f, h);
+        }
+        char name[64], path[SLIDE_PATH_MAX];
+        snprintf(name, sizeof(name), "slide-%0*d.png", digits, i + 1);
+        if (pc_path_join(path, sizeof(path), outdir, name) != 0) {
+            if (err && errcap) snprintf(err, errcap, "output path too long");
+            canvas_free(&cv); if (valid) layout_free(&lay); if (md) md_free(md);
+            return -1;
+        }
+        if (!stbi_write_png(path, width, height, 4, cv.px, width * 4)) {
+            if (err && errcap) snprintf(err, errcap, "cannot write PNG %s", path);
+            canvas_free(&cv); if (valid) layout_free(&lay); if (md) md_free(md);
+            return -1;
+        }
+        if (out_count) (*out_count)++;
+        canvas_free(&cv);
+        if (valid) layout_free(&lay);
+        if (md) md_free(md);
+    }
+    return 0;
 }

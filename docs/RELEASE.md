@@ -96,8 +96,9 @@ Get-FileHash * -Algorithm SHA256         # PowerShell (compare with SHA256SUMS)
   diffpretty line diff, shrinkpretty archive/DEFLATE), docpretty's DOCX
   export/import plus `--export-md` image/PNG extraction (mdpretty AST,
   shrinkpretty ZIP/DEFLATE reader-writer, public-domain/MIT stb_image and
-  stb_image_write), and slidepretty's PPTX export (mdpretty AST, docpretty HTML
-  converter, shrinkpretty ZIP/DEFLATE). No GPL utilities,
+  stb_image_write), and slidepretty's PPTX export/import plus offscreen PNG
+  slide export (mdpretty AST, docpretty HTML converter, shrinkpretty
+  ZIP/DEFLATE, stb_image_write). No GPL utilities,
   zlib/libarchive/OpenSSL or third-party GUI toolkits are linked for applet
   behaviour.
 - **Safe extraction/overwrite behaviour:** archive importers skip absolute and

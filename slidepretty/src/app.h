@@ -65,4 +65,12 @@ int slide_app_dirty(SlideApp *a);
 void slide_app_update_status_right(SlideApp *a, PuiApp *ui);
 void slide_status(PuiApp *ui, double seconds, const char *fmt, ...);
 
+/* Headless slide image export: lay out every deck slide at width x height and
+ * write slide-01.png, slide-02.png, ... in outdir. Works without a window/X
+ * server (fonts must be initialized). Returns 0 on success; -1 with err text
+ * for invalid deck/layout, directory or PNG write failures. */
+int slide_export_deck_pngs(const Deck *deck, const char *base_dir, int dark,
+                           const char *outdir, int width, int height, int *out_count,
+                           char *err, size_t errcap);
+
 #endif /* SLIDE_APP_H */

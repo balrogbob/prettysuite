@@ -11,13 +11,15 @@ licensed under the Apache License, Version 2.0.
 slidepretty reuses mdpretty's original Markdown parser (../mdpretty/src/md.c)
 and layout/display-list engine (../mdpretty/src/layout.c), plus docpretty's
 reusable Markdown-to-HTML fragment converter (../docpretty/src/doc.c) and
-shrinkpretty's original ZIP writer and DEFLATE implementation
+shrinkpretty's original ZIP reader/writer and DEFLATE implementation
 (../shrinkpretty/src/archive.c, ../shrinkpretty/src/deflate.c), under the
 Apache License, Version 2.0. slidepretty's Markdown-slide splitter and
 deck model, slide add/delete/move/title logic, 16:9 slide canvas,
 presentation view, slide list/buttons, current-slide editor UI, deck file I/O,
-standalone presentation HTML/CSS/JS export, and PowerPoint PresentationML
+standalone presentation HTML/CSS/JS export, PowerPoint PresentationML
 (.pptx) export (theme/master/layout and per-slide text-box OOXML generation,
-packaged with shrinkpretty's ZIP writer) are original code under the Apache
-License, Version 2.0. No presentation, office-suite, GUI-toolkit, Markdown,
-HTML or ZIP library is linked.
+packaged with shrinkpretty's ZIP writer), PowerPoint .pptx import
+(ZIP/PresentationML XML parsing to Markdown slide decks), and offscreen PNG
+slide-image export are original code under the Apache License, Version 2.0.
+No presentation, office-suite, GUI-toolkit, Markdown, HTML or ZIP library is
+linked. The PNG slide image exporter uses stb_image_write as noted above.
