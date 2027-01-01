@@ -86,6 +86,7 @@ static char *sp_rematch[SP_REMATCH_MAX]; static int sp_rematch_n = 0;
 typedef struct { char name[128]; const char *call_file; const char *body_file; int call_line; } SpCallFrame;
 static SpCallFrame sp_calls[SP_CALL_MAX]; static int sp_call_n = 0; static int sp_call_bias = 0;
 static void sp_call_init_main(const char *file) { memset(sp_calls, 0, sizeof(sp_calls)); sp_call_n = 1; sp_call_bias = 0; sp_calls[0].call_file = file; sp_calls[0].body_file = file; }
+static int sp_dirstack_count(void); static const char *sp_dirstack_at(int idx);
 static int sp_fs_scriptmode(void) { return sp_call_n > 0 && sp_calls[0].call_file != NULL; }
 static int sp_nfunc_frames(void) { return sp_call_n > 1 ? sp_call_n - 1 : 0; }
 static int sp_funcname_count(void) { int nf = sp_nfunc_frames(); return nf + ((nf > 0 && sp_fs_scriptmode()) ? 1 : 0); }
@@ -208,6 +209,7 @@ char *var_get(const char *n)
     if (!strcmp(n, "PIPESTATUS")) { char b[32]; snprintf(b, sizeof(b), "%d", sp_pipe_status[0]); return sp_dyn_store(b); }
     if (!strcmp(n, "BASH_REMATCH")) return sp_rematch_n > 0 && sp_rematch[0] ? sp_rematch[0] : "";
     if (!strcmp(n, "BASH_SOURCE")) return (char *)sp_bashsource_at(0);
+    if (!strcmp(n, "DIRSTACK")) return (char *)sp_dirstack_at(0);
     if (!strcmp(n, "BASH_LINENO")) { int lv = sp_bashlineno_val(0); if (lv < 0) return ""; char lb[24]; snprintf(lb, sizeof(lb), "%d", lv); return sp_dyn_store(lb); }
     if (!strcmp(n, "BASHOPTS")) return sp_dyn_bashopts();
     if (!strcmp(n, "EPOCHSECONDS")) { char b[32]; snprintf(b, sizeof(b), "%lld", (long long)time(NULL)); return (char *)sp_dyn_store(b); }
@@ -729,6 +731,7 @@ static char *sp_quote_Q(const char *s)
     }
     size_t n = b.len; char *r = pc_buf_take(&b, &n); return r ? r : dupstr("''");
 }
+static int sp_dirstack_count(void); static const char *sp_dirstack_at(int idx);
 static char *param_expand(const char *raw, size_t *used, int *quoted)
 {
     /* raw points just after '$' */
@@ -742,6 +745,15 @@ static char *param_expand(const char *raw, size_t *used, int *quoted)
         if (!strcmp(expr, "?")) { snprintf(scratch, sizeof(scratch), "%d", sh.status); return dupstr(scratch); }
         if (!strcmp(expr, "#")) { snprintf(scratch, sizeof(scratch), "%d", sh.nargs); return dupstr(scratch); }
         if (!strcmp(expr, "$")) { snprintf(scratch, sizeof(scratch), "%ld", (long)getpid()); return dupstr(scratch); }
+        if (!strcmp(expr, "#DIRSTACK[@]") || !strcmp(expr, "#DIRSTACK[*]")) { snprintf(scratch, sizeof(scratch), "%d", sp_dirstack_count()); return dupstr(scratch); }
+        if (!strncmp(expr, "DIRSTACK[", 9)) {
+            const char *di = expr + 9;
+            if (!strcmp(di, "@]") || !strcmp(di, "*]")) { PcBuf db; memset(&db, 0, sizeof(db)); pc_buf_init(&db); int dc = sp_dirstack_count(); for (int k = 0; k < dc; k++) { if (k) pc_buf_appendc(&db, ' '); const char *dv = sp_dirstack_at(k); pc_buf_append(&db, dv, strlen(dv)); } size_t dn = db.len; char *dr = pc_buf_take(&db, &dn); return dr ? dr : dupstr(""); }
+            int dneg = 0; if (*di == '-') { dneg = 1; di++; }
+            int didx = 0; int dok = di[0] >= '0' && di[0] <= '9';
+            while (*di >= '0' && *di <= '9') { didx = didx * 10 + (*di - '0'); di++; }
+            if (dok && di[0] == ']' && di[1] == 0) return dupstr(sp_dirstack_at(dneg ? -didx : didx));
+        }
         if (!strcmp(expr, "#BASH_LINENO[@]") || !strcmp(expr, "#BASH_LINENO[*]")) { snprintf(scratch, sizeof(scratch), "%d", sp_bashlineno_count()); return dupstr(scratch); }
         if (!strncmp(expr, "BASH_LINENO[", 12)) {
             const char *li = expr + 12;
@@ -2221,6 +2233,14 @@ static void sp_dirs_init(void)
     if (sp_dirs_count > 0) return;
     char b[1200]; if (!getcwd(b, sizeof(b))) strcpy(b, ".");
     sp_dirs_stack[0] = dupstr(b); sp_dirs_count = 1;
+}
+static int sp_dirstack_count(void) { sp_dirs_init(); return sp_dirs_count; }
+static const char *sp_dirstack_at(int idx)
+{
+    sp_dirs_init();
+    if (idx < 0) idx = sp_dirs_count + idx;
+    if (idx < 0 || idx >= sp_dirs_count) return "";
+    return sp_dirs_stack[idx] ? sp_dirs_stack[idx] : "";
 }
 static int sp_dirs_insert(const char *d)
 {
