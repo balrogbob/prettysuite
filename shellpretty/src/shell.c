@@ -1,0 +1,312 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+/* shellpretty: lexer, whole-script parser and CLI. */
+#define _GNU_SOURCE
+#include "shell.h"
+#include <ctype.h>
+#include <errno.h>
+#include <stdarg.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+Shell sh;
+static char gerr[512];
+void sp_err(int line, const char *fmt, ...)
+{
+    va_list ap;
+    fprintf(stderr, "shellpretty: ");
+    if (line > 0) fprintf(stderr, "line %d: ", line);
+    va_start(ap, fmt); vfprintf(stderr, fmt, ap); va_end(ap);
+    fputc('\n', stderr);
+}
+static void seterr(const char *m, int line) { if (!gerr[0]) snprintf(gerr, sizeof(gerr), "line %d: %s", line, m); }
+
+enum { TW = 1, TOP = 2, TNL = 3, THD = 4, TEOF = 5 };
+typedef struct { int type; char *s; char *here; int expand; int line; } Tok;
+static Tok *tv; static int tn, tcap, tp;
+static void tok(int type, const char *s, size_t n, int line)
+{
+    if (tn == tcap) { tcap = tcap ? tcap * 2 : 128; tv = realloc(tv, sizeof(Tok) * (size_t)tcap); }
+    tv[tn].type = type; tv[tn].line = line; tv[tn].here = NULL; tv[tn].expand = 1;
+    tv[tn].s = malloc(n + 1); if (n) memcpy(tv[tn].s, s, n); tv[tn].s[n] = 0; tn++;
+}
+static int opc(int c) { return c == ';' || c == '|' || c == '&' || c == '<' || c == '>' || c == '(' || c == ')'; }
+static int iswordreserved(const char *s) { return !strcmp(s, "{") || !strcmp(s, "}"); }
+
+/* Lex full source; here-doc bodies are collected when the newline ending the
+ * command is reached and stored on the already-emitted here-doc token. */
+static int lex_all(const char *src, char *err, size_t ec)
+{
+    int i = 0, line = 1; int pend[32], np = 0;
+    int n = (int)strlen(src);
+    while (i < n) {
+        unsigned char c = (unsigned char)src[i];
+        if (c == '\\' && src[i + 1] == '\n') { i += 2; line++; continue; }
+        if (c == '\\' && src[i + 1] == '\r' && src[i + 2] == '\n') { i += 3; line++; continue; }
+        if (c == ' ' || c == '\t' || c == '\r') { i++; continue; }
+        if (c == '\n') {
+            i++; int nl = line++;
+            for (int k = 0; k < np; k++) {
+                Tok *h = &tv[pend[k]]; PcBuf b; memset(&b, 0, sizeof(b)); pc_buf_init(&b);
+                for (;;) {
+                    if (i > n) break;
+                    const char *ls = src + i; const char *le = strchr(ls, '\n'); size_t ll = le ? (size_t)(le - ls) : strlen(ls);
+                    size_t ts = 0; if (h->type == 11) while (ts < ll && ls[ts] == '\t') ts++;
+                    size_t ee = ll; if (ee > ts && ls[ee - 1] == '\r') ee--;
+                    if (ee - ts == strlen(h->s) && !memcmp(ls + ts, h->s, ee - ts)) { i += (int)ll + (le ? 1 : 0); if (le) line++; break; }
+                    pc_buf_append(&b, ls + ts, ll - ts); if (le) { pc_buf_appendc(&b, '\n'); i += (int)ll + 1; line++; } else i += (int)ll;
+                    if (!le) break;
+                }
+                h->here = b.s ? b.s : pc_strdup(""); np = 0;
+            }
+            tok(TNL, "\n", 1, nl); continue;
+        }
+        if (c == '#') { while (i < n && src[i] != '\n') i++; continue; }
+        int sl = line;
+        /* here-doc introducers consume their delimiter */
+        if (!strncmp(src + i, "<<<", 3)) { tok(TOP, "<<<", 3, sl); i += 3; continue; }
+        if (!strncmp(src + i, "<<", 2)) {
+            i += 2; int strip = 0; if (src[i] == '-') { strip = 1; i++; }
+            while (src[i] == ' ' || src[i] == '\t') i++;
+            size_t ds = (size_t)i; int quoted = 0;
+            while (i < n && !isspace((unsigned char)src[i]) && !opc((unsigned char)src[i])) { if (src[i] == '\'' || src[i] == '"' || src[i] == '\\') quoted = 1; i++; }
+            PcBuf d; memset(&d, 0, sizeof(d)); pc_buf_init(&d);
+            for (size_t z = ds; z < (size_t)i; z++) if (src[z] != '\'' && src[z] != '"' && src[z] != '\\') pc_buf_appendc(&d, src[z]);
+            if (!d.len) { snprintf(err, ec, "line %d: missing here-document delimiter", sl); return -1; }
+            tok(strip ? 11 : 10, d.s, d.len, sl); tv[tn - 1].expand = !quoted; pc_buf_free(&d);
+            if (np < 32) pend[np++] = tn - 1;
+            continue;
+        }
+        /* operators */
+        static const char *ops[] = { "2>&1", "2>>", "&&", "||", "&>", ">&2", ">>", "2>", "<<", ";;", ";", "|", "&", "<", ">", "(", ")", NULL };
+        if (opc(c) || (c == '2' && src[i + 1] == '>')) {
+            int matched = 0;
+            for (int k = 0; ops[k]; k++) {
+                size_t l = strlen(ops[k]);
+                if (!strncmp(src + i, ops[k], l)) {
+                    if (!strcmp(ops[k], "&")) { snprintf(err, ec, "line %d: background jobs (&) are not supported", sl); return -1; }
+                    tok(TOP, ops[k], l, sl); i += (int)l; matched = 1; break;
+                }
+            }
+            if (matched) continue;
+        }
+        if ((c == '{' || c == '}') && (i + 1 >= n || isspace((unsigned char)src[i + 1]) || src[i + 1] == ';')) { tok(TOP, (char *)&src[i], 1, sl); i++; continue; }
+        /* word */
+        PcBuf w; memset(&w, 0, sizeof(w)); pc_buf_init(&w);
+        while (i < n) {
+            c = (unsigned char)src[i];
+            if (c == '\\') { if (src[i + 1] == '\n') { i += 2; line++; continue; } pc_buf_appendc(&w, src[i++]); if (i < n) pc_buf_appendc(&w, src[i++]); continue; }
+            if (c == '\'' || c == '"') {
+                char q = (char)c; pc_buf_appendc(&w, q); i++;
+                while (i < n && src[i] != q) {
+                    if (q == '"' && src[i] == '\\' && i + 1 < n) { pc_buf_appendc(&w, src[i++]); pc_buf_appendc(&w, src[i++]); continue; }
+                    if (src[i] == '\n') line++;
+                    pc_buf_appendc(&w, src[i++]);
+                }
+                if (i >= n) { snprintf(err, ec, "line %d: unterminated quote", sl); pc_buf_free(&w); return -1; }
+                pc_buf_appendc(&w, q); i++; continue;
+            }
+            if (c == '`') {
+                pc_buf_appendc(&w, src[i++]);
+                while (i < n && src[i] != '`') { if (src[i] == '\\' && i + 1 < n) { pc_buf_appendc(&w, src[i++]); } if (src[i] == '\n') line++; pc_buf_appendc(&w, src[i++]); }
+                if (i >= n) { snprintf(err, ec, "line %d: unterminated backquote", sl); pc_buf_free(&w); return -1; }
+                pc_buf_appendc(&w, src[i++]); continue;
+            }
+            if (c == '$' && i + 1 < n && (src[i + 1] == '(' || src[i + 1] == '{')) {
+                int par = src[i + 1] == '('; char open = src[i + 1], close = par ? ')' : '}';
+                pc_buf_appendc(&w, src[i++]); pc_buf_appendc(&w, src[i++]); int depth = 1;
+                while (i < n && depth > 0) {
+                    unsigned char d = (unsigned char)src[i];
+                    if (d == '\\' && i + 1 < n) { pc_buf_appendc(&w, src[i++]); pc_buf_appendc(&w, src[i++]); continue; }
+                    if (d == '\'' && par) { pc_buf_appendc(&w, src[i++]); while (i < n && src[i] != '\'') { if (src[i] == '\n') line++; pc_buf_appendc(&w, src[i++]); } if (i < n) pc_buf_appendc(&w, src[i++]); continue; }
+                    if (d == '"' && par) {
+                        pc_buf_appendc(&w, src[i++]);
+                        while (i < n && src[i] != '"') {
+                            if (src[i] == '\\' && i + 1 < n) pc_buf_appendc(&w, src[i++]);
+                            if (src[i] == '\n') line++;
+                            pc_buf_appendc(&w, src[i++]);
+                        }
+                        if (i < n) pc_buf_appendc(&w, src[i++]);
+                        continue;
+                    }
+                    if (d == open) depth++;
+                    else if ((char)d == close) depth--;
+                    if (d == '\n') line++;
+                    pc_buf_appendc(&w, src[i++]);
+                }
+                if (depth) { snprintf(err, ec, "line %d: unterminated $%c", sl, open); pc_buf_free(&w); return -1; }
+                continue;
+            }
+            if (c == '$' && i + 1 < n && src[i + 1] == '\'') {
+                pc_buf_appendc(&w, src[i++]); pc_buf_appendc(&w, src[i++]);
+                while (i < n && src[i] != '\'') { if (src[i] == '\\' && i + 1 < n) pc_buf_appendc(&w, src[i++]); pc_buf_appendc(&w, src[i++]); }
+                if (i < n) pc_buf_appendc(&w, src[i++]); continue;
+            }
+            if (isspace(c) || opc(c)) break;
+            pc_buf_appendc(&w, (char)c); i++;
+        }
+        if (!w.len) { pc_buf_free(&w); if (i < n) i++; continue; }
+        tok(TW, w.s, w.len, sl); pc_buf_free(&w);
+    }
+    for (int k = 0; k < np; k++) if (!tv[pend[k]].here) tv[pend[k]].here = pc_strdup("");
+    tok(TEOF, "", 0, line); return 0;
+}
+
+static Cmd *ncmd(CmdKind k, int line) { Cmd *c = calloc(1, sizeof(Cmd)); if (c) { c->kind = k; c->line = line; } return c; }
+static int eofp(void) { return tv[tp].type == TEOF; }
+static int wd(const char *s) { return tv[tp].type == TW && !strcmp(tv[tp].s, s); }
+static int opp(const char *s) { return tv[tp].type == TOP && !strcmp(tv[tp].s, s); }
+static void skipnl(void) { while (tv[tp].type == TNL) tp++; }
+static void addw(Cmd *c, const char *s, int line) { c->words = realloc(c->words, sizeof(Word) * (size_t)(c->nw + 1)); c->words[c->nw].raw = pc_strdup(s); c->words[c->nw].line = line; c->nw++; }
+static void addr(Cmd *c, Redir *r) { if (!c->redirs) c->redirs = r; else { Redir *q = c->redirs; while (q->next) q = q->next; q->next = r; } }
+static int redirop(void) {
+    if (tv[tp].type == THD) return 1;
+    if (tv[tp].type != TOP) return 0;
+    return !strcmp(tv[tp].s, "<") || !strcmp(tv[tp].s, ">") || !strcmp(tv[tp].s, ">>") || !strcmp(tv[tp].s, "2>") || !strcmp(tv[tp].s, "2>>") || !strcmp(tv[tp].s, "2>&1") || !strcmp(tv[tp].s, ">&2") || !strcmp(tv[tp].s, "&>") || !strcmp(tv[tp].s, "<<<") || tv[tp].type == THD;
+}
+static Redir *parseredir(void)
+{
+    Tok *t = &tv[tp]; int kind = 0, fd = 0; int line = t->line;
+    if (t->type == THD) { kind = t->type == 11 ? 11 : 10; fd = 0; }
+    else if (!strcmp(t->s, "<")) { kind = 1; fd = 0; } else if (!strcmp(t->s, ">")) { kind = 2; fd = 1; } else if (!strcmp(t->s, ">>")) { kind = 3; fd = 1; }
+    else if (!strcmp(t->s, "2>")) { kind = 4; fd = 2; } else if (!strcmp(t->s, "2>>")) { kind = 5; fd = 2; } else if (!strcmp(t->s, "2>&1")) { kind = 6; fd = 2; }
+    else if (!strcmp(t->s, ">&2")) { kind = 7; fd = 1; } else if (!strcmp(t->s, "&>")) { kind = 8; fd = 1; } else if (!strcmp(t->s, "<<<")) { kind = 9; fd = 0; }
+    if (!kind) return NULL;
+    tp++; Redir *r = calloc(1, sizeof(Redir)); r->kind = kind; r->fd = fd; r->line = line;
+    if (kind == 10 || kind == 11) { r->here = pc_strdup(t->here ? t->here : ""); r->here_expand = t->expand; return r; }
+    if (kind == 6 || kind == 7) return r;
+    if (tv[tp].type != TW) { seterr("redirection missing target", line); free(r); return NULL; }
+    r->target = malloc(sizeof(Word)); r->target->raw = pc_strdup(tv[tp].s); r->target->line = tv[tp].line; tp++;
+    return r;
+}
+static Cmd *parse_list(int stop), *parse_cmd(void);
+static Cmd *parse_pipe(void)
+{
+    int neg = 0, line = tv[tp].line; if (wd("!")) { neg = 1; tp++; }
+    Cmd *l = parse_cmd(); if (!l) return NULL; l->neg ^= neg;
+    while (opp("|")) { tp++; skipnl(); Cmd *r = parse_cmd(); if (!r) return NULL; Cmd *p = ncmd(C_PIPE, line); p->left = l; p->right = r; l = p; }
+    return l;
+}
+static Cmd *parse_andor(void)
+{
+    Cmd *l = parse_pipe(); if (!l) return NULL;
+    for (;;) {
+        CmdKind k = opp("&&") ? C_AND : opp("||") ? C_OR : (CmdKind)0; if (!k) break;
+        int line = tv[tp].line; tp++; skipnl(); Cmd *r = parse_pipe(); if (!r) return NULL; Cmd *n = ncmd(k, line); n->left = l; n->right = r; l = n;
+    }
+    return l;
+}
+static void trailing_redirs(Cmd *c) { while (redirop()) { Redir *r = parseredir(); if (!r) break; addr(c, r); } }
+static int isstop(int stop, const char *s)
+{
+    if (stop == 1) return !strcmp(s, "then") || !strcmp(s, "elif") || !strcmp(s, "else") || !strcmp(s, "fi");
+    if (stop == 2) return !strcmp(s, "do");
+    if (stop == 3) return !strcmp(s, "done");
+    if (stop == 4) return !strcmp(s, "esac");
+    return 0;
+}
+static Cmd *parse_list(int stop)
+{
+    skipnl(); Cmd *head = NULL;
+    while (!eofp()) {
+        if (opp(")") || opp("}") || opp(";;")) break;
+        if (tv[tp].type == TW && isstop(stop, tv[tp].s)) break;
+        int line = tv[tp].line; Cmd *p = parse_andor(); if (!p) return NULL;
+        if (head) { Cmd *l = ncmd(C_LIST, line); l->left = head; l->right = p; head = l; } else head = p;
+        if (tv[tp].type == TNL || opp(";")) { while (tv[tp].type == TNL || opp(";")) tp++; skipnl(); continue; }
+        break;
+    }
+    return head;
+}
+static Cmd *parse_cmd(void)
+{
+    if (eofp()) { seterr("unexpected end of script", tv[tp].line); return NULL; }
+    int line = tv[tp].line;
+    if (wd("if")) {
+        tp++; Cmd *n = ncmd(C_IF, line);
+        n->left = parse_list(1); if (!n->left) { seterr("if: missing condition", line); return NULL; }
+        if (!wd("then")) { seterr("if: expected 'then'", tv[tp].line); return NULL; } tp++;
+        n->right = parse_list(1); if (!n->right) { seterr("if: missing body", line); return NULL; }
+        if (wd("elif")) { tv[tp].s = "if"; Cmd *sub = parse_cmd(); if (!sub) return NULL; n->third = sub; }
+        else if (wd("else")) { tp++; n->third = parse_list(1); if (!n->third) { seterr("else: missing body", line); return NULL; } }
+        if (!wd("fi")) { seterr("if: missing 'fi'", tv[tp].line); return NULL; } tp++; trailing_redirs(n); return n;
+    }
+    if (wd("for")) {
+        tp++; if (tv[tp].type != TW) { seterr("for: missing variable", line); return NULL; }
+        Cmd *n = ncmd(C_FOR, line); n->name = pc_strdup(tv[tp].s); tp++;
+        if (wd("in")) { tp++; while (tv[tp].type == TW) { addw(n, tv[tp].s, tv[tp].line); tp++; } }
+        while (tv[tp].type == TNL || opp(";")) tp++;
+        if (!wd("do")) { seterr("for: expected 'do'", tv[tp].line); return NULL; } tp++;
+        n->right = parse_list(3); if (!n->right) { seterr("for: missing body", line); return NULL; }
+        if (!wd("done")) { seterr("for: missing 'done'", tv[tp].line); return NULL; } tp++; trailing_redirs(n); return n;
+    }
+    if (wd("while") || wd("until")) {
+        int until = wd("until"); tp++; Cmd *n = ncmd(C_WHILE, line); n->neg = until ? 2 : 0;
+        n->left = parse_list(2); if (!n->left) { seterr("while: missing condition", line); return NULL; }
+        if (!wd("do")) { seterr("while/until: expected 'do'", tv[tp].line); return NULL; } tp++;
+        n->right = parse_list(3); if (!n->right) { seterr("while: missing body", line); return NULL; }
+        if (!wd("done")) { seterr("while: missing 'done'", tv[tp].line); return NULL; } tp++; trailing_redirs(n); return n;
+    }
+    if (wd("case")) {
+        tp++; if (tv[tp].type != TW) { seterr("case: missing word", line); return NULL; }
+        Cmd *n = ncmd(C_CASE, line); addw(n, tv[tp].s, tv[tp].line); tp++; skipnl();
+        if (!wd("in")) { seterr("case: expected 'in'", tv[tp].line); return NULL; } tp++; skipnl();
+        CaseItem **tail = &n->cases;
+        while (!eofp() && !wd("esac")) {
+            if (opp("(")) tp++;
+            CaseItem *ci = calloc(1, sizeof(CaseItem));
+            while (!eofp() && !opp(")")) {
+                if (tv[tp].type == TW) { ci->pats = realloc(ci->pats, sizeof(char *) * (size_t)(ci->np + 1)); ci->pats[ci->np++] = pc_strdup(tv[tp].s); tp++; }
+                else if (opp("|")) tp++; else break;
+            }
+            if (!opp(")")) { seterr("case: expected ')'", tv[tp].line); return NULL; } tp++;
+            ci->body = parse_list(4);
+            while (opp(";;") || tv[tp].type == TNL) tp++;
+            *tail = ci; tail = &ci->next;
+        }
+        if (!wd("esac")) { seterr("case: missing 'esac'", tv[tp].line); return NULL; } tp++; trailing_redirs(n); return n;
+    }
+    if (opp("{")) { tp++; Cmd *n = ncmd(C_GROUP, line); n->left = parse_list(0); if (!opp("}")) { seterr("expected '}'", tv[tp].line); return NULL; } tp++; trailing_redirs(n); return n; }
+    if (opp("(")) { tp++; Cmd *n = ncmd(C_SUBSHELL, line); n->left = parse_list(0); if (!opp(")")) { seterr("expected ')'", tv[tp].line); return NULL; } tp++; trailing_redirs(n); return n; }
+    if (wd("[[")) {
+        tp++; Cmd *n = ncmd(C_TEST2, line);
+        while (!eofp() && !wd("]]")) { if (tv[tp].type != TW) { seterr("unsupported operator in [[ ]]", tv[tp].line); return NULL; } addw(n, tv[tp].s, tv[tp].line); tp++; }
+        if (!wd("]]")) { seterr("missing ']]'", line); return NULL; } tp++; trailing_redirs(n); return n;
+    }
+    if (tv[tp].type == TW && tp + 2 < tn && opp("(") && tp + 2 < tn + 1) {
+        if (tv[tp + 1].type == TOP && !strcmp(tv[tp + 1].s, "(") && tv[tp + 2].type == TOP && !strcmp(tv[tp + 2].s, ")")) {
+            Cmd *n = ncmd(C_FUNC, line); n->name = pc_strdup(tv[tp].s); tp += 3; skipnl(); n->left = parse_cmd(); if (!n->left) return NULL; return n;
+        }
+    }
+    Cmd *c = ncmd(C_SIMPLE, line); int saw = 0;
+    while (!eofp()) {
+        if (tv[tp].type == TW) {
+            const char *s = tv[tp].s;
+            if (saw && (isstop(0, s) || !strcmp(s, "then") || !strcmp(s, "elif") || !strcmp(s, "else") || !strcmp(s, "fi") || !strcmp(s, "do") || !strcmp(s, "done") || !strcmp(s, "esac"))) break;
+            if (saw && (opp("}") || opp(")") || opp(";;"))) break;
+            if (tp + 2 < tn && tv[tp + 1].type == TOP && !strcmp(tv[tp + 1].s, "(") && tv[tp + 2].type == TOP && !strcmp(tv[tp + 2].s, ")")) { seterr("function definition not allowed here", tv[tp].line); return NULL; }
+            addw(c, s, tv[tp].line); saw = 1; tp++;
+            if (opp("(")) { seterr("arrays are not supported", tv[tp].line); return NULL; }
+            continue;
+        }
+        if (redirop()) { Redir *r = parseredir(); if (!r) return NULL; addr(c, r); continue; }
+        break;
+    }
+    if (!saw && !c->redirs) { seterr("syntax error", line); return NULL; }
+    return c;
+}
+
+int parse_script(const char *src, Cmd **out, char *err, size_t ec)
+{
+    err[0] = 0; gerr[0] = 0; tn = tp = tcap = 0; tv = NULL;
+    if (!strncmp(src, "\xEF\xBB\xBF", 3)) src += 3;
+    if (!strncmp(src, "#!", 2)) { while (*src && *src != '\n') src++; if (*src) src++; }
+    if (lex_all(src, err, ec) != 0) return -1;
+    Cmd *root = parse_list(0);
+    if (!root && !gerr[0] && !err[0]) err[0] ? 0 : snprintf(err, ec, "syntax error");
+    if (!gerr[0] && !eofp()) snprintf(gerr, sizeof(gerr), "line %d: syntax error near '%s'", tv[tp].line, tv[tp].s);
+    if (gerr[0]) snprintf(err, ec, "%s", gerr);
+    if (err[0] || !root) return -1;
+    *out = root; return 0;
+}

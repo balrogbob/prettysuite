@@ -1,0 +1,50 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+#ifndef SHELLPRETTY_H
+#define SHELLPRETTY_H
+#include <stddef.h>
+#include <stdio.h>
+#include "pc.h"
+
+typedef struct Word { char *raw; int line; } Word;
+typedef struct Redir {
+    int kind; /* 1 <, 2 >, 3 >>, 4 2>, 5 2>>, 6 2>&1, 7 >&2, 8 &>, 9 <<<, 10 <<, 11 <<- */
+    int fd; Word *target; char *here; int here_expand; int line; struct Redir *next;
+} Redir;
+typedef enum { C_SIMPLE, C_LIST, C_AND, C_OR, C_PIPE, C_IF, C_FOR, C_WHILE, C_CASE, C_SUBSHELL, C_GROUP, C_FUNC, C_TEST2 } CmdKind;
+typedef struct CaseItem { char **pats; int np; struct Cmd *body; struct CaseItem *next; } CaseItem;
+typedef struct Cmd {
+    CmdKind kind; int line; int neg;
+    Word *words; int nw;
+    Redir *redirs;
+    struct Cmd *left, *right, *third;
+    char *name;
+    CaseItem *cases;
+} Cmd;
+
+typedef struct Var { char *name, *val; int exported; struct Var *next; } Var;
+typedef struct Func { char *name; Cmd *body; struct Func *next; } Func;
+typedef struct Local { char *name, *val; int had; struct Local *next; } Local;
+typedef struct Shell {
+    Var *vars; Func *funcs;
+    char *arg0; char **args; int nargs;
+    int status, exit_req, exit_code;
+    int opt_e, opt_u, opt_x, pipefail;
+    char *trap_exit;
+    int loop_depth, brk, cont, ret_flag, ret_code;
+    Local *locals; int func_depth;
+    Cmd *root;
+} Shell;
+extern Shell sh;
+int parse_script(const char *src, Cmd **out, char *err, size_t errcap);
+int eval_cmd(Cmd *c);
+void eval_script(const char *src, const char *name, char *err, size_t errcap);
+void sp_err(int line, const char *fmt, ...);
+int expand_words(Word *w, int nw, char ***outv);
+char *expand_one(const char *raw);
+char *var_get(const char *name);
+void var_set(const char *name, const char *val, int exported);
+void var_unset(const char *name);
+int run_file(const char *path, int argc, char **argv);
+int glob_match(const char *pat, const char *str);
+char *trim_crlf(char *s);
+#endif
