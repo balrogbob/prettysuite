@@ -420,6 +420,59 @@ static void sp_append_repl(PcBuf *o, const char *erepl, const char *match, size_
         else pc_buf_appendc(o, *q);
     }
 }
+static char *sp_quote_Q(const char *s);
+static char *sp_trans_E(const char *s)
+{
+    PcBuf b; memset(&b, 0, sizeof(b)); pc_buf_init(&b);
+    for (const unsigned char *p = (const unsigned char *)s; *p;) {
+        if (*p != '\\') { pc_buf_appendc(&b, (char)*p); p++; continue; }
+        p++; if (!*p) { pc_buf_appendc(&b, '\\'); break; }
+        unsigned char c = *p++;
+        switch (c) {
+            case 'a': pc_buf_appendc(&b, '\a'); break;
+            case 'b': pc_buf_appendc(&b, '\b'); break;
+            case 'e': case 'E': pc_buf_appendc(&b, 27); break;
+            case 'f': pc_buf_appendc(&b, '\f'); break;
+            case 'n': pc_buf_appendc(&b, '\n'); break;
+            case 'r': pc_buf_appendc(&b, '\r'); break;
+            case 't': pc_buf_appendc(&b, '\t'); break;
+            case 'v': pc_buf_appendc(&b, '\v'); break;
+            case '\\': case '\'': case '"': case '?': pc_buf_appendc(&b, (char)c); break;
+            case 'x': {
+                int v = 0, k = 0;
+                while (k < 2 && isxdigit((unsigned char)*p)) { unsigned char d = *p++; v = v * 16 + (d <= '9' ? d - '0' : (tolower(d) - 'a' + 10)); k++; }
+                if (k > 0) pc_buf_appendc(&b, (char)v); else { pc_buf_appendc(&b, '\\'); pc_buf_appendc(&b, 'x'); }
+                break;
+            }
+            default:
+                if (c >= '0' && c <= '7') { int v = c - '0', k = 1; while (k < 3 && *p >= '0' && *p <= '7') { v = v * 8 + (*p++ - '0'); k++; } pc_buf_appendc(&b, (char)(v & 0xff)); }
+                else { pc_buf_appendc(&b, '\\'); pc_buf_appendc(&b, (char)c); }
+                break;
+        }
+    }
+    size_t n = b.len; char *r = pc_buf_take(&b, &n); return r ? r : dupstr("");
+}
+static char *sp_trans_case(const char *s, int mode)
+{
+    size_t n = strlen(s); char *r = (char *)malloc(n + 1);
+    for (size_t i = 0; i < n; i++) { unsigned char c = (unsigned char)s[i]; if (mode == 0) r[i] = (char)toupper(c); else if (mode == 1) r[i] = (char)tolower(c); else r[i] = (i == 0 ? (char)toupper(c) : (char)c); }
+    r[n] = 0; return r;
+}
+static char *sp_trans_A(const char *name, const char *val)
+{
+    Var *va = vfind(name); PcBuf b; memset(&b, 0, sizeof(b)); pc_buf_init(&b);
+    int ro = sp_is_readonly(name);
+    if (va && va->exported) { pc_buf_append(&b, "declare -", 9); if (ro) pc_buf_appendc(&b, 'r'); pc_buf_appendc(&b, 'x'); pc_buf_appendc(&b, ' '); }
+    else if (ro) pc_buf_append(&b, "declare -r ", 11);
+    pc_buf_append(&b, name, strlen(name)); pc_buf_appendc(&b, '=');
+    char *q = sp_quote_Q(val); pc_buf_append(&b, q, strlen(q)); free(q);
+    size_t n = b.len; char *r = pc_buf_take(&b, &n); return r ? r : dupstr("");
+}
+static char *sp_trans_a(const char *name)
+{
+    Var *va = vfind(name); char buf[4]; int k = 0;
+    if (sp_is_readonly(name)) buf[k++] = 'r'; if (va && va->exported) buf[k++] = 'x'; buf[k] = 0; return dupstr(buf);
+}
 static char *sp_quote_Q(const char *s)
 {
     if (!s) s = "";
@@ -524,7 +577,18 @@ static char *param_expand(const char *raw, size_t *used, int *quoted)
             while (isalnum((unsigned char)*at) || *at == '_') at++;
             if (at > expr && *at == '@') {
                 *at = 0;
-                if (at[1] == 'Q' && at[2] == 0) { char *qv = var_get(expr); return qv ? sp_quote_Q(qv) : dupstr(""); }
+                if (at[2] == 0) {
+                    char *qv = var_get(expr);
+                    if (at[1] == 'a') return sp_trans_a(expr);
+                    if (!qv) return dupstr("");
+                    if (at[1] == 'Q') return sp_quote_Q(qv);
+                    if (at[1] == 'K') return sp_quote_Q(qv);
+                    if (at[1] == 'A') return sp_trans_A(expr, qv);
+                    if (at[1] == 'E') return sp_trans_E(qv);
+                    if (at[1] == 'U') return sp_trans_case(qv, 0);
+                    if (at[1] == 'L') return sp_trans_case(qv, 1);
+                    if (at[1] == 'u') return sp_trans_case(qv, 2);
+                }
                 sp_err(sp_line, "unsupported parameter expansion: ${%s@%s}", expr, at + 1); sh.exit_req = 1; sh.exit_code = 2; return dupstr("");
             }
         }
