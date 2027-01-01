@@ -296,18 +296,30 @@ Migration status:
 
 ### 5. Installer, start menu and shortcuts
 
-- [ ] `install.ps1` / `install.sh` to install built apps, `prettybox` aliases,
-  `prettyhub` and desktop/start-menu entries into a chosen WSL distro (and
-  Windows Start Menu shortcuts for WSLg-launched apps, optionally file
-  associations where Windows/WSLg allows).
+- [x] `install.ps1` / `install.sh` install built apps, `prettyhub` and docs
+  into a chosen private prefix, create prettybox mode aliases/wrappers
+  (`.cmd` wrappers on Windows, relative symlinks on WSL/Linux), and create
+  Windows Start Menu shortcuts in a "Pretty Suite" folder (or a custom
+  `-StartMenuDir`; `-NoStartMenu` disables). Tested with temporary prefixes and
+  temporary Start Menu folders. WSLg `.desktop` entries and optional OS file
+  associations remain backlog.
 - [ ] Generated icons from the shared brand tiles (PNG/ICO) and a Start Menu
-  folder named "Pretty Suite".
+  folder named "Pretty Suite" (shortcuts currently use each exe's own icon).
 - [ ] Advanced prettyhub features: persistent recent files/settings, OS
   "Open with" integration, prettybox mode launcher, icon set, install/update
   status, and clickable docs links (v1 hub is shipped).
-- [ ] Uninstall/update scripts that do not delete user documents or settings.
-- [ ] A documented "pretty-only install" profile that prefers pretty apps on
-  `PATH` for the CLI utilities they replace.
+- [x] Uninstall/update scripts that do not delete user documents or settings:
+  `uninstall.ps1` and `uninstall.sh` remove only manifest-listed installed
+  files (and Windows shortcut `.lnk` paths created by the installer), clean
+  empty installer folders, refuse to guess without a manifest, and leave
+  settings/documents/user files in the prefix intact. Update = rebuild and
+  re-run the installer with the same prefix; tested with `-DryRun`/`--dry-run`
+  and sentinel settings/documents.
+- [x] A documented "pretty-only install" profile that prefers pretty apps on
+  `PATH` for the CLI utilities they replace: `env-pretty.ps1`/`env-pretty.sh`
+  prepend the private `aliases` and `bin` dirs for the current session only,
+  with duplicate-entry guard in shell profile; `docs/INSTALL.md` documents the
+  Windows and WSL/Linux flows, wrapper/symlink aliases and safe uninstall.
 
 ## Recently shipped applications
 
@@ -601,10 +613,12 @@ verified; see [`prettybox/README.md`](prettybox/README.md).
   commands/backrefs/options, extended `df` modes (`-a/-T/-i/-l/--output`), and
   extended archive options (tar append/update/delete or bzip2/xz, encrypted
   ZIP, gzip -r/-S/-l).
-- [ ] Installer/profile alias symlinks/wrappers for a pretty-only PATH (suite
-  installer milestone); natural-language/relative `date` phrases, regex
-  `expr :`, `tail -f`, `sort -m/-z`, `cp` ownership/xattrs and other options
-  listed in `prettybox/README.md` limits remain backlog.
+- [x] Installer/profile alias symlinks/wrappers for a pretty-only PATH (suite
+  root `install.ps1`/`install.sh` create `.cmd` wrappers or relative symlinks
+  for all 66 modes, plus `env-pretty` private PATH profiles); natural-language/
+  relative `date` phrases, regex `expr :`, `tail -f`, `sort -m/-z`,
+  `cp` ownership/xattrs and other options listed in `prettybox/README.md`
+  limits remain backlog.
 - [x] Not a shell: multi-call tool only; `/bin/sh` remains an OS/WSL
   dependency, and no applet invokes a shell for its behaviour.
 
@@ -1351,9 +1365,10 @@ roadmap scope.
   `sed` commands/backreferences/options, extended `df` options, extended
   archive options and safe extraction edge cases (see prettybox README
   limits).
-- [ ] Installer can create alias symlinks in a private Pretty Suite `PATH` and
-  optionally wrapper names, so a pretty-only environment can use either
-  `prettybox <mode>` or direct utility names.
+- [x] Installer creates alias symlinks/wrappers in a private Pretty Suite
+  `PATH` (`install.ps1` `.cmd` wrappers, `install.sh` relative symlinks for all
+  66 modes), and sourceable `env-pretty` profile helpers let a pretty-only
+  environment use either `prettybox <mode>` or direct utility names.
 - [x] Tests: reference output for common flags, edge cases, pipelines, binary
   data, large files, and strict no-GPL-dependency checks (system coreutils
   uutils 0.10.0 + util-linux xxd/hexdump + hashlib; see prettybox README).
@@ -1479,11 +1494,16 @@ APIs should be part of `prettyui` so all apps get them consistently.
   with…" registration, launch of `prettybox` modes, custom per-app icons,
   clickable docs links, install/update status, multi-file/per-app arguments,
   and tighter installer/profile integration.
-- [ ] One-click/fresh install script for WSL/Windows: builds or installs
-  binaries, start-menu/desktop shortcuts, icons, `prettybox` aliases, file
-  associations where reasonable, and a sample "only pretty" PATH profile.
-- [ ] Release packaging per app with the vendored AndoC and documented sysroot
-  setup; keep `.sysroot` and local binaries untracked.
+- [x] Fresh install scripts for WSL/Windows (`install.ps1`, `install.sh`):
+  install already-built binaries into a private prefix, create Windows Start
+  Menu shortcuts in a "Pretty Suite" folder, prettybox aliases (`.cmd` wrappers
+  / relative symlinks), copy docs and provide a sample "only pretty" PATH
+  profile (`env-pretty.ps1`/`env-pretty.sh`); manifest-based uninstallers keep
+  user settings. Verified with temporary prefixes/Start Menu folders.
+- [ ] Release packaging polish: one-command build-all wrapper, generated icons
+  from brand tiles, WSLg `.desktop` entries, OS file associations, and per-app
+  release packaging with the vendored AndoC and documented sysroot setup; keep
+  `.sysroot` and local binaries untracked.
 - [ ] Documentation site/index (root README + per-app READMEs + screenshots)
   covering the whole suite and the pretty-only setup.
 - [ ] Security/release checklist: no network requirements, no telemetry,
