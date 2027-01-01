@@ -1515,14 +1515,28 @@ APIs should be part of `prettyui` so all apps get them consistently.
   installed files/icons/desktop entries and keep user settings. Verified with
   temporary prefixes/Start Menu/desktop folders (50 installer checks) and 177
   icon checks.
-- [ ] Release packaging polish: one-command build-all wrapper, OS file
-  associations, and per-app release packaging with the vendored AndoC and
-  documented sysroot setup; keep `.sysroot` and local binaries untracked.
-- [ ] Documentation site/index (root README + per-app READMEs + screenshots)
-  covering the whole suite and the pretty-only setup.
-- [ ] Security/release checklist: no network requirements, no telemetry,
-  permissive-license audit, path-traversal/zip-bomb/overwrite safeguards for
-  archive/office importers, and ASan/UBSan passes.
+- [x] Release packaging and build orchestration: `scripts/build-all.ps1`
+  (Windows `-Target windows|linux|all`, `-Apps`, `-Clean`, `-DryRun`) and
+  `scripts/build-all.sh` (WSL/Linux, same options) run every app's own build
+  script with a result summary; `scripts/package-release.py` (stdlib only)
+  packages built apps into per-app and combined suite zips with README/LICENSE/
+  NOTICE/INSTALL, generated PNG/ICO icons, `PACKAGE.txt`/`MANIFEST.txt`,
+  `release-manifest-*.json`, merged `SHA256SUMS`, and `0755` mode bits on Linux
+  binaries. `docs/RELEASE.md` documents the vendored AndoC/sysroot setup and
+  artifact layout. `.sysroot` and local binaries/artifacts stay untracked;
+  verified with 294 packaging checks plus actual wrapper rebuilds. OS file
+  association registration remains backlog.
+- [x] Documentation index: root README (suite index, install/build links,
+  testing), per-app READMEs with screenshots and reference docs, plus
+  `docs/INSTALL.md` (installation and pretty-only profile) and
+  `docs/RELEASE.md` (build/package workflow and release checklist) cover the
+  whole suite; a separate generated HTML site was not required.
+- [x] Security/release checklist documented in `docs/RELEASE.md`: no build or
+  background runtime downloads/telemetry, Apache-2.0/AndoC/stb licensing audit
+  and NOTICE coverage, archive traversal/zip-bomb/overwrite safeguards and
+  tests referenced per app (prettybox malicious tar/zip traversal suite), and
+  ASan/UBSan evidence per app (prettybox 740 checks passing under sanitizers).
+  Optional code signing/OS file associations remain future release polish.
 
 ## Suggested order
 

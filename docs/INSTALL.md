@@ -22,6 +22,11 @@ On WSL/Linux, build Linux ELFs with `./build.sh` inside each app (or
 toolbox with all 66 modes. The installers only copy binaries that exist; they
 skip missing apps with a warning.
 
+For a one-command build of every app (and release packaging) use
+`scripts/build-all.ps1` on Windows or `scripts/build-all.sh` on WSL/Linux; see
+[`RELEASE.md`](RELEASE.md) for options, per-app/suite zip packaging with
+`scripts/package-release.py`, sysroot notes and the release checklist.
+
 ## 2. Windows install (`install.ps1`)
 
 ```powershell

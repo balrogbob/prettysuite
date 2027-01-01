@@ -73,10 +73,14 @@ prettysuite/
 ├── uninstall.ps1       Windows manifest-based uninstaller (keeps user settings/documents)
 ├── uninstall.sh        WSL/Linux manifest-based uninstaller (keeps user files)
 ├── docs/
-│   └── INSTALL.md      installation, pretty-only profile, update/uninstall and verification guide
+│   ├── INSTALL.md      installation, pretty-only profile, update/uninstall and verification guide
+│   └── RELEASE.md      build-all, release packaging, artifact layout, sysroot notes and release checklist
 ├── icons/              generated brand-tile icons: 22 PNG (256x256) + 22 multi-size ICO + README
 ├── scripts/
-│   └── gen-icons.py    Pillow generator for icons/*.png|ico from the shared pui.c palette + glyphs
+│   ├── gen-icons.py    Pillow generator for icons/*.png|ico from the shared pui.c palette + glyphs
+│   ├── build-all.ps1   build every app's Windows and/or Linux target via per-app build.ps1
+│   ├── build-all.sh    WSL/Linux wrapper around each app's build.sh (subset/clean/dry-run)
+│   └── package-release.py  stdlib-only release packager: per-app + suite zips, manifests, SHA256SUMS
 ├── LICENSE             Apache License 2.0 (all twenty-two projects)
 └── NOTICE              attribution, including the vendored AndoC
 ```
@@ -249,6 +253,30 @@ cd /mnt/f/prettysuite/prettybox && ./build.sh && ./run.sh --list
 
 The suite ships prefix-local installers with manifest-based uninstallers: see [`docs/INSTALL.md`](docs/INSTALL.md). Build the apps first, then run `./install.ps1` (Windows executables, generated brand-tile `.ico` icons, Start Menu shortcuts using those icons and `.cmd` prettybox aliases) or `./install.sh --prefix "$HOME/.local/pretty-suite"` (built WSL/Linux ELF apps, relative prettybox aliases, 22 PNG icons and 21 `pretty-*.desktop` entries in the configured desktop directory). Both write an `env-pretty.ps1`/`env-pretty.sh` helper that prepends the private `aliases` and `bin` directories to PATH for the current session only, enabling a documented pretty-only profile without editing system PATH or the registry. `uninstall.ps1`/`uninstall.sh` read the installer manifest and remove only installed files/desktop entries; settings, recent lists and documents are preserved. Brand icons live in [`icons/`](icons/README.md) and are reproducible with [`scripts/gen-icons.py`](scripts/gen-icons.py).
 
+## Build all and package releases
+
+See [`docs/RELEASE.md`](docs/RELEASE.md) for the full release workflow and checklist. In short:
+
+```powershell
+pwsh -File scripts\build-all.ps1 -Target windows   # or -Target linux / -Target all; -Apps subset; -Clean; -DryRun
+python scripts\package-release.py --target windows --version 1.0.0
+```
+
+```bash
+scripts/build-all.sh --target linux                # or --target windows|all; --apps list; --clean; --dry-run
+python3 scripts/package-release.py --target linux --version 1.0.0
+```
+
+`package-release.py` uses only the Python standard library, packages every
+successfully built app into `pretty-<app>-<version>-<target>.zip` plus a combined
+`pretty-suite-<version>-<target>.zip`, and writes `release-manifest-*.json` and
+`SHA256SUMS` under `dist/v<version>/` (or `--out`). Each per-app zip contains the
+binary, app README, LICENSE/NOTICE, install guide and PNG/ICO brand icon with a
+`PACKAGE.txt`; Linux binary entries carry mode `0755`. Missing unbuilt binaries
+are skipped with a warning; packaging with none built exits non-zero. See the
+release doc for vendored-AndoC/sysroot notes, artifact layout and the security/
+licensing/update checklist.
+
 ## Roadmap
 
 **[ROADMAP.md](ROADMAP.md)** is the durable todo list and design plan for the suite. The shared `prettyui`/`prettycore` libraries, the desktop utility set — **paintpretty**, **filepretty**, **diffpretty**, **hexpretty**, **searchpretty**, **dupretty** — **tablepretty** (table mode and spreadsheet face), **checksumpretty** (hash/manifest verifier), **logpretty** (live log viewer), **toppretty** (process/system overview), **sedpretty** (dry-run find/replace + bulk rename), **jsonpretty** (JSON viewer/formatter/query/diff), **datepretty** (calendar, date expression calculator and stopwatch; covers the `calpretty` slot), **bcpretty** (expression calculator and unit converter; covers the `unitspretty` slot), **netpretty** (socket table viewer and plain-HTTP header/response inspector), **prettyhub** (app launcher/dashboard; v1), **docpretty** (split Markdown document editor/preview + HTML export; v1), **slidepretty** (Markdown-slide editor/presenter + HTML deck export; v1) and **prettybox v1** (the multi-call CLI toolbox) are now implemented. Remaining work includes `prettybox` v2 modes (`grep`, `sed`, `awk`, `find`, `xargs`, `diff`/`cmp`, archive/gzip/zip, `stat`/`du`/`df`), logpretty split-pane view, the shared testing toolkit/conventions/cross-app Open with/persistent recent files, high-DPI/partial-redraw/clipboard-INCR work, docpretty v2 items (WYSIWYG rich-text editing, `.docx` import/export, print/PDF, find/replace), slidepretty v2 items (`.pptx` import/export, object editing/arbitrary shapes, transitions/animations, speaker notes), prettyhub advanced items (persistent recents, OS file associations, install/update status, prettybox mode launcher, custom icons), installer/release packaging and growing editpretty into a light IDE workbench around the smaller pretty apps. The aim is a focused, pure-C set of tools that covers ordinary work without video/Photoshop-scale programs.
@@ -292,6 +320,7 @@ The projects were developed and exercised on Windows 11, first under WSLg and th
 - **prettybox:** 66-mode multi-call CLI tested against GNU awk/sed/df, the system coreutils implementation (uutils 0.10.0, GNU-compatible CLI), util-linux xxd/hexdump and Python hashlib/base64/base32/gzip/tarfile/zipfile: 426 Linux checks across dispatch/aliases, all text/field/sort/uniq/paste/comm/join filters, codecs, all four hash algorithms and check mode, od/hexdump/xxd (incl. reverse), test/expr/file/path/system modes, chmod/chown/mkdir/rm/cp/mv/ln with tree snapshots, and safety refusals; separate suites compare `grep`/`find`/`xargs` (57 checks), `cmp`/`diff`/`stat`/`du` (52 checks), `gzip`/`gunzip`/`zcat`/`tar`/`zip`/`unzip` (66 checks; archive round-trips, unicode/binary data, GNU tar interoperability and traversal-safe extraction) and `sed`/`df` (58 sed + 8 df checks against GNU tools), plus `awk` (73 checks against GNU awk 5.3.2); all 740 Linux checks pass under ASan/UBSan; strict `-Wall -Wextra` compile for prettybox sources; native Windows console build (BP only) passed 165 parity checks incl. stdin parity with Linux, aliases, `F:` path filesystem/system/hash/dump/date/env behaviour, plus 25 native search, 27 native v2fs, 53 native archive, 39 native sed/df and 48 native awk checks (357 total); Linux ELF built via both `build.ps1 -Target linux` and `build.sh`; `run.ps1`/`run.sh` verified. Full mode/option reference, deliberate reference divergences and v2 backlog are in [`prettybox/README.md`](prettybox/README.md).
 - **Brand icons:** 177 checks on the generated [`icons/`](icons/README.md) set — 22 unique 256×256 RGBA PNGs with transparent corners, orange gradient tile and white glyph ink; 22 unique multi-size ICOs including 16/32/48/256 px. `scripts/gen-icons.py` derives them from the `pui.c` tile colors and prettyhub catalog glyphs (`pb`/`ph` for prettybox/prettyhub).
 - **Installers/uninstallers:** Windows test (22 checks) installs all 22 built `.exe` files plus 22 generated `.ico` icons into a temporary prefix with a temporary Start Menu folder, creates 66 prettybox `.cmd` wrappers plus 21 GUI shortcuts using the generated icons, runs `awk.cmd`/`wc.cmd` and the private `env-pretty.ps1` profile in a fresh PowerShell, runs `uninstall.ps1 -DryRun` then real uninstall, and verifies settings/user documents survive while installed files/icons/shortcuts are removed; a `-NoStartMenu` reinstall/update/empty-prefix removal and missing-manifest refusal are also covered. WSL/Linux test (28 checks) installs all 22 built ELFs plus 22 PNG icons into a temporary prefix, creates 66 relative alias symlinks and 21 `pretty-*.desktop` entries in an explicit temporary desktop dir, validates Exec/Icon/name fields and exact desktop manifest, executes `awk`/`wc`/`grep` through aliases, sources `env-pretty.sh` twice (no duplicate PATH entries), and verifies dry-run, uninstall, unrelated `.desktop`/settings/documents preservation, `--no-aliases --no-docs --no-desktop`, clean-prefix removal, and refusal without a manifest. All 50 installer checks pass; see [`docs/INSTALL.md`](docs/INSTALL.md).
+- **Build-all and release packaging:** `scripts/build-all.ps1` dry-run plus an actual `prettybox` native rebuild (exit 0, summary table, byte-identical 905,728-byte exe), `scripts/build-all.sh` dry-run plus actual `prettybox` Linux ELF rebuild (exit 0, 664,144 bytes), and 294 release-packaging checks across all 22 apps for both Windows and Linux targets: 46 zips (22 per-app + suite per target), complete zip CRCs, per-app/suite file layout, byte equality to built binaries and icons, `PACKAGE.txt`/suite `MANIFEST.txt`, executable `0755` mode bits on Linux binaries, JSON manifests, merged `SHA256SUMS`, subset packaging, and extracting/running `prettybox` from a release zip (`awk` prints 42).
 - Automated live sessions use `EDITPRETTY_TEST_SYNTHETIC_ONLY=1` (editpretty), `SHRINKPRETTY_TEST_SYNTHETIC_ONLY=1` (shrinkpretty) or the shared `pui` shell's `PRETTY_TEST_SYNTHETIC_ONLY=1` (paintpretty, filepretty, diffpretty, hexpretty, searchpretty, dupretty, tablepretty, checksumpretty, logpretty, toppretty, sedpretty, jsonpretty, datepretty, bcpretty, netpretty, prettyhub, docpretty and slidepretty); these ignore real keyboard/mouse input so stray keypresses cannot contaminate a test.
 
 ## License and credits
