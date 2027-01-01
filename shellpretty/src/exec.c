@@ -1718,9 +1718,14 @@ static int do_cd(char **v, int n)
         d = v[i];
     }
     char *old = var_get("PWD") ? dupstr(var_get("PWD")) : NULL;
-    if (chdir(d) != 0) { sp_err(0, "cd: %s: %s", d, strerror(errno)); free(old); return 1; }
+    const char *orig_d = d; int chrc = chdir(d); int viavar = 0;
+    if (chrc != 0 && (sp_shopt_opts & (1ULL << 29)) && d && *d) {
+        const char *cv = var_get(d);
+        if (cv && *cv && chdir(cv) == 0) { chrc = 0; d = cv; viavar = 1; }
+    }
+    if (chrc != 0) { sp_err(0, "cd: %s: %s", orig_d, strerror(errno)); free(old); return 1; }
     char nb[1200]; int got = getcwd(nb, sizeof(nb)) != NULL;
-    if (got) { if (old) var_set("OLDPWD", old, 0); var_set("PWD", nb, 0); if (print_new) printf("%s\n", nb); if (sp_dirs_count > 0) { free(sp_dirs_stack[0]); sp_dirs_stack[0] = dupstr(nb); } }
+    if (got) { if (old) var_set("OLDPWD", old, 0); var_set("PWD", nb, 0); if (print_new || viavar) printf("%s\n", nb); if (sp_dirs_count > 0) { free(sp_dirs_stack[0]); sp_dirs_stack[0] = dupstr(nb); } }
     free(old); return 0;
 }
 static int test_is_unary2(const char *op)
@@ -1738,7 +1743,7 @@ static int test_unary_op(const char *op, const char *x, int *err)
     if (!strcmp(op, "-n")) return *x != 0;
     if (!strcmp(op, "-z")) return *x == 0;
     if (!strcmp(op, "-v")) return var_get(x) != NULL;
-    if (!strcmp(op, "-o")) { if (!strcmp(x, "errexit")) return sh.opt_e; if (!strcmp(x, "nounset")) return sh.opt_u; if (!strcmp(x, "xtrace")) return sh.opt_x; if (!strcmp(x, "noglob")) return sh.opt_f; if (!strcmp(x, "pipefail")) return sh.pipefail; return 0; }
+    if (!strcmp(op, "-o")) { for (int si = 0; sp_set_names[si]; si++) if (!strcmp(x, sp_set_names[si])) return sp_set_is_enabled(si); return 0; }
     if (!strcmp(op, "-f")) return stat(x, &st) == 0 && S_ISREG(st.st_mode);
     if (!strcmp(op, "-d")) return stat(x, &st) == 0 && S_ISDIR(st.st_mode);
     if (!strcmp(op, "-e") || !strcmp(op, "-a")) return stat(x, &st) == 0;
