@@ -139,6 +139,7 @@ static void sp_set_enable(int i, int on)
 {
     switch (i) { case 0: sh.opt_a = on; break; case 3: sh.opt_e = on; break; case 13: sh.opt_C = on; break; case 15: sh.opt_f = on; break; case 18: sh.opt_u = on; break; case 21: sh.pipefail = on; break; case 26: sh.opt_x = on; break; default: if (on) sh.opt_extra |= (1u << i); else sh.opt_extra &= ~(1u << i); break; }
 }
+static int sp_noexec(void) { return (sh.opt_extra & (1u << 14)) != 0; }
 static int sp_set_flag_index(char c)
 {
     switch (c) { case 'a': return 0; case 'B': return 1; case 'e': return 3; case 'E': return 4; case 'T': return 5; case 'h': return 6; case 'H': return 7; case 'k': return 11; case 'm': return 12; case 'C': return 13; case 'n': return 14; case 'f': return 15; case 'b': return 17; case 'u': return 18; case 't': return 19; case 'P': return 20; case 'p': return 23; case 'v': return 24; case 'x': return 26; default: return -1; }
@@ -3630,7 +3631,7 @@ static int eval_inner(Cmd *c)
                 var_set(c->name, sel, 0); free(ls);
                 src = 0;
                 int rc = eval_cmd(c->right); last_rc = rc;
-                if (sh.exit_req || sh.ret_flag) break;
+                if (sh.exit_req || sh.ret_flag || sp_noexec()) break;
                 int stp = sp_loop_step(); if (stp == 1) continue; if (stp == 2) break;
                 if (rc) { /* keep rc from body */ }
             }
@@ -3638,15 +3639,16 @@ static int eval_inner(Cmd *c)
             sh.loop_depth--; for (int i = 0; i < nv; i++) free(vals[i]); free(vals); return frc;
         }
         int rc = 0; sh.loop_depth++;
-        for (int i = 0; i < nv; i++) { var_set(c->name, vals[i], 0); rc = eval_cmd(c->right); if (sh.exit_req || sh.ret_flag) break; int ls = sp_loop_step(); if (ls == 1) continue; if (ls == 2) break; }
+        for (int i = 0; i < nv; i++) { var_set(c->name, vals[i], 0); rc = eval_cmd(c->right); if (sh.exit_req || sh.ret_flag || sp_noexec()) break; int ls = sp_loop_step(); if (ls == 1) continue; if (ls == 2) break; }
         sh.loop_depth--; for (int i = 0; i < nv; i++) free(vals[i]); free(vals); return rc;
     }
     case C_FOR_ARITH: {
         int rc = 0; arith(c->a1 ? c->a1 : "", NULL); sh.loop_depth++;
         for (;;) {
+            if (sp_noexec()) break;
             if (c->a2 && c->a2[0] && arith(c->a2, NULL) == 0) break;
             rc = eval_cmd(c->right);
-            if (sh.exit_req || sh.ret_flag) break;
+            if (sh.exit_req || sh.ret_flag || sp_noexec()) break;
             if (sh.cont) { sh.cont--; if (sh.cont > 0) break; }
             else if (sh.brk) { sh.brk--; break; }
             if (c->a3 && c->a3[0]) arith(c->a3, NULL);
@@ -3655,7 +3657,7 @@ static int eval_inner(Cmd *c)
     }
     case C_WHILE: {
         int rc = 0; sh.loop_depth++;
-        for (;;) { sh.no_errexit++; int cr = eval_cmd(c->left); sh.no_errexit--; if (c->neg == 2) cr = !cr; if (cr != 0) break; rc = eval_cmd(c->right); if (sh.exit_req || sh.ret_flag) break; int ls = sp_loop_step(); if (ls == 1) continue; if (ls == 2) break; }
+        for (;;) { if (sp_noexec()) break; sh.no_errexit++; int cr = eval_cmd(c->left); sh.no_errexit--; if (c->neg == 2) cr = !cr; if (cr != 0) break; rc = eval_cmd(c->right); if (sh.exit_req || sh.ret_flag || sp_noexec()) break; int ls = sp_loop_step(); if (ls == 1) continue; if (ls == 2) break; }
         sh.loop_depth--; return rc;
     }
     case C_CASE: {
@@ -3665,7 +3667,7 @@ static int eval_inner(Cmd *c)
             if (!hit) for (int i = 0; i < ci->np; i++) { char *pat = expand_one_mode(ci->pats[i], 1); int h = ((sp_shopt_opts >> 15) & 1) ? sp_glob_match_ci(pat, w) : glob_match(pat, w); free(pat); if (h) { hit = 1; break; } }
             if (!hit) continue;
             rc = eval_cmd(ci->body);
-            if (sh.exit_req || sh.ret_flag) { free(w); return rc; }
+            if (sh.exit_req || sh.ret_flag || sp_noexec()) { free(w); return rc; }
             if (ci->fallthrough == 1) { force = 1; continue; }
             if (ci->fallthrough == 2) { force = 0; continue; }
             break;
@@ -3695,6 +3697,7 @@ static int eval_inner(Cmd *c)
 int eval_cmd(Cmd *c)
 {
     if (!c) return 0;
+    if (sp_noexec()) { sh.status = 0; return 0; }
     if (sh.exit_req) return sh.exit_code;
     if (sp_eval_depth == 0) sp_err_trap_ran = 0;
     sp_eval_depth++;
