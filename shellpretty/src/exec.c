@@ -911,10 +911,40 @@ static int builtin(char **v, int n, Cmd *node)
             for (const char *q = lp; *q; q++) { if (!raw && *q == '\\' && q[1]) q++; pc_buf_appendc(&f, *q); }
             var_set("REPLY", f.s ? f.s : "", 0); pc_buf_free(&f); pc_buf_free(&line); return 0;
         }
+        const char *ifs = var_get("IFS");
+        int ifs_empty = ifs && ifs[0] == '\0';
+        int ifs_custom = ifs && ifs[1] == '\0' && ifs[0] != ' ' && ifs[0] != '\t' && ifs[0] != '\n';
+        if (ifs_empty) {
+            for (int k = 0; k < nvars; k++) {
+                PcBuf f; memset(&f, 0, sizeof(f)); pc_buf_init(&f);
+                if (k == 0) for (const char *q = lp; *q; q++) { if (!raw && *q == '\\' && q[1]) q++; pc_buf_appendc(&f, *q); }
+                var_set(v[i + k], f.s ? f.s : "", 0); pc_buf_free(&f);
+            }
+            pc_buf_free(&line); return 0;
+        }
         const char *p = lp;
         for (int k = 0; k < nvars; k++) {
-            while (*p == ' ' || *p == '\t') p++;
+            while (!ifs_custom && (*p == ' ' || *p == '\t')) p++;
             PcBuf f; memset(&f, 0, sizeof(f)); pc_buf_init(&f);
+            if (ifs_custom) {
+                char delim = ifs[0];
+                if (k < nvars - 1) {
+                    while (*p) {
+                        if (!raw && *p == '\\') { p++; if (*p) { pc_buf_appendc(&f, *p); p++; } continue; }
+                        if (*p == delim) break;
+                        pc_buf_appendc(&f, *p); p++;
+                    }
+                    var_set(v[i + k], f.s ? f.s : "", 0);
+                    if (*p == delim) p++;
+                } else {
+                    const char *end = p + strlen(p);
+                    while (end > p && end[-1] == delim) end--;
+                    for (const char *q = p; q < end; q++) { if (!raw && *q == '\\' && q + 1 < end) q++; pc_buf_appendc(&f, *q); }
+                    var_set(v[i + k], f.s ? f.s : "", 0);
+                    p += strlen(p);
+                }
+                pc_buf_free(&f); continue;
+            }
             if (k < nvars - 1) {
                 while (*p) {
                     if (!raw && *p == '\\') { p++; if (*p) { pc_buf_appendc(&f, *p); p++; } continue; }
