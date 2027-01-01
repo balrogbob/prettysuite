@@ -132,7 +132,7 @@ static void sp_rematch_set(const char *text, const int *caps, int ngroups)
     sp_rematch_n = n;
 }
 char *trim_crlf(char *s) { size_t n = strlen(s); while (n > 0 && (s[n - 1] == '\n' || s[n - 1] == '\r')) s[--n] = 0; return s; }
-static char sp_dyn_bufs[20][1024]; static int sp_dyn_slot = 0;
+static char sp_dyn_bufs[20][1024]; static int sp_dyn_slot = 0; static int sp_subshell_depth = 0;
 static char *sp_dyn_store(const char *v) { sp_dyn_slot = (sp_dyn_slot + 1) % 20; strncpy(sp_dyn_bufs[sp_dyn_slot], v, 1023); sp_dyn_bufs[sp_dyn_slot][1023] = 0; return sp_dyn_bufs[sp_dyn_slot]; }
 static unsigned long long sp_rand_state = 0;
 static unsigned long long sp_rand_next(void)
@@ -207,7 +207,7 @@ char *var_get(const char *n)
     if (!strcmp(n, "EUID")) { char b[32]; snprintf(b, sizeof(b), "%ld", (long)geteuid()); return (char *)sp_dyn_store(b); }
     if (!strcmp(n, "PPID")) { char b[32]; snprintf(b, sizeof(b), "%ld", (long)getppid()); return (char *)sp_dyn_store(b); }
     if (!strcmp(n, "BASHPID")) { char b[32]; snprintf(b, sizeof(b), "%ld", (long)getpid()); return (char *)sp_dyn_store(b); }
-    if (!strcmp(n, "BASH_SUBSHELL")) return "0";
+    if (!strcmp(n, "BASH_SUBSHELL")) { char sb[24]; snprintf(sb, sizeof(sb), "%d", sp_subshell_depth); return sp_dyn_store(sb); }
     if (!strcmp(n, "PIPESTATUS")) { char b[32]; snprintf(b, sizeof(b), "%d", sp_pipe_status[0]); return sp_dyn_store(b); }
     if (!strcmp(n, "BASH_REMATCH")) return sp_rematch_n > 0 && sp_rematch[0] ? sp_rematch[0] : "";
     if (!strcmp(n, "BASH_SOURCE")) return (char *)sp_bashsource_at(0);
@@ -1432,12 +1432,13 @@ static char *command_subst(const char *code)
     if (fd < 0) { if (saved >= 0) close(saved); return dupstr(""); }
     dup2(fd, 1); if (fd > 1) close(fd);
     int saved_ns = sp_no_split; sp_no_split = 0;
+    int saved_subdepth = sp_subshell_depth; sp_subshell_depth++;
     NativeSnap ns = sp_ns_begin();
     Cmd *root = NULL; char err[400]; int rc = 0;
     if (parse_script(code, &root, err, sizeof(err)) != 0) { fprintf(stderr, "shellpretty: %s\n", err); rc = 2; }
     else { rc = eval_cmd(root); if (sh.exit_req) rc = sh.exit_code; rc = finish_exit_trap(rc); }
     fflush(stdout); if (saved >= 0) { dup2(saved, 1); close(saved); }
-    int subst_rc = sp_ns_end(&ns, rc);
+    int subst_rc = sp_ns_end(&ns, rc); sp_subshell_depth = saved_subdepth;
     sp_last_subst_status = subst_rc & 255;
     sp_no_split = saved_ns;
     PcBuf b; memset(&b, 0, sizeof(b)); pc_buf_init(&b); fd = open(cpath, O_RDONLY);
@@ -1448,7 +1449,7 @@ static char *command_subst(const char *code)
 #else
     int pp[2]; if (pipe(pp) != 0) return dupstr("");
     fflush(stdout); pid_t pid = fork();
-    if (pid == 0) { sp_enter_child(); close(pp[0]); dup2(pp[1], 1); close(pp[1]); sp_no_split = 0; Shell saved = sh; saved.exit_req = 0; saved.exit_code = 0; saved.ret_flag = 0; Cmd *root = NULL; char err[400]; if (parse_script(code, &root, err, sizeof(err)) != 0) { fprintf(stderr, "shellpretty: %s\n", err); _exit(2); } int rc = eval_cmd(root); if (saved.exit_req) rc = saved.exit_code; rc = finish_exit_trap(rc); child_exit(rc); }
+    if (pid == 0) { sp_enter_child(); sp_subshell_depth++; close(pp[0]); dup2(pp[1], 1); close(pp[1]); sp_no_split = 0; Shell saved = sh; saved.exit_req = 0; saved.exit_code = 0; saved.ret_flag = 0; Cmd *root = NULL; char err[400]; if (parse_script(code, &root, err, sizeof(err)) != 0) { fprintf(stderr, "shellpretty: %s\n", err); _exit(2); } int rc = eval_cmd(root); if (saved.exit_req) rc = saved.exit_code; rc = finish_exit_trap(rc); child_exit(rc); }
     sp_add_kid(pid); close(pp[1]); PcBuf b; memset(&b, 0, sizeof(b)); pc_buf_init(&b); char buf[4096]; ssize_t n;
     while ((n = read(pp[0], buf, sizeof(buf))) > 0) pc_buf_append(&b, buf, (size_t)n);
     close(pp[0]); int st = 0; waitpid(pid, &st, 0); sp_del_kid(pid);
@@ -1473,17 +1474,18 @@ static char *process_subst(const char *code)
     if (fd < 0) { if (saved >= 0) close(saved); return dupstr(""); }
     dup2(fd, 1); if (fd > 1) close(fd);
     int saved_ns = sp_no_split; sp_no_split = 0;
+    int saved_subdepth = sp_subshell_depth; sp_subshell_depth++;
     NativeSnap ns = sp_ns_begin();
     Cmd *root = NULL; char err[400]; int rc = 0;
     if (parse_script(code, &root, err, sizeof(err)) != 0) { fprintf(stderr, "shellpretty: %s\n", err); rc = 2; }
     else { rc = eval_cmd(root); if (sh.exit_req) rc = sh.exit_code; rc = finish_exit_trap(rc); }
     fflush(stdout); if (saved >= 0) { dup2(saved, 1); close(saved); }
-    int prc = sp_ns_end(&ns, rc); (void)prc;
+    int prc = sp_ns_end(&ns, rc); (void)prc; sp_subshell_depth = saved_subdepth;
     sp_no_split = saved_ns;
 #else
     fflush(stdout); pid_t pid = fork();
     if (pid == 0) {
-        sp_enter_child(); int fd = open(ppath, O_WRONLY | O_CREAT | O_TRUNC, 0666);
+        sp_enter_child(); sp_subshell_depth++; int fd = open(ppath, O_WRONLY | O_CREAT | O_TRUNC, 0666);
         if (fd < 0) _exit(1); dup2(fd, 1); if (fd > 1) close(fd);
         sp_no_split = 0; Shell saved = sh; saved.exit_req = 0; saved.exit_code = 0; saved.ret_flag = 0;
         Cmd *root = NULL; char err[400];
@@ -1521,16 +1523,17 @@ static void sp_run_psub_consumer(const char *path, const char *code)
     if (save0 < 0 || fd < 0) { if (fd >= 0) close(fd); if (save0 >= 0) close(save0); return; }
     dup2(fd, 0); if (fd > 0) close(fd);
     int saved_ns = sp_no_split; sp_no_split = 0;
+    int saved_subdepth = sp_subshell_depth; sp_subshell_depth++;
     NativeSnap ns = sp_ns_begin();
     Cmd *root = NULL; char err[400]; int rc = 0;
     if (parse_script(code, &root, err, sizeof(err)) != 0) { rc = 2; }
     else { rc = eval_cmd(root); if (sh.exit_req) rc = sh.exit_code; }
     fflush(stdout); dup2(save0, 0); close(save0); sp_no_split = saved_ns;
-    sp_ns_end(&ns, rc);
+    sp_ns_end(&ns, rc); sp_subshell_depth = saved_subdepth;
 #else
     pid_t pid = fork();
     if (pid == 0) {
-        sp_enter_child(); int fd = open(path, O_RDONLY); if (fd < 0) _exit(1); dup2(fd, 0); if (fd > 0) close(fd);
+        sp_enter_child(); sp_subshell_depth++; int fd = open(path, O_RDONLY); if (fd < 0) _exit(1); dup2(fd, 0); if (fd > 0) close(fd);
         sp_no_split = 0; Shell saved = sh; saved.exit_req = 0; saved.exit_code = 0; saved.ret_flag = 0;
         Cmd *root = NULL; char err[400];
         if (parse_script(code, &root, err, sizeof(err)) != 0) _exit(2);
@@ -3689,13 +3692,15 @@ static int eval_inner(Cmd *c)
     }
     case C_SUBSHELL: {
 #ifdef __ANDOC_WINDOWS__
+        int saved_subdepth = sp_subshell_depth; sp_subshell_depth++;
         NativeSnap ns = sp_ns_begin();
         int r = eval_cmd(c->left);
+        sp_subshell_depth = saved_subdepth;
         return sp_ns_end(&ns, r);
 #else
         int se = sh.exit_req, sc = sh.exit_code, sbt = sh.ret_flag;
         fflush(stdout); fflush(stderr); pid_t pid = fork();
-        if (pid == 0) { sp_enter_child(); int r = eval_cmd(c->left); child_exit(sh.exit_req ? sh.exit_code : r); }
+        if (pid == 0) { sp_enter_child(); sp_subshell_depth++; int r = eval_cmd(c->left); child_exit(sh.exit_req ? sh.exit_code : r); }
         sp_add_kid(pid); int st = 0; waitpid(pid, &st, 0); sp_del_kid(pid); sh.exit_req = se; sh.exit_code = sc; sh.ret_flag = sbt; sh.brk = sh.cont = 0; return WIFEXITED(st) ? WEXITSTATUS(st) : 128 + WTERMSIG(st);
 #endif
     }
