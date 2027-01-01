@@ -77,6 +77,11 @@ void doc_line_bounds(const Doc *d, int line, size_t *start, size_t *end);
 
 int doc_export_html(const char *markdown, size_t len, const char *title_hint,
                     char **out, size_t *out_len, char *err, size_t errcap);
+/* Headless .docx (Office Open XML WordprocessingML) export via mdpretty's
+ * AST and shrinkpretty's reusable ZIP writer. Caller frees *out. */
+int doc_export_docx(const char *markdown, size_t len, const char *title_hint,
+                    unsigned char **out, size_t *out_len, char *err, size_t errcap);
+
 /* Reusable inner HTML fragment (blocks only, no wrapper/CSS), used by
  * slidepretty's presentation export. Caller frees *out. */
 int doc_markdown_to_html_fragment(const char *markdown, size_t len, char **out,

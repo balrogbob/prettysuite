@@ -302,21 +302,33 @@ static void prompt_cb(PuiApp *ui, const char *text)
     } else if (mode == DOC_PROMPT_EXPORT) {
         char full[DOC_PATH_MAX], err[200] = "";
         resolve_path(text, full, sizeof(full));
-        char *html = NULL;
-        size_t hlen = 0;
+        int as_docx = pc_ci_ends_with(full, ".docx");
+        unsigned char *outbytes = NULL;
+        size_t olen = 0;
         const char *hint = a->path[0] ? pc_basename(a->path) : "Untitled";
-        if (doc_export_html(a->doc.text ? a->doc.text : "", a->doc.len, hint, &html, &hlen, err,
-                            sizeof(err)) != 0) {
-            app_error(a, ui, "Export failed: %s", err[0] ? err : "cannot build HTML");
-            return;
+        if (as_docx) {
+            if (doc_export_docx(a->doc.text ? a->doc.text : "", a->doc.len, hint, &outbytes, &olen, err,
+                                sizeof(err)) != 0) {
+                app_error(a, ui, "Export failed: %s", err[0] ? err : "cannot build DOCX");
+                return;
+            }
+        } else {
+            char *html = NULL;
+            if (doc_export_html(a->doc.text ? a->doc.text : "", a->doc.len, hint, &html, &olen, err,
+                                sizeof(err)) != 0) {
+                app_error(a, ui, "Export failed: %s", err[0] ? err : "cannot build HTML");
+                return;
+            }
+            outbytes = (unsigned char *)html;
         }
-        int rc = pc_write_file_atomic(full, html, hlen, err, sizeof(err));
-        free(html);
+        int rc = pc_write_file_atomic(full, outbytes, olen, err, sizeof(err));
+        free(outbytes);
         if (rc != 0) {
             app_error(a, ui, "Export failed: %s", err[0] ? err : "write failed");
             return;
         }
-        doc_status(ui, 3.0, "Exported HTML to %s \xC2\xB7 %zu bytes", pc_basename(full), hlen);
+        doc_status(ui, 3.0, "Exported %s to %s \xC2\xB7 %zu bytes", as_docx ? "DOCX" : "HTML",
+                   pc_basename(full), olen);
     }
 }
 
@@ -354,8 +366,8 @@ static void export_prompt(DocApp *a, PuiApp *ui)
         snprintf(hint, sizeof(hint), "untitled.html");
     }
     a->prompt_mode = DOC_PROMPT_EXPORT;
-    pui_prompt_open(ui, "Export HTML", hint,
-                    "HTML output path (absolute or relative to the current directory)", prompt_cb);
+    pui_prompt_open(ui, "Export HTML or DOCX", hint,
+                    "Output path: .html for a web page or .docx for Word (absolute or relative)", prompt_cb);
 }
 
 static void do_new(DocApp *a, PuiApp *ui)
@@ -826,6 +838,7 @@ static void print_help(void)
     puts("Usage:");
     puts("  docpretty [options] [FILE]        open the GUI (FILE optional Markdown document)");
     puts("  docpretty --html FILE             write a complete HTML document to stdout");
+    puts("  docpretty --docx FILE             write a .docx WordprocessingML package to stdout (binary)");
     puts("  docpretty --version | --help");
     puts("");
     puts("Options:");
@@ -833,6 +846,7 @@ static void print_help(void)
     puts("  --width N --height N   window/render size (default 1240x800, minimum 980x640)");
     puts("  --render OUT.png       render the current state offscreen to a PNG and exit");
     puts("  --html FILE            headless: read FILE (max 2 MiB) and print exported HTML");
+    puts("  --docx FILE            headless: read FILE (max 2 MiB) and print a .docx ZIP package");
     puts("  --version              print version");
     puts("  --help                 print this help");
     puts("");
@@ -842,7 +856,7 @@ static void print_help(void)
     puts("  mdpretty engine. Arrow/Home/End/Page keys move; Shift+movement and mouse");
     puts("  drag select; Ctrl+A selects all; Ctrl+C/X/V copy/cut/paste; Tab inserts");
     puts("  two spaces; Ctrl+Z undo, Ctrl+Y or Ctrl+Shift+Z redo.");
-    puts("  Ctrl+O open; Ctrl+S save; Ctrl+Shift+S save as; Ctrl+E export HTML;");
+    puts("  Ctrl+O open; Ctrl+S save; Ctrl+Shift+S save as; Ctrl+E export HTML or DOCX;");
     puts("  Ctrl+N new; Ctrl+Q quit. Unsaved documents prompt before close/open/new.");
     puts("  Mouse wheel scrolls the source or preview. Files are saved atomically.");
     puts("");
@@ -853,7 +867,7 @@ static void print_help(void)
     puts("");
     puts("Exit codes: 0 success; 1 headless read/export error or missing FILE; 2 usage error.");
     puts("Limits: 2 MiB document, 200 undo snapshots / 16 MiB undo history, no .docx");
-    puts("import/export or WYSIWYG rich-text editing yet (roadmap).");
+    puts("import or WYSIWYG rich-text editing yet (DOCX export is supported; roadmap).");
 }
 
 static int parse_dim(const char *s, int lo, int hi, int *out)
@@ -868,6 +882,7 @@ static int parse_dim(const char *s, int lo, int hi, int *out)
 int main(int argc, char **argv)
 {
     const char *html_in = NULL;
+    const char *docx_in = NULL;
     const char *input = NULL;
     const char *render_out = NULL;
     const char *theme = "light";
@@ -887,6 +902,9 @@ int main(int argc, char **argv)
         if (!strcmp(arg, "--html")) {
             if (!val) { if (++i >= argc) { fprintf(stderr, "prettydoc: --html needs a file\n"); return 2; } val = argv[i]; }
             html_in = val;
+        } else if (!strcmp(arg, "--docx")) {
+            if (!val) { if (++i >= argc) { fprintf(stderr, "prettydoc: --docx needs a file\n"); return 2; } val = argv[i]; }
+            docx_in = val;
         } else if (!strcmp(arg, "--theme")) {
             if (!val) { if (++i >= argc) { fprintf(stderr, "prettydoc: --theme needs a value\n"); return 2; } val = argv[i]; }
             theme = val;
@@ -911,30 +929,50 @@ int main(int argc, char **argv)
         fprintf(stderr, "prettydoc: theme must be light or dark\n");
         return 2;
     }
-    if (html_in && (input || render_out)) {
-        fprintf(stderr, "prettydoc: --html cannot be combined with an input file or --render\n");
+    if ((html_in || docx_in) && (input || render_out || (html_in && docx_in))) {
+        fprintf(stderr, "prettydoc: --html/--docx cannot be combined with each other, an input file or --render\n");
         return 2;
     }
-    if (html_in) {
+    if (html_in || docx_in) {
+        const char *export_in = html_in ? html_in : docx_in;
+        int as_docx = docx_in != NULL;
         char err[256] = "";
         size_t len = 0;
-        char *text = pc_read_text(html_in, DOC_MAX_FILE, &len, err, sizeof(err));
+        char *text = pc_read_text(export_in, DOC_MAX_FILE, &len, err, sizeof(err));
         if (!text) {
-            fprintf(stderr, "prettydoc: cannot read %s: %s\n", html_in, err[0] ? err : "read failed");
+            fprintf(stderr, "prettydoc: cannot read %s: %s\n", export_in, err[0] ? err : "read failed");
             return 1;
         }
         for (size_t i = 0; i < len; i++) if (text[i] == '\0') text[i] = ' ';
-        char *html = NULL;
-        size_t hlen = 0;
-        if (doc_export_html(text, len, pc_basename(html_in), &html, &hlen, err, sizeof(err)) != 0) {
-            fprintf(stderr, "prettydoc: export failed: %s\n", err[0] ? err : "unknown error");
+        if (as_docx) {
+            unsigned char *docx = NULL;
+            size_t dlen = 0;
+            if (doc_export_docx(text, len, pc_basename(export_in), &docx, &dlen, err, sizeof(err)) != 0) {
+                fprintf(stderr, "prettydoc: export failed: %s\n", err[0] ? err : "unknown error");
+                free(text);
+                return 1;
+            }
+            size_t wrote = fwrite(docx, 1, dlen, stdout);
+            free(docx);
             free(text);
-            return 1;
+            if (wrote != dlen) {
+                fprintf(stderr, "prettydoc: write error on standard output\n");
+                return 1;
+            }
+            return 0;
+        } else {
+            char *html = NULL;
+            size_t hlen = 0;
+            if (doc_export_html(text, len, pc_basename(export_in), &html, &hlen, err, sizeof(err)) != 0) {
+                fprintf(stderr, "prettydoc: export failed: %s\n", err[0] ? err : "unknown error");
+                free(text);
+                return 1;
+            }
+            fwrite(html, 1, hlen, stdout);
+            free(html);
+            free(text);
+            return 0;
         }
-        fwrite(html, 1, hlen, stdout);
-        free(html);
-        free(text);
-        return 0;
     }
 
     DocApp *app = (DocApp *)calloc(1, sizeof(DocApp));

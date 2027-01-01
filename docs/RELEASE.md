@@ -93,7 +93,8 @@ Get-FileHash * -Algorithm SHA256         # PowerShell (compare with SHA256SUMS)
   BP/BX separately Apache-2.0, see `vendor/andoc/LICENSE-APACHE`),
   the public-domain/MIT `stb` headers in `shared/prettyui/third_party/`, and
   original in-repository engines reused by prettybox (searchpretty regex/glob,
-  diffpretty line diff, shrinkpretty archive/DEFLATE). No GPL utilities,
+  diffpretty line diff, shrinkpretty archive/DEFLATE) and docpretty's DOCX
+  export (mdpretty AST plus shrinkpretty ZIP writer). No GPL utilities,
   zlib/libarchive/OpenSSL or third-party GUI toolkits are linked for applet
   behaviour.
 - **Safe extraction/overwrite behaviour:** archive importers skip absolute and

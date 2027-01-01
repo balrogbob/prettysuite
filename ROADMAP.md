@@ -1156,12 +1156,12 @@ opening, install/update status) remain in the roadmap.
   clickable docs opening, install/update status, multi-file/per-app arguments,
   installer integration.
 
-### docpretty (shipped v1)
+### docpretty (shipped v1 + v2 DOCX export)
 
-Split Markdown document editor/preview and standalone HTML export. See
-[`docpretty/README.md`](docpretty/README.md). v2 items (WYSIWYG formatting,
-`.docx` import/export, print/PDF, find/replace, soft wrap) remain in the
-roadmap.
+Split Markdown document editor/preview, standalone HTML export and Word
+`.docx` export. See [`docpretty/README.md`](docpretty/README.md). v2 items
+(WYSIWYG formatting, `.docx` import, print/PDF, find/replace, soft wrap)
+remain in the roadmap.
 
 - [x] Engine (`src/doc.h/.c`): UTF-8 text buffer, selection (copy/cut/replace),
   cursor/word/line movement with goal column, snapshot undo/redo (200
@@ -1177,24 +1177,49 @@ roadmap.
   Inspector (path, saved/unsaved, counts, cursor, outline, Markdown
   cheatsheet, shortcut reference); Open/Save/Save As/New/Export prompts;
   atomic writes and dirty guards on close/quit/open/new; themes.
-- [x] CLI: headless `--html FILE` (stdout export, missing/read errors exit 1);
-  GUI `--theme`, `--width`/`--height`, `--render`, optional positional FILE,
-  `--version`, `--help` with usage conflicts and exit codes.
+- [x] CLI: headless `--html FILE` and `--docx FILE` (stdout export, missing/
+  read errors exit 1); GUI `--theme`, `--width`/`--height`, `--render`,
+  optional positional FILE, `--version`, `--help` with usage conflicts and
+  exit codes.
+- [x] v2 DOCX export (`src/docx.c`, `doc_export_docx`): Markdown AST to Office
+  Open XML WordprocessingML package via shrinkpretty's reusable
+  `archive_zip_pack`: `[Content_Types].xml`, root/document rels, `document.xml`,
+  `styles.xml`, `numbering.xml`, `core.xml`, `app.xml` and deterministic
+  manifest. Headings map to `Heading1`–`Heading6` outline styles; paragraphs;
+  bold/italic/strike/inline-code runs (Consolas + shading); real external
+  hyperlink relationships; code blocks as shaded per-line paragraphs; bullet/
+  decimal/nested/task lists with distinct numbering ids, multi-level formats,
+  `startOverride` for ordered starts 5+ and task `[x]`/`[ ]` prefixes; Quote
+  and HorizontalRule border styles; real Word tables with `tblHeader`, cell
+  borders/shading/widths and left/center/right alignment; images rendered as
+  italic alt-text placeholders; escaped XML/Unicode text; US Letter section
+  margins; deterministic bytes. Wired into GUI Ctrl+E when the export path ends
+  `.docx` (atomic write) and headless `--docx FILE` binary stdout with
+  missing/conflict exit codes; help/table and `--html` regression preserved.
 - [x] Tests and builds: 78-check engine suite passing under gcc `-Wall -Wextra`
   and ASan/UBSan + LeakSanitizer; 78-check native AndoC engine harness; 11-check
   synthetic-WSLg GUI flow (selection + real clipboard copy, type/undo/redo +
   save verified on disk, HTML export prompt verified on disk, Save As prompt
   cancel, dirty title `*`, dirty New confirmation cancel, save after cancel,
   Ctrl+Q, untitled Ctrl+S prompt saving `untitled.md`, Ctrl+O picker cancel,
-  clean Ctrl+Q) passing on dev gcc, built Linux ELF and ASan/UBSan; 20-check native
-  CLI/render/window suite (headless export and error/usage cases; light/dark/
-  minimum/empty/missing-input/README renders; window). Native `docpretty.exe`
-  about 1.37 MB, Linux ELF about 752 KB (includes mdpretty's md/layout/image
-  code).
+  clean Ctrl+Q) passing on dev gcc, built Linux ELF and ASan/UBSan; 20-check
+  native CLI/render/window suite (re-run after DOCX integration: headless HTML
+  export/error/usage cases; light/dark/minimum/empty/missing-input/README
+  renders; window). New DOCX checks: 58-check Linux ELF suite (ZIP CRC, all
+  XML/rels well-formedness, content types/core props, styles/runs/code blocks,
+  nested/task/ordered lists and start overrides, quote/hr, 3×3 table header/
+  alignment/cells, link rel, Unicode, deterministic bytes, empty/missing/
+  conflict/help and HTML regression), 2-run gcc ASan/UBSan writer check
+  (sample output byte-identical, empty package, zero diagnostics), 18-check
+  native Windows suite (binary stdout, ZIP CRC, python-docx opening with 29
+  paragraphs/3×3 table/title/UTF-8, deterministic, byte-identical to ELF,
+  empty/error/conflict/help/HTML cases). Native `docpretty.exe` 1,594,368
+  bytes (~1.59 MB), Linux ELF 768,744 bytes (~769 KB), now 14 sources (adds
+  docx.c and shrinkpretty archive.c/deflate.c).
 - [ ] v2 backlog: WYSIWYG rich-text formatting and direct block editing,
-  `.docx` import/export, print/PDF, find/replace, spell-check, footnotes,
-  soft-wrap source, multiple tabs, embedded images in HTML export, table cell
-  editing UI.
+  `.docx` import, print/PDF, find/replace, spell-check, footnotes,
+  soft-wrap source, multiple tabs, embedded images in HTML/DOCX export, table
+  cell editing UI.
 
 ### slidepretty (shipped v1)
 
