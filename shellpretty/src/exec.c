@@ -17,6 +17,9 @@
 #include <string.h>
 #include <sys/stat.h>
 #include <sys/select.h>
+#ifndef __ANDOC_WINDOWS__
+#include <sys/resource.h>
+#endif
 #include <sys/wait.h>
 #include <sys/time.h>
 #include <time.h>
@@ -1666,7 +1669,7 @@ static int apply_redirs(Redir *r)
 static const char *sp_disabled_builtins[128]; static int sp_disabled_builtin_count = 0;
 static int sp_builtin_known(const char *n)
 {
-    static const char *b[] = { ":", "true", "false", "echo", "printf", "cd", "pwd", "test", "[", "read", "export", "unset", "set", "shift", "exit", "eval", "source", ".", "command", "type", "trap", "break", "continue", "return", "local", "shopt", "umask", "wait", "let", "getopts", "alias", "unalias", "declare", "typeset", "readonly", "pushd", "popd", "dirs", "hash", "jobs", "builtin", "help", "enable", "caller", NULL };
+    static const char *b[] = { ":", "true", "false", "echo", "printf", "cd", "pwd", "test", "[", "read", "export", "unset", "set", "shift", "exit", "eval", "source", ".", "command", "type", "trap", "break", "continue", "return", "local", "shopt", "umask", "wait", "let", "getopts", "alias", "unalias", "declare", "typeset", "readonly", "pushd", "popd", "dirs", "hash", "jobs", "builtin", "help", "enable", "caller", "ulimit", NULL };
     for (int i = 0; b[i]; i++) if (!strcmp(b[i], n)) return 1;
     return 0;
 }
@@ -2439,6 +2442,7 @@ static const SpHelp sp_helps[] = {
     { "help", "help [-dms] [pattern ...]", "Display information about builtin commands." },
     { "enable", "enable [-a] [-dnps] [name ...]", "Enable and disable shell builtins." },
     { "caller", "caller [expr]", "Return the context of any active subroutine call." },
+    { "ulimit", "ulimit [-SHacdefilmnpqrstuvx] [limit]", "Modify shell resource limits." },
     { NULL, NULL, NULL }
 };
 static const SpHelp *sp_help_lookup(const char *name) { for (int i = 0; sp_helps[i].name; i++) if (!strcmp(sp_helps[i].name, name)) return &sp_helps[i]; return NULL; }
@@ -2451,6 +2455,100 @@ static int sp_do_help(Cmd *node, char **v, int n)
     for (; i < n; i++) { const SpHelp *h = sp_help_lookup(v[i]); if (!h) { sp_err(node->line, "help: no help topics match `%s'.  Try `help help' or `man -k %s' or `info %s'.", v[i], v[i], v[i]); rc = 1; continue; } if (sflag) printf("%s\n", h->usage); else if (dflag) printf("    %s\n", h->desc); else printf("%s: %s\n    %s\n", h->name, h->usage, h->desc); }
     return rc;
 }
+static int sp_do_ulimit(Cmd *node, char **v, int n)
+{
+    int soft = 0, hard = 0, aflag = 0, i = 1, opt = 0;
+    while (i < n && v[i][0] == '-' && v[i][1]) {
+        if (!strcmp(v[i], "--")) { i++; break; }
+        for (const char *q = v[i] + 1; *q; q++) {
+            if (*q == 'S') soft = 1;
+            else if (*q == 'H') hard = 1;
+            else if (*q == 'a') aflag = 1;
+            else if (strchr("cdefilmnqrstuvx", *q)) opt = (int)(unsigned char)*q;
+            else { sp_err(node->line, "ulimit: -%c: invalid option", *q); return 2; }
+        }
+        i++;
+    }
+#ifdef __ANDOC_WINDOWS__
+    static unsigned long long wsoft[128], whard[128]; static int winit[128];
+    unsigned long long inf = ~(unsigned long long)0;
+    int oi = opt ? opt : 'f'; unsigned char idx = (unsigned char)oi;
+    if (!winit[idx]) { wsoft[idx] = whard[idx] = inf; winit[idx] = 1; }
+    int usehard = hard && !soft;
+    if (aflag) {
+        for (const char *dq = "cdfilmnqstuvx"; *dq; dq++) { unsigned char di = (unsigned char)*dq; if (!winit[di]) { wsoft[di] = whard[di] = inf; winit[di] = 1; } }
+        for (int k = 0; k < 128; k++) if (winit[k] && (k == 'c' || k == 'd' || k == 'f' || k == 'l' || k == 'm' || k == 'n' || k == 's' || k == 't' || k == 'u' || k == 'v')) {
+            unsigned long long v = usehard ? whard[k] : wsoft[k]; if (v == inf) printf("ulimit -%c unlimited\n", k); else printf("ulimit -%c %llu\n", k, v);
+        }
+        return 0;
+    }
+    if (i >= n) { unsigned long long v = usehard ? whard[idx] : wsoft[idx]; if (v == inf) printf("unlimited\n"); else printf("%llu\n", v); return 0; }
+    const char *arg = v[i]; unsigned long long nv;
+    if (!strcmp(arg, "unlimited")) nv = inf;
+    else {
+        if (*arg == '-' || !*arg) { sp_err(node->line, "ulimit: %s: invalid number", arg); return 1; }
+        char *end = NULL; errno = 0; unsigned long long uv = strtoull(arg, &end, 10);
+        if (errno || !end || *end != '\0' || end == arg) { sp_err(node->line, "ulimit: %s: invalid number", arg); return 1; }
+        nv = uv;
+    }
+    if (!hard || soft) wsoft[idx] = nv;
+    if (!soft || hard) whard[idx] = nv;
+    return 0;
+#else
+    static const struct { char opt; int res; unsigned long long scale; const char *label; const char *unit; } lim[] = {
+        { 'c', RLIMIT_CORE, 1024, "core file size", "blocks" },
+        { 'd', RLIMIT_DATA, 1024, "data seg size", "kbytes" },
+        { 'e', RLIMIT_NICE, 1, "scheduling priority", "" },
+        { 'f', RLIMIT_FSIZE, 1024, "file size", "blocks" },
+        { 'i', RLIMIT_SIGPENDING, 1, "pending signals", "" },
+        { 'l', RLIMIT_MEMLOCK, 1024, "max locked memory", "kbytes" },
+        { 'm', RLIMIT_RSS, 1024, "max memory size", "kbytes" },
+        { 'n', RLIMIT_NOFILE, 1, "open files", "" },
+        { 'q', RLIMIT_MSGQUEUE, 1, "POSIX message queues", "bytes" },
+        { 'r', RLIMIT_RTPRIO, 1, "real-time priority", "" },
+        { 's', RLIMIT_STACK, 1024, "stack size", "kbytes" },
+        { 't', RLIMIT_CPU, 1, "cpu time", "seconds" },
+        { 'u', RLIMIT_NPROC, 1, "max user processes", "" },
+        { 'v', RLIMIT_AS, 1024, "virtual memory", "kbytes" },
+        { 'x', RLIMIT_LOCKS, 1, "file locks", "" },
+        { 0, 0, 0, NULL, NULL }
+    };
+    if (aflag) {
+        int usehard = hard && !soft;
+        for (int k = 0; lim[k].opt; k++) {
+            struct rlimit rl; if (getrlimit(lim[k].res, &rl) != 0) continue;
+            rlim_t val = usehard ? rl.rlim_max : rl.rlim_cur; char vb[64];
+            if (val == RLIM_INFINITY) snprintf(vb, sizeof(vb), "unlimited"); else snprintf(vb, sizeof(vb), "%llu", (unsigned long long)(val / lim[k].scale));
+            printf("%-27s (%-8s, -%c) %s\n", lim[k].label, lim[k].unit, lim[k].opt, vb);
+        }
+        return 0;
+    }
+    if (!opt) opt = 'f';
+    int li = -1; for (int k = 0; lim[k].opt; k++) if (lim[k].opt == opt) { li = k; break; }
+    if (li < 0) { sp_err(node->line, "ulimit: -%c: invalid option", opt); return 2; }
+    struct rlimit rl; if (getrlimit(lim[li].res, &rl) != 0) { sp_err(node->line, "ulimit: %s: cannot get limit: %s", lim[li].label, strerror(errno)); return 1; }
+    int usehard = hard && !soft;
+    if (i >= n) {
+        rlim_t val = usehard ? rl.rlim_max : rl.rlim_cur;
+        if (val == RLIM_INFINITY) printf("unlimited\n"); else printf("%llu\n", (unsigned long long)(val / lim[li].scale));
+        return 0;
+    }
+    const char *arg = v[i]; rlim_t nv;
+    if (!strcmp(arg, "unlimited")) nv = RLIM_INFINITY;
+    else {
+        if (*arg == '-' || *arg == '\0') { sp_err(node->line, "ulimit: %s: invalid number", arg); return 1; }
+        char *end = NULL; errno = 0; unsigned long long uv = strtoull(arg, &end, 10);
+        if (errno || !end || *end != '\0' || end == arg) { sp_err(node->line, "ulimit: %s: invalid number", arg); return 1; }
+        if (lim[li].scale > 1 && uv > (~(unsigned long long)0) / lim[li].scale) { sp_err(node->line, "ulimit: %s: invalid number", arg); return 1; }
+        nv = (rlim_t)(uv * lim[li].scale);
+    }
+    struct rlimit nr = rl;
+    if (soft || !hard) nr.rlim_cur = nv;
+    if (hard || !soft) nr.rlim_max = nv;
+    if (setrlimit(lim[li].res, &nr) != 0) { sp_err(node->line, "ulimit: %s: cannot modify limit: %s", lim[li].label, strerror(errno)); return 1; }
+    return 0;
+#endif
+}
 static int builtin(char **v, int n, Cmd *node)
 {
     const char *c = v[0]; int rc = 0;
@@ -2461,6 +2559,7 @@ static int builtin(char **v, int n, Cmd *node)
         return builtin(v + bi, n - bi, node);
     }
     if (!strcmp(c, "help")) return sp_do_help(node, v, n);
+    if (!strcmp(c, "ulimit")) return sp_do_ulimit(node, v, n);
     if (!strcmp(c, "enable")) {
         int allflag = 0, nflag = 0, i = 1;
         while (i < n && v[i][0] == '-' && v[i][1]) { if (!strcmp(v[i], "--")) { i++; break; } for (const char *q = v[i] + 1; *q; q++) { if (*q == 'a') allflag = 1; else if (*q == 'n') nflag = 1; else { sp_err(node->line, "enable: -%c: invalid option", *q); return 2; } } i++; }
