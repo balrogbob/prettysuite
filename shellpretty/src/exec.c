@@ -422,6 +422,14 @@ static char *prettybox_path(void)
     if (which_file("prettybox", NULL, 0)) {}
     static char found[1200];
     if (which_file("prettybox", found, sizeof(found))) return dupstr(found);
+    const char *exe_env = getenv("SHELLPRETTY_EXE");
+    if (exe_env && *exe_env) {
+        char eb[1200]; snprintf(eb, sizeof(eb), "%s", exe_env);
+        for (char *q = eb; *q; q++) if (*q == '\\') *q = '/';
+        char *sl = strrchr(eb, '/'); if (sl) { *sl = 0; char cand[1400];
+            const char *rels[] = { "/../prettybox/prettybox.exe", "/../prettybox/prettybox", "/prettybox", "/prettybox.exe", NULL };
+            for (int i = 0; rels[i]; i++) { snprintf(cand, sizeof(cand), "%s%s", eb, rels[i]); struct stat st; if (stat(cand, &st) == 0 && S_ISREG(st.st_mode)) return dupstr(cand); } }
+    }
     char exe[1200]; ssize_t n = readlink("/proc/self/exe", exe, sizeof(exe) - 1);
     if (n > 0) {
         exe[n] = 0; char *sl = strrchr(exe, '/'); if (sl) { *sl = 0; char cand[1400];
@@ -438,12 +446,12 @@ static int which_file(const char *name, char *out, size_t cap)
     if (strchr(name, '/')) {
         if (stat(name, &st) == 0 && S_ISREG(st.st_mode)) { if (out) snprintf(out, cap, "%s", name); return 1; }
         snprintf(cand, sizeof(cand), "%s.exe", name);
-        if (stat(cand, &st) == 0 && S_ISREG(st.st_mode)) { if (out) snprintf(out, cap, "%s", cand); return 1; }
+        for (char *cq = cand; *cq; cq++) if (*cq == '\\') *cq = '/'; if (stat(cand, &st) == 0 && S_ISREG(st.st_mode)) { if (out) snprintf(out, cap, "%s", cand); return 1; }
         return 0;
     }
     const char *path = getenv("PATH"); if (!path) path = "";
 #ifdef __ANDOC_WINDOWS__
-    const char *seps = ";:";
+    const char *seps = ";";
 #else
     const char *seps = ":";
 #endif
@@ -452,9 +460,10 @@ static int which_file(const char *name, char *out, size_t cap)
         const char *e = p; while (*e && !strchr(seps, *e)) e++;
         size_t dl = (size_t)(e - p);
         if (dl == 0) snprintf(cand, sizeof(cand), "./%s", name); else snprintf(cand, sizeof(cand), "%.*s/%s", (int)dl, p, name);
-        if (stat(cand, &st) == 0 && S_ISREG(st.st_mode)) { if (out) snprintf(out, cap, "%s", cand); return 1; }
+        for (char *cq = cand; *cq; cq++) if (*cq == '\\') *cq = '/'; if (stat(cand, &st) == 0 && S_ISREG(st.st_mode)) { if (out) snprintf(out, cap, "%s", cand); return 1; }
         snprintf(cand, sizeof(cand), "%.*s/%s.exe", dl ? (int)dl : 1, dl ? p : ".", name);
-        if (stat(cand, &st) == 0 && S_ISREG(st.st_mode)) { if (out) snprintf(out, cap, "%s", cand); return 1; }
+        for (char *cq = cand; *cq; cq++) if (*cq == '\\') *cq = '/';
+        for (char *cq = cand; *cq; cq++) if (*cq == '\\') *cq = '/'; if (stat(cand, &st) == 0 && S_ISREG(st.st_mode)) { if (out) snprintf(out, cap, "%s", cand); return 1; }
         p = *e ? e + 1 : e;
     }
     return 0;
