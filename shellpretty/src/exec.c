@@ -75,6 +75,42 @@ static void var_export_all(void)
     /* exported variables not in our table are removed from environ only when known unexported */
 }
 
+#ifdef __ANDOC_WINDOWS__
+static Var *sp_clone_vars(Var *src) { Var head; memset(&head, 0, sizeof(head)); Var *tail = &head; for (; src; src = src->next) { Var *v = (Var *)calloc(1, sizeof(Var)); v->name = dupstr(src->name); v->val = dupstr(src->val); v->exported = src->exported; tail->next = v; tail = v; } return head.next; }
+static void sp_free_vars(Var *v) { while (v) { Var *n = v->next; free(v->name); free(v->val); free(v); v = n; } }
+typedef struct NativeSnap { Shell saved; char cwd[1400]; int havecwd; } NativeSnap;
+static NativeSnap sp_ns_begin(void)
+{
+    NativeSnap ns; memset(&ns, 0, sizeof(ns)); ns.saved = sh;
+    ns.saved.vars = sp_clone_vars(sh.vars);
+    if (sh.nargs > 0) {
+        ns.saved.args = (char **)malloc(sizeof(char *) * (size_t)sh.nargs);
+        char **runargs = (char **)malloc(sizeof(char *) * (size_t)sh.nargs);
+        for (int i = 0; i < sh.nargs; i++) { ns.saved.args[i] = dupstr(sh.args[i]); runargs[i] = dupstr(sh.args[i]); }
+        sh.args = runargs;
+    } else { ns.saved.args = NULL; sh.args = NULL; }
+    ns.saved.arg0 = sh.arg0 ? dupstr(sh.arg0) : NULL; sh.arg0 = ns.saved.arg0 ? dupstr(ns.saved.arg0) : NULL;
+    ns.saved.trap_exit = sh.trap_exit ? dupstr(sh.trap_exit) : NULL;
+    ns.havecwd = getcwd(ns.cwd, sizeof(ns.cwd)) != NULL;
+    sh.exit_req = 0; sh.exit_code = 0; sh.ret_flag = 0; sh.brk = 0; sh.cont = 0;
+    return ns;
+}
+static int sp_ns_end(NativeSnap *ns, int r)
+{
+    int code = sh.exit_req ? sh.exit_code : r;
+    if (ns->havecwd) { if (chdir(ns->cwd) != 0) { } }
+    sp_free_vars(sh.vars); sh.vars = ns->saved.vars;
+    { Func *cur = sh.funcs; while (cur && cur != ns->saved.funcs) { Func *n = cur->next; free(cur->name); free(cur); cur = n; } sh.funcs = ns->saved.funcs; }
+    if (sh.args) { for (int i = 0; i < sh.nargs; i++) free(sh.args[i]); free(sh.args); }
+    sh.args = ns->saved.args; sh.nargs = ns->saved.nargs;
+    free(sh.arg0); sh.arg0 = ns->saved.arg0;
+    free(sh.trap_exit); sh.trap_exit = ns->saved.trap_exit;
+    sh = ns->saved;
+    sh.brk = 0; sh.cont = 0;
+    return code;
+}
+#endif
+
 /* ---------------------------- glob matching ---------------------------- */
 int glob_match(const char *p, const char *s)
 {
@@ -455,12 +491,14 @@ static char *command_subst(const char *code)
     if (fd < 0) { if (saved >= 0) close(saved); return dupstr(""); }
     dup2(fd, 1); if (fd > 1) close(fd);
     int saved_ns = sp_no_split; sp_no_split = 0;
-    Shell snap = sh; Cmd *root = NULL; char err[400]; int rc = 0;
+    NativeSnap ns = sp_ns_begin();
+    Cmd *root = NULL; char err[400]; int rc = 0;
     if (parse_script(code, &root, err, sizeof(err)) != 0) { fprintf(stderr, "shellpretty: %s\n", err); rc = 2; }
-    else { rc = eval_cmd(root); if (snap.exit_req) rc = snap.exit_code; }
-    sp_last_subst_status = rc & 255;
+    else { rc = eval_cmd(root); if (sh.exit_req) rc = sh.exit_code; }
     fflush(stdout); if (saved >= 0) { dup2(saved, 1); close(saved); }
-    sh = snap; sp_no_split = saved_ns; sh.exit_req = 0; sh.exit_code = 0; sh.ret_flag = 0; sh.brk = 0; sh.cont = 0;
+    int subst_rc = sp_ns_end(&ns, rc);
+    sp_last_subst_status = subst_rc & 255;
+    sp_no_split = saved_ns;
     PcBuf b; memset(&b, 0, sizeof(b)); pc_buf_init(&b); fd = open(cpath, O_RDONLY);
     if (fd >= 0) { char rb[4096]; ssize_t n; while ((n = read(fd, rb, sizeof(rb))) > 0) pc_buf_append(&b, rb, (size_t)n); close(fd); }
     unlink(cpath);
@@ -1006,7 +1044,12 @@ static int eval_simple(Cmd *c)
         if (c->redirs) { fflush(stdout); for (int k = 0; k < 3; k++) if (save[k] >= 0) { dup2(save[k], k); close(save[k]); } }
         for (int i = 0; i < nw_exp; i++) free(words[i]); free(words); return rc;
     }
-    int line = c->line; fflush(stdout); fflush(stderr); pid_t pid = fork();
+    int line = c->line; fflush(stdout); fflush(stderr);
+#ifdef __ANDOC_WINDOWS__
+    NativeSnap exns = sp_ns_begin();
+    char **ex_pre_args = sh.args; char *ex_pre_arg0 = sh.arg0; int ex_pre_nargs = sh.nargs;
+#endif
+    pid_t pid = fork();
     if (pid == 0) {
         sp_enter_child();
         if (apply_redirs(c->redirs) != 0) { sp_err(line, "redirection failed: %s", strerror(errno)); _exit(1); }
@@ -1036,10 +1079,16 @@ static int eval_simple(Cmd *c)
         sp_err(line, "%s: command not found", argv0); _exit(127);
     }
     sp_add_kid(pid); int st = 0; waitpid(pid, &st, 0); sp_del_kid(pid);
+#ifdef __ANDOC_WINDOWS__
+    sh.args = ex_pre_args; sh.arg0 = ex_pre_arg0; sh.nargs = ex_pre_nargs;
+#endif
     for (int i = 0; i < nw_exp; i++) free(words[i]); free(words);
-    if (WIFEXITED(st)) return WEXITSTATUS(st);
-    if (WIFSIGNALED(st)) return 128 + WTERMSIG(st);
-    return 1;
+    int erc = 1; if (WIFEXITED(st)) erc = WEXITSTATUS(st); else if (WIFSIGNALED(st)) erc = 128 + WTERMSIG(st);
+#ifdef __ANDOC_WINDOWS__
+    return sp_ns_end(&exns, erc);
+#else
+    return erc;
+#endif
 }
 
 static int with_redirs(Cmd *c, int (*fn)(Cmd *), Cmd *arg)
@@ -1051,15 +1100,6 @@ static int with_redirs(Cmd *c, int (*fn)(Cmd *), Cmd *arg)
     for (int k = 0; k < 3; k++) { dup2(save[k], k); close(save[k]); }
     return rc;
 }
-#ifdef __ANDOC_WINDOWS__
-static Var *sp_clone_vars(Var *src) { Var head; memset(&head, 0, sizeof(head)); Var *tail = &head; for (; src; src = src->next) { Var *v = (Var *)calloc(1, sizeof(Var)); v->name = dupstr(src->name); v->val = dupstr(src->val); v->exported = src->exported; tail->next = v; tail = v; } return head.next; }
-static void sp_free_vars(Var *v) { while (v) { Var *n = v->next; free(v->name); free(v->val); free(v); v = n; } }
-static Func *sp_clone_funcs(Func *src) { Func head; memset(&head, 0, sizeof(head)); Func *tail = &head; for (; src; src = src->next) { Func *f = (Func *)calloc(1, sizeof(Func)); f->name = dupstr(src->name); f->body = src->body; tail->next = f; tail = f; } return head.next; }
-static void sp_free_funcs(Func *f) { while (f) { Func *n = f->next; free(f->name); free(f); f = n; } }
-static Local *sp_clone_locals(Local *src) { Local head; memset(&head, 0, sizeof(head)); Local *tail = &head; for (; src; src = src->next) { Local *l = (Local *)calloc(1, sizeof(Local)); l->name = dupstr(src->name); l->val = src->val ? dupstr(src->val) : NULL; l->had = src->had; tail->next = l; tail = l; } return head.next; }
-static void sp_free_locals(Local *l) { while (l) { Local *n = l->next; free(l->name); free(l->val); free(l); l = n; } }
-#endif
-
 static int eval_inner(Cmd *c)
 {
     if (!c) return 0;
@@ -1080,11 +1120,12 @@ static int eval_inner(Cmd *c)
         if (fd < 0) { if (save1 >= 0) close(save1); return 1; }
         dup2(fd, 1); if (fd > 1) close(fd);
         Cmd *lc = c->left; if (lc && !lc->redirs && (lc->kind == C_SUBSHELL || lc->kind == C_GROUP)) lc = lc->left;
-        int r1 = eval_cmd(lc);
+        NativeSnap ns1 = sp_ns_begin();
+        int raw1 = eval_cmd(lc);
+        int r1 = sp_ns_end(&ns1, raw1);
         fflush(stdout); if (save1 >= 0) { dup2(save1, 1); close(save1); }
-        if (sh.exit_req) { unlink(tpath); return sh.exit_code; }
         int save0 = dup(0); fd = open(tpath, O_RDONLY); int r2 = 1;
-        if (fd >= 0) { dup2(fd, 0); if (fd > 0) close(fd); Cmd *rcnode = c->right; if (rcnode && !rcnode->redirs && (rcnode->kind == C_SUBSHELL || rcnode->kind == C_GROUP)) rcnode = rcnode->left; r2 = eval_cmd(rcnode); fflush(stdout); if (save0 >= 0) { dup2(save0, 0); close(save0); } }
+        if (fd >= 0) { dup2(fd, 0); if (fd > 0) close(fd); Cmd *rcnode = c->right; if (rcnode && !rcnode->redirs && (rcnode->kind == C_SUBSHELL || rcnode->kind == C_GROUP)) rcnode = rcnode->left; NativeSnap ns2 = sp_ns_begin(); int raw2 = eval_cmd(rcnode); r2 = sp_ns_end(&ns2, raw2); fflush(stdout); if (save0 >= 0) { dup2(save0, 0); close(save0); } }
         else if (save0 >= 0) close(save0);
         unlink(tpath);
         if (sh.pipefail) return r2 ? r2 : r1; return r2;
@@ -1101,29 +1142,9 @@ static int eval_inner(Cmd *c)
     }
     case C_SUBSHELL: {
 #ifdef __ANDOC_WINDOWS__
-        Shell saved = sh;
-        saved.vars = sp_clone_vars(sh.vars);
-        if (sh.nargs > 0) {
-            saved.args = (char **)malloc(sizeof(char *) * (size_t)sh.nargs);
-            char **runargs = (char **)malloc(sizeof(char *) * (size_t)sh.nargs);
-            for (int i = 0; i < sh.nargs; i++) { saved.args[i] = dupstr(sh.args[i]); runargs[i] = dupstr(sh.args[i]); }
-            sh.args = runargs;
-        } else { saved.args = NULL; sh.args = NULL; }
-        saved.arg0 = sh.arg0 ? dupstr(sh.arg0) : NULL; sh.arg0 = saved.arg0 ? dupstr(saved.arg0) : NULL;
-        saved.trap_exit = sh.trap_exit ? dupstr(sh.trap_exit) : NULL;
-        char cwd[1400]; int havecwd = getcwd(cwd, sizeof(cwd)) != NULL;
-        sh.exit_req = 0; sh.exit_code = 0; sh.ret_flag = 0; sh.brk = 0; sh.cont = 0;
-        int r = eval_cmd(c->left); int code = sh.exit_req ? sh.exit_code : r;
-        if (havecwd) { if (chdir(cwd) != 0) { } }
-        sp_free_vars(sh.vars); sh.vars = saved.vars;
-        { Func *cur = sh.funcs; while (cur && cur != saved.funcs) { Func *n = cur->next; free(cur->name); free(cur); cur = n; } sh.funcs = saved.funcs; }
-        if (sh.args) { for (int i = 0; i < sh.nargs; i++) free(sh.args[i]); free(sh.args); }
-        sh.args = saved.args; sh.nargs = saved.nargs;
-        free(sh.arg0); sh.arg0 = saved.arg0;
-        free(sh.trap_exit); sh.trap_exit = saved.trap_exit;
-        sh = saved;
-        sh.brk = 0; sh.cont = 0;
-        return code;
+        NativeSnap ns = sp_ns_begin();
+        int r = eval_cmd(c->left);
+        return sp_ns_end(&ns, r);
 #else
         int se = sh.exit_req, sc = sh.exit_code, sbt = sh.ret_flag;
         fflush(stdout); fflush(stderr); pid_t pid = fork();
