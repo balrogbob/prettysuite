@@ -64,6 +64,7 @@ static int lex_all(const char *src, char *err, size_t ec)
         }
         if (c == '#') { while (i < n && src[i] != '\n') i++; continue; }
         int sl = line;
+        if ((c == '<' || c == '>') && src[i + 1] == '(') { snprintf(err, ec, "line %d: process substitution is not supported", sl); return -1; }
         /* here-doc introducers consume their delimiter */
         if (!strncmp(src + i, "<<<", 3)) { tok(TOP, "<<<", 3, sl); i += 3; continue; }
         if (!strncmp(src + i, "<<", 2)) {
@@ -233,7 +234,28 @@ static Cmd *parse_cmd(void)
         if (!wd("fi")) { seterr("if: missing 'fi'", line); return NULL; } tp++; trailing_redirs(n); return n;
     }
     if (wd("for")) {
-        tp++; if (tv[tp].type != TW) { seterr("for: missing variable", line); return NULL; }
+        tp++;
+        if (opp("(") && tp + 1 < tn && tv[tp + 1].type == TOP && !strcmp(tv[tp + 1].s, "(")) {
+            tp += 2; PcBuf part[3]; for (int q = 0; q < 3; q++) { memset(&part[q], 0, sizeof(PcBuf)); pc_buf_init(&part[q]); }
+            int which = 0, depth = 0, closed = 0;
+            while (!eofp()) {
+                if (opp(")") && depth == 0 && tp + 1 < tn && tv[tp + 1].type == TOP && !strcmp(tv[tp + 1].s, ")")) { tp += 2; closed = 1; break; }
+                if (opp("(")) { depth++; pc_buf_appendc(&part[which], '('); tp++; continue; }
+                if (opp(")")) { if (depth > 0) { depth--; pc_buf_appendc(&part[which], ')'); tp++; continue; } seterr("for ((...)): unbalanced parentheses", tv[tp].line); return NULL; }
+                if (depth == 0 && opp(";")) { if (which < 2) which++; else { seterr("for ((...)): too many semicolons", tv[tp].line); return NULL; } tp++; continue; }
+                pc_buf_appendc(&part[which], ' '); pc_buf_append(&part[which], tv[tp].s, strlen(tv[tp].s)); tp++;
+            }
+            if (!closed) { seterr("for ((...)): missing '))'", line); return NULL; }
+            Cmd *n = ncmd(C_FOR_ARITH, line);
+            size_t l1 = part[0].len, l2 = part[1].len, l3 = part[2].len;
+            n->a1 = pc_buf_take(&part[0], &l1); n->a2 = pc_buf_take(&part[1], &l2); n->a3 = pc_buf_take(&part[2], &l3);
+            if (!n->a1) n->a1 = pc_strdup(""); if (!n->a2) n->a2 = pc_strdup(""); if (!n->a3) n->a3 = pc_strdup("");
+            while (tv[tp].type == TNL || opp(";")) tp++;
+            if (!wd("do")) { seterr("for ((...)): expected 'do'", tv[tp].line); return NULL; } tp++;
+            n->right = parse_list(3); if (!n->right) { seterr("for ((...)): missing body", line); return NULL; }
+            if (!wd("done")) { seterr("for ((...)): missing 'done'", tv[tp].line); return NULL; } tp++; trailing_redirs(n); return n;
+        }
+        if (tv[tp].type != TW) { seterr("for: missing variable", line); return NULL; }
         Cmd *n = ncmd(C_FOR, line); n->name = pc_strdup(tv[tp].s); tp++;
         if (wd("in")) { tp++; while (tv[tp].type == TW) { addw(n, tv[tp].s, tv[tp].line); tp++; } }
         while (tv[tp].type == TNL || opp(";")) tp++;
@@ -241,6 +263,7 @@ static Cmd *parse_cmd(void)
         n->right = parse_list(3); if (!n->right) { seterr("for: missing body", line); return NULL; }
         if (!wd("done")) { seterr("for: missing 'done'", tv[tp].line); return NULL; } tp++; trailing_redirs(n); return n;
     }
+    if (wd("select")) { seterr("select is not supported", line); return NULL; }
     if (wd("while") || wd("until")) {
         int until = wd("until"); tp++; Cmd *n = ncmd(C_WHILE, line); n->neg = until ? 2 : 0;
         n->left = parse_list(2); if (!n->left) { seterr("while: missing condition", line); return NULL; }
@@ -271,7 +294,11 @@ static Cmd *parse_cmd(void)
     if (opp("(")) { tp++; Cmd *n = ncmd(C_SUBSHELL, line); n->left = parse_list(0); if (!opp(")")) { seterr("expected ')'", tv[tp].line); return NULL; } tp++; trailing_redirs(n); return n; }
     if (wd("[[")) {
         tp++; Cmd *n = ncmd(C_TEST2, line);
-        while (!eofp() && !wd("]]")) { if (tv[tp].type != TW) { seterr("unsupported operator in [[ ]]", tv[tp].line); return NULL; } addw(n, tv[tp].s, tv[tp].line); tp++; }
+        while (!eofp() && !wd("]]")) {
+            if (tv[tp].type == TW) { addw(n, tv[tp].s, tv[tp].line); tp++; continue; }
+            if (tv[tp].type == TOP && (!strcmp(tv[tp].s, "<") || !strcmp(tv[tp].s, ">") || !strcmp(tv[tp].s, "&&") || !strcmp(tv[tp].s, "||") || !strcmp(tv[tp].s, "(") || !strcmp(tv[tp].s, ")"))) { addw(n, tv[tp].s, tv[tp].line); tp++; continue; }
+            seterr("unsupported operator in [[ ]]", tv[tp].line); return NULL;
+        }
         if (!wd("]]")) { seterr("missing ']]'", line); return NULL; } tp++; trailing_redirs(n); return n;
     }
     if (tv[tp].type == TW && tp + 2 < tn && tv[tp + 1].type == TOP && !strcmp(tv[tp + 1].s, "(") && tv[tp + 2].type == TOP && !strcmp(tv[tp + 2].s, ")")) {

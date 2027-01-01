@@ -10,7 +10,7 @@ typedef struct Redir {
     int kind; /* 1 <, 2 >, 3 >>, 4 2>, 5 2>>, 6 2>&1, 7 >&2, 8 &>, 9 <<<, 10 <<, 11 <<- */
     int fd; Word *target; char *here; int here_expand; int line; struct Redir *next;
 } Redir;
-typedef enum { C_SIMPLE, C_LIST, C_AND, C_OR, C_PIPE, C_IF, C_FOR, C_WHILE, C_CASE, C_SUBSHELL, C_GROUP, C_FUNC, C_TEST2 } CmdKind;
+typedef enum { C_SIMPLE, C_LIST, C_AND, C_OR, C_PIPE, C_IF, C_FOR, C_FOR_ARITH, C_WHILE, C_CASE, C_SUBSHELL, C_GROUP, C_FUNC, C_TEST2 } CmdKind;
 typedef struct CaseItem { char **pats; int np; struct Cmd *body; struct CaseItem *next; } CaseItem;
 typedef struct Cmd {
     CmdKind kind; int line; int neg;
@@ -18,6 +18,7 @@ typedef struct Cmd {
     Redir *redirs;
     struct Cmd *left, *right, *third;
     char *name;
+    char *a1, *a2, *a3;
     CaseItem *cases;
 } Cmd;
 
