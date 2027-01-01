@@ -98,6 +98,15 @@ static const char *sp_funcname_at(int idx)
     return "main";
 }
 static int sp_bashsource_count(void) { int nf = sp_nfunc_frames(); return nf + (sp_fs_scriptmode() ? 1 : 0); }
+static int sp_bashlineno_count(void) { int nf = sp_nfunc_frames(); return nf + (sp_fs_scriptmode() ? 1 : 0); }
+static int sp_bashlineno_val(int idx)
+{
+    int nf = sp_nfunc_frames(), cnt = sp_bashlineno_count();
+    if (idx < 0) idx = cnt + idx;
+    if (idx < 0 || idx >= cnt) return -1;
+    if (idx == nf) return 0;
+    return sp_calls[sp_call_n - 1 - idx].call_line + sp_call_bias;
+}
 static const char *sp_bashsource_at(int idx)
 {
     int nf = sp_nfunc_frames(), cnt = sp_bashsource_count();
@@ -199,6 +208,7 @@ char *var_get(const char *n)
     if (!strcmp(n, "PIPESTATUS")) { char b[32]; snprintf(b, sizeof(b), "%d", sp_pipe_status[0]); return sp_dyn_store(b); }
     if (!strcmp(n, "BASH_REMATCH")) return sp_rematch_n > 0 && sp_rematch[0] ? sp_rematch[0] : "";
     if (!strcmp(n, "BASH_SOURCE")) return (char *)sp_bashsource_at(0);
+    if (!strcmp(n, "BASH_LINENO")) { int lv = sp_bashlineno_val(0); if (lv < 0) return ""; char lb[24]; snprintf(lb, sizeof(lb), "%d", lv); return sp_dyn_store(lb); }
     if (!strcmp(n, "BASHOPTS")) return sp_dyn_bashopts();
     if (!strcmp(n, "EPOCHSECONDS")) { char b[32]; snprintf(b, sizeof(b), "%lld", (long long)time(NULL)); return (char *)sp_dyn_store(b); }
     if (!strcmp(n, "EPOCHREALTIME")) { struct timespec ts; memset(&ts, 0, sizeof(ts)); if (timespec_get(&ts, TIME_UTC) != TIME_UTC) { ts.tv_sec = time(NULL); ts.tv_nsec = 0; } char b[64]; snprintf(b, sizeof(b), "%lld.%06ld", (long long)ts.tv_sec, (long)(ts.tv_nsec / 1000)); return (char *)sp_dyn_store(b); }
@@ -732,6 +742,15 @@ static char *param_expand(const char *raw, size_t *used, int *quoted)
         if (!strcmp(expr, "?")) { snprintf(scratch, sizeof(scratch), "%d", sh.status); return dupstr(scratch); }
         if (!strcmp(expr, "#")) { snprintf(scratch, sizeof(scratch), "%d", sh.nargs); return dupstr(scratch); }
         if (!strcmp(expr, "$")) { snprintf(scratch, sizeof(scratch), "%ld", (long)getpid()); return dupstr(scratch); }
+        if (!strcmp(expr, "#BASH_LINENO[@]") || !strcmp(expr, "#BASH_LINENO[*]")) { snprintf(scratch, sizeof(scratch), "%d", sp_bashlineno_count()); return dupstr(scratch); }
+        if (!strncmp(expr, "BASH_LINENO[", 12)) {
+            const char *li = expr + 12;
+            if (!strcmp(li, "@]") || !strcmp(li, "*]")) { PcBuf lb; memset(&lb, 0, sizeof(lb)); pc_buf_init(&lb); int lc = sp_bashlineno_count(); for (int k = 0; k < lc; k++) { int lv = sp_bashlineno_val(k); char nb[24]; snprintf(nb, sizeof(nb), "%d", lv < 0 ? 0 : lv); if (k) pc_buf_appendc(&lb, ' '); pc_buf_append(&lb, nb, strlen(nb)); } size_t ln = lb.len; char *lr = pc_buf_take(&lb, &ln); return lr ? lr : dupstr(""); }
+            int lneg = 0; if (*li == '-') { lneg = 1; li++; }
+            int lidx = 0; int lok = li[0] >= '0' && li[0] <= '9';
+            while (*li >= '0' && *li <= '9') { lidx = lidx * 10 + (*li - '0'); li++; }
+            if (lok && li[0] == ']' && li[1] == 0) { int lv = sp_bashlineno_val(lneg ? -lidx : lidx); if (lv < 0) return dupstr(""); char nb[24]; snprintf(nb, sizeof(nb), "%d", lv); return dupstr(nb); }
+        }
         if (!strcmp(expr, "#FUNCNAME[@]") || !strcmp(expr, "#FUNCNAME[*]")) { snprintf(scratch, sizeof(scratch), "%d", sp_funcname_count()); return dupstr(scratch); }
         if (!strncmp(expr, "FUNCNAME[", 9)) {
             const char *fi = expr + 9;
