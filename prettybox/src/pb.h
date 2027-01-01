@@ -76,6 +76,10 @@ int pb_cmp(int argc, char **argv, const char *name);
 int pb_diff(int argc, char **argv, const char *name);
 int pb_stat(int argc, char **argv, const char *name);
 int pb_du(int argc, char **argv, const char *name);
+int pb_gzip(int argc, char **argv, const char *name);
+int pb_tar(int argc, char **argv, const char *name);
+int pb_zip(int argc, char **argv, const char *name);
+int pb_unzip(int argc, char **argv, const char *name);
 
 /* System/applets */
 int pb_env(int argc, char **argv, const char *name);

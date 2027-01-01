@@ -12,6 +12,7 @@ TARGET=linux
 PC_SRC="$(cd ../shared/prettycore/src && pwd)"
 SEARCH_SRC="$(cd ../searchpretty/src && pwd)"
 DIFF_SRC="$(cd ../diffpretty/src && pwd)"
+SHRINK_SRC="$(cd ../shrinkpretty/src && pwd)"
 for arg in "$@"; do
     case "$arg" in
         linux|windows) TARGET="$arg" ;;
@@ -22,9 +23,9 @@ ANDOC="${ANDOC:-andoc}"
 
 if [ "$TARGET" = "windows" ]; then
     if command -v "$ANDOC" >/dev/null 2>&1; then
-        args=(--target=x86_64-windows-posix -O2 -std=c11 -I src -I "$SEARCH_SRC" -I "$DIFF_SRC" -I "$PC_SRC")
+        args=(--target=x86_64-windows-posix -O2 -std=c11 -I src -I "$SEARCH_SRC" -I "$DIFF_SRC" -I "$SHRINK_SRC" -I "$PC_SRC")
         echo "[andoc] x86_64-windows-posix -> $APP.exe"
-        "$ANDOC" "${args[@]}" src/*.c "$SEARCH_SRC/search.c" "$DIFF_SRC/diff.c" "$PC_SRC/pc.c" -o "$APP.exe" -lm
+        "$ANDOC" "${args[@]}" src/*.c "$SEARCH_SRC/search.c" "$DIFF_SRC/diff.c" "$SHRINK_SRC/archive.c" "$SHRINK_SRC/deflate.c" "$PC_SRC/pc.c" -o "$APP.exe" -lm
         echo "[ok] $APP.exe ($(stat -c%s "$APP.exe") bytes)"
         exit 0
     fi
@@ -53,17 +54,23 @@ if command -v "$ANDOC" >/dev/null 2>&1; then
     for f in src/*.c; do
         base="$(basename "$f" .c)"
         echo "[andoc] $f -> build/$base.o"
-        "$ANDOC" --target=x86_64-linux-gnu -O2 -std=c11 -I src -I "$SEARCH_SRC" -I "$DIFF_SRC" -I "$PC_SRC" "${sysroot_flag[@]}" -c "$f" -o "build/$base.o"
+        "$ANDOC" --target=x86_64-linux-gnu -O2 -std=c11 -I src -I "$SEARCH_SRC" -I "$DIFF_SRC" -I "$SHRINK_SRC" -I "$PC_SRC" "${sysroot_flag[@]}" -c "$f" -o "build/$base.o"
         objs+=("build/$base.o")
     done
+    echo "[andoc] shrinkpretty/src/archive.c -> build/archive.o"
+    "$ANDOC" --target=x86_64-linux-gnu -O2 -std=c11 -I src -I "$SEARCH_SRC" -I "$DIFF_SRC" -I "$SHRINK_SRC" -I "$PC_SRC" "${sysroot_flag[@]}" -c "$SHRINK_SRC/archive.c" -o build/archive.o
+    objs+=(build/archive.o)
+    echo "[andoc] shrinkpretty/src/deflate.c -> build/deflate.o"
+    "$ANDOC" --target=x86_64-linux-gnu -O2 -std=c11 -I src -I "$SEARCH_SRC" -I "$DIFF_SRC" -I "$SHRINK_SRC" -I "$PC_SRC" "${sysroot_flag[@]}" -c "$SHRINK_SRC/deflate.c" -o build/deflate.o
+    objs+=(build/deflate.o)
     echo "[andoc] diffpretty/src/diff.c -> build/diff.o"
-    "$ANDOC" --target=x86_64-linux-gnu -O2 -std=c11 -I src -I "$SEARCH_SRC" -I "$DIFF_SRC" -I "$PC_SRC" "${sysroot_flag[@]}" -c "$DIFF_SRC/diff.c" -o build/diff.o
+    "$ANDOC" --target=x86_64-linux-gnu -O2 -std=c11 -I src -I "$SEARCH_SRC" -I "$DIFF_SRC" -I "$SHRINK_SRC" -I "$PC_SRC" "${sysroot_flag[@]}" -c "$DIFF_SRC/diff.c" -o build/diff.o
     objs+=(build/diff.o)
     echo "[andoc] searchpretty/src/search.c -> build/search.o"
-    "$ANDOC" --target=x86_64-linux-gnu -O2 -std=c11 -I src -I "$SEARCH_SRC" -I "$DIFF_SRC" -I "$PC_SRC" "${sysroot_flag[@]}" -c "$SEARCH_SRC/search.c" -o build/search.o
+    "$ANDOC" --target=x86_64-linux-gnu -O2 -std=c11 -I src -I "$SEARCH_SRC" -I "$DIFF_SRC" -I "$SHRINK_SRC" -I "$PC_SRC" "${sysroot_flag[@]}" -c "$SEARCH_SRC/search.c" -o build/search.o
     objs+=(build/search.o)
     echo "[andoc] shared/prettycore/src/pc.c -> build/pc.o"
-    "$ANDOC" --target=x86_64-linux-gnu -O2 -std=c11 -I src -I "$SEARCH_SRC" -I "$DIFF_SRC" -I "$PC_SRC" "${sysroot_flag[@]}" -c "$PC_SRC/pc.c" -o build/pc.o
+    "$ANDOC" --target=x86_64-linux-gnu -O2 -std=c11 -I src -I "$SEARCH_SRC" -I "$DIFF_SRC" -I "$SHRINK_SRC" -I "$PC_SRC" "${sysroot_flag[@]}" -c "$PC_SRC/pc.c" -o build/pc.o
     objs+=(build/pc.o)
     lib="/usr/lib/x86_64-linux-gnu"
     if [ -n "$SYSROOT" ]; then lib="$SYSROOT/usr/lib/x86_64-linux-gnu"; fi
