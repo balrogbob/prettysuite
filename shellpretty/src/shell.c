@@ -161,14 +161,14 @@ static void skipnl(void) { while (tv[tp].type == TNL) tp++; }
 static void addw(Cmd *c, const char *s, int line) { c->words = realloc(c->words, sizeof(Word) * (size_t)(c->nw + 1)); c->words[c->nw].raw = pc_strdup(s); c->words[c->nw].line = line; c->nw++; }
 static void addr(Cmd *c, Redir *r) { if (!c->redirs) c->redirs = r; else { Redir *q = c->redirs; while (q->next) q = q->next; q->next = r; } }
 static int redirop(void) {
-    if (tv[tp].type == THD) return 1;
+    if (tv[tp].type == THD || tv[tp].type == 10 || tv[tp].type == 11) return 1;
     if (tv[tp].type != TOP) return 0;
     return !strcmp(tv[tp].s, "<") || !strcmp(tv[tp].s, ">") || !strcmp(tv[tp].s, ">>") || !strcmp(tv[tp].s, "2>") || !strcmp(tv[tp].s, "2>>") || !strcmp(tv[tp].s, "2>&1") || !strcmp(tv[tp].s, ">&2") || !strcmp(tv[tp].s, "&>") || !strcmp(tv[tp].s, "<<<") || tv[tp].type == THD;
 }
 static Redir *parseredir(void)
 {
     Tok *t = &tv[tp]; int kind = 0, fd = 0; int line = t->line;
-    if (t->type == THD) { kind = t->type == 11 ? 11 : 10; fd = 0; }
+    if (t->type == THD || t->type == 10 || t->type == 11) { kind = t->type == 11 ? 11 : 10; fd = 0; }
     else if (!strcmp(t->s, "<")) { kind = 1; fd = 0; } else if (!strcmp(t->s, ">")) { kind = 2; fd = 1; } else if (!strcmp(t->s, ">>")) { kind = 3; fd = 1; }
     else if (!strcmp(t->s, "2>")) { kind = 4; fd = 2; } else if (!strcmp(t->s, "2>>")) { kind = 5; fd = 2; } else if (!strcmp(t->s, "2>&1")) { kind = 6; fd = 2; }
     else if (!strcmp(t->s, ">&2")) { kind = 7; fd = 1; } else if (!strcmp(t->s, "&>")) { kind = 8; fd = 1; } else if (!strcmp(t->s, "<<<")) { kind = 9; fd = 0; }
@@ -228,9 +228,9 @@ static Cmd *parse_cmd(void)
         n->left = parse_list(1); if (!n->left) { seterr("if: missing condition", line); return NULL; }
         if (!wd("then")) { seterr("if: expected 'then'", tv[tp].line); return NULL; } tp++;
         n->right = parse_list(1); if (!n->right) { seterr("if: missing body", line); return NULL; }
-        if (wd("elif")) { tv[tp].s = "if"; Cmd *sub = parse_cmd(); if (!sub) return NULL; n->third = sub; }
+        if (wd("elif")) { Cmd *cur = n; while (wd("elif")) { tp++; Cmd *sub = ncmd(C_IF, tv[tp].line); sub->left = parse_list(1); if (!sub->left) { seterr("elif: missing condition", tv[tp].line); return NULL; } if (!wd("then")) { seterr("elif: expected then", tv[tp].line); return NULL; } tp++; sub->right = parse_list(1); if (!sub->right) { seterr("elif: missing body", tv[tp].line); return NULL; } cur->third = sub; cur = sub; } if (wd("else")) { tp++; cur->third = parse_list(1); if (!cur->third) { seterr("else: missing body", line); return NULL; } } }
         else if (wd("else")) { tp++; n->third = parse_list(1); if (!n->third) { seterr("else: missing body", line); return NULL; } }
-        if (!wd("fi")) { seterr("if: missing 'fi'", tv[tp].line); return NULL; } tp++; trailing_redirs(n); return n;
+        if (!wd("fi")) { seterr("if: missing 'fi'", line); return NULL; } tp++; trailing_redirs(n); return n;
     }
     if (wd("for")) {
         tp++; if (tv[tp].type != TW) { seterr("for: missing variable", line); return NULL; }
@@ -274,8 +274,8 @@ static Cmd *parse_cmd(void)
         while (!eofp() && !wd("]]")) { if (tv[tp].type != TW) { seterr("unsupported operator in [[ ]]", tv[tp].line); return NULL; } addw(n, tv[tp].s, tv[tp].line); tp++; }
         if (!wd("]]")) { seterr("missing ']]'", line); return NULL; } tp++; trailing_redirs(n); return n;
     }
-    if (tv[tp].type == TW && tp + 2 < tn && opp("(") && tp + 2 < tn + 1) {
-        if (tv[tp + 1].type == TOP && !strcmp(tv[tp + 1].s, "(") && tv[tp + 2].type == TOP && !strcmp(tv[tp + 2].s, ")")) {
+    if (tv[tp].type == TW && tp + 2 < tn && tv[tp + 1].type == TOP && !strcmp(tv[tp + 1].s, "(") && tv[tp + 2].type == TOP && !strcmp(tv[tp + 2].s, ")")) {
+        {
             Cmd *n = ncmd(C_FUNC, line); n->name = pc_strdup(tv[tp].s); tp += 3; skipnl(); n->left = parse_cmd(); if (!n->left) return NULL; return n;
         }
     }
