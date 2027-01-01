@@ -508,39 +508,106 @@ static int do_cd(char **v, int n)
     char nb[1200]; if (getcwd(nb, sizeof(nb))) { if (old) var_set("OLDPWD", old, 0); var_set("PWD", nb, 0); }
     free(old); return 0;
 }
+static int test_is_unary2(const char *op)
+{
+    return !strcmp(op, "-n") || !strcmp(op, "-z") || !strcmp(op, "-f") || !strcmp(op, "-d") || !strcmp(op, "-e") || !strcmp(op, "-s") || !strcmp(op, "-L") || !strcmp(op, "-h") || !strcmp(op, "-r") || !strcmp(op, "-w") || !strcmp(op, "-x") || !strcmp(op, "-a");
+}
+static int test_is_binary(const char *op)
+{
+    return !strcmp(op, "=") || !strcmp(op, "==") || !strcmp(op, "!=") || !strcmp(op, "<") || !strcmp(op, ">") || !strcmp(op, "-eq") || !strcmp(op, "-ne") || !strcmp(op, "-lt") || !strcmp(op, "-le") || !strcmp(op, "-gt") || !strcmp(op, "-ge") || !strcmp(op, "-nt") || !strcmp(op, "-ot") || !strcmp(op, "-ef");
+}
+static int test_or_expr(char **t, int *ip, int n, int *err);
+static int test_unary_op(const char *op, const char *x, int *err)
+{
+    struct stat st;
+    if (!strcmp(op, "-n")) return *x != 0;
+    if (!strcmp(op, "-z")) return *x == 0;
+    if (!strcmp(op, "-f")) return stat(x, &st) == 0 && S_ISREG(st.st_mode);
+    if (!strcmp(op, "-d")) return stat(x, &st) == 0 && S_ISDIR(st.st_mode);
+    if (!strcmp(op, "-e") || !strcmp(op, "-a")) return stat(x, &st) == 0;
+    if (!strcmp(op, "-s")) return stat(x, &st) == 0 && st.st_size > 0;
+    if (!strcmp(op, "-L") || !strcmp(op, "-h")) return lstat(x, &st) == 0 && S_ISLNK(st.st_mode);
+    if (!strcmp(op, "-r")) return access(x, R_OK) == 0;
+    if (!strcmp(op, "-w")) return access(x, W_OK) == 0;
+    if (!strcmp(op, "-x")) return access(x, X_OK) == 0;
+    *err = 1; return 0;
+}
+static int test_binary_op(const char *a, const char *op, const char *b, int *err)
+{
+    if (!strcmp(op, "=") || !strcmp(op, "==")) return !strcmp(a, b);
+    if (!strcmp(op, "!=")) return strcmp(a, b) != 0;
+    if (!strcmp(op, "<")) return strcmp(a, b) < 0;
+    if (!strcmp(op, ">")) return strcmp(a, b) > 0;
+    if (!strcmp(op, "-nt") || !strcmp(op, "-ot") || !strcmp(op, "-ef")) {
+        struct stat sa, sb; int ha = stat(a, &sa) == 0, hb = stat(b, &sb) == 0;
+        if (!strcmp(op, "-ef")) return ha && hb && sa.st_dev == sb.st_dev && sa.st_ino == sb.st_ino;
+        if (!strcmp(op, "-nt")) return ha && (!hb || sa.st_mtime > sb.st_mtime);
+        return hb && (!ha || sa.st_mtime < sb.st_mtime);
+    }
+    if (!strcmp(op, "-eq") || !strcmp(op, "-ne") || !strcmp(op, "-lt") || !strcmp(op, "-le") || !strcmp(op, "-gt") || !strcmp(op, "-ge")) {
+        if (!sp_isdigit_num(a) || !sp_isdigit_num(b)) { sp_err(sp_line, "%s: integer expression expected", op); *err = 1; return 0; }
+        long long x = atoll(a), y = atoll(b);
+        if (!strcmp(op, "-eq")) return x == y;
+        if (!strcmp(op, "-ne")) return x != y;
+        if (!strcmp(op, "-lt")) return x < y;
+        if (!strcmp(op, "-le")) return x <= y;
+        if (!strcmp(op, "-gt")) return x > y;
+        return x >= y;
+    }
+    *err = 1; return 0;
+}
+static int test_atom(char **t, int *ip, int n, int *err)
+{
+    int i = *ip;
+    if (i >= n) { *err = 1; return 0; }
+    if (!strcmp(t[i], "(")) {
+        (*ip)++; int v = test_or_expr(t, ip, n, err);
+        if (*err) return 0;
+        if (*ip >= n || strcmp(t[*ip], ")")) { sp_err(sp_line, "test: missing ')'"); *err = 1; return 0; }
+        (*ip)++; return v;
+    }
+    if (i + 2 < n && test_is_binary(t[i + 1])) {
+        int v = test_binary_op(t[i], t[i + 1], t[i + 2], err);
+        *ip += 3; return v;
+    }
+    if (i + 1 < n && test_is_unary2(t[i])) {
+        int v = test_unary_op(t[i], t[i + 1], err);
+        *ip += 2; return v;
+    }
+    *ip += 1;
+    return t[i][0] != '\0';
+}
+static int test_not_expr(char **t, int *ip, int n, int *err)
+{
+    if (*ip < n && !strcmp(t[*ip], "!")) { (*ip)++; return !test_not_expr(t, ip, n, err); }
+    return test_atom(t, ip, n, err);
+}
+static int test_and_expr(char **t, int *ip, int n, int *err)
+{
+    int v = test_not_expr(t, ip, n, err);
+    while (!*err && *ip < n && !strcmp(t[*ip], "-a")) { (*ip)++; int r = test_not_expr(t, ip, n, err); v = v && r; }
+    return v;
+}
+static int test_or_expr(char **t, int *ip, int n, int *err)
+{
+    int v = test_and_expr(t, ip, n, err);
+    while (!*err && *ip < n && !strcmp(t[*ip], "-o")) { (*ip)++; int r = test_and_expr(t, ip, n, err); v = v || r; }
+    return v;
+}
 static int do_test(char **v, int n)
 {
-    /* strip [ ... ] */
-    if (n > 0 && !strcmp(v[0], "[")) { if (n < 2 || strcmp(v[n - 1], "]")) { sp_err(0, "[: missing ']'"); return 2; } n -= 2; v++; }
+    if (n > 0 && !strcmp(v[0], "[")) {
+        if (n < 2 || strcmp(v[n - 1], "]")) { sp_err(sp_line, "[: missing ']'"); return 2; }
+        n -= 2; v++;
+    }
     if (n <= 0) return 1;
-    if (!strcmp(v[0], "!")) return !do_test(v + 1, n - 1);
-    if (n == 3) {
-        if (!strcmp(v[1], "=") || !strcmp(v[1], "==")) return strcmp(v[0], v[2]) != 0;
-        if (!strcmp(v[1], "!=")) return !strcmp(v[0], v[2]);
-        if (!strcmp(v[1], "-eq") || !strcmp(v[1], "-ne") || !strcmp(v[1], "-lt") || !strcmp(v[1], "-le") || !strcmp(v[1], "-gt") || !strcmp(v[1], "-ge")) {
-            if (!sp_isdigit_num(v[0]) || !sp_isdigit_num(v[2])) { sp_err(0, "%s: integer expression expected", v[1]); return 2; }
-            long long a = atoll(v[0]), b = atoll(v[2]);
-            if (!strcmp(v[1], "-eq")) return a != b; if (!strcmp(v[1], "-ne")) return a == b; if (!strcmp(v[1], "-lt")) return a >= b; if (!strcmp(v[1], "-le")) return a > b; if (!strcmp(v[1], "-gt")) return a <= b; return a < b;
-        }
-        if (!strcmp(v[1], "-a")) return (n && *v[0]) && (n && *v[2]);
-        if (!strcmp(v[1], "-o")) return *v[0] || *v[2];
-    }
-    if (n == 2) {
-        const char *op = v[0], *x = v[1]; struct stat st;
-        if (!strcmp(op, "-n")) return *x != 0;
-        if (!strcmp(op, "-z")) return *x == 0;
-        if (!strcmp(op, "-f")) return stat(x, &st) == 0 && S_ISREG(st.st_mode);
-        if (!strcmp(op, "-d")) return stat(x, &st) == 0 && S_ISDIR(st.st_mode);
-        if (!strcmp(op, "-e")) return stat(x, &st) == 0;
-        if (!strcmp(op, "-s")) return stat(x, &st) == 0 && st.st_size > 0;
-        if (!strcmp(op, "-L") || !strcmp(op, "-h")) { return lstat(x, &st) == 0 && S_ISLNK(st.st_mode); }
-        if (!strcmp(op, "-r")) return access(x, R_OK) == 0;
-        if (!strcmp(op, "-w")) return access(x, W_OK) == 0;
-        if (!strcmp(op, "-x")) return access(x, X_OK) == 0;
-    }
-    if (n == 1) return *v[0] != 0;
-    return 1;
+    int ip = 0, err = 0;
+    int truth = test_or_expr(v, &ip, n, &err);
+    if (!err && ip != n) { sp_err(sp_line, "test: too many arguments"); err = 1; }
+    if (err) return 2;
+    return truth ? 0 : 1;
 }
+
 static int test2_expr(char **v, int n)
 {
     if (n == 0) return 1;
@@ -648,7 +715,8 @@ static int builtin(char **v, int n, Cmd *node)
     }
     if (!strcmp(c, "pwd")) { char b[1200]; if (getcwd(b, sizeof(b))) printf("%s\n", b); else return 1; return 0; }
     if (!strcmp(c, "cd")) return do_cd(v, n);
-    if (!strcmp(c, "test") || !strcmp(c, "[")) return do_test(v, n);
+    if (!strcmp(c, "test")) return do_test(v + 1, n - 1);
+    if (!strcmp(c, "[")) return do_test(v, n);
     if (!strcmp(c, "export")) { for (int i = 1; i < n; i++) { char *eq = strchr(v[i], '='); if (eq) { char *nm = strndup(v[i], (size_t)(eq - v[i])); var_set(nm, eq + 1, 1); free(nm); } else { Var *va = vfind(v[i]); var_set(v[i], va ? va->val : "", 1); } } return 0; }
     if (!strcmp(c, "unset")) { int funcs = 0, i = 1; while (i < n && v[i][0] == '-' && v[i][1]) { if (!strcmp(v[i], "-f")) funcs = 1; else if (strcmp(v[i], "-v")) { sp_err(node->line, "unset: unsupported option %s", v[i]); return 2; } i++; } for (; i < n; i++) { if (funcs) { Func **fp = &sh.funcs; while (*fp) { Func *ff = *fp; if (!strcmp(ff->name, v[i])) { *fp = ff->next; free(ff->name); free(ff); } else fp = &ff->next; } } else var_unset(v[i]); } return 0; }
     if (!strcmp(c, "shift")) { int k = n > 1 ? atoi(v[1]) : 1; if (k < 0) k = 0; if (k > sh.nargs) { sp_err(node->line, "shift: shift count out of range"); return 1; } sh.args += k; sh.nargs -= k; return 0; }
