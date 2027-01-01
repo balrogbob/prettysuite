@@ -137,11 +137,11 @@ following third-party and vendored components:
   GUI toolkit, Markdown library or HTML library is linked.
 
 * prettybox/src/*.c implement the multi-call dispatcher, text/field filters,
-  grep/find/xargs/sed/cmp/diff/stat/du/df/gzip/gunzip/zcat/tar/zip/unzip
+  grep/find/xargs/sed/awk/cmp/diff/stat/du/df/gzip/gunzip/zcat/tar/zip/unzip
   applets, sort/join/relational engines, path canonicalizer, expression
   evaluator, base32/base64 codecs, MD5/SHA-1/SHA-256/SHA-512 hashes,
   od/hexdump/xxd formatters, environment/system helpers and file operations in
-  this repository under the Apache License, Version 2.0. grep/find/sed reuse
+  this repository under the Apache License, Version 2.0. grep/find/sed/awk reuse
   searchpretty/src/search.c and search.h, diff reuses diffpretty/src/diff.c
   and diff.h, and the archive applets reuse shrinkpretty/src/archive.c,
   deflate.c and their headers, all original Apache-2.0 code in this

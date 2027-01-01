@@ -102,23 +102,24 @@ work is marked done; everything else is backlog.
   flow/view/mouse/delete sessions, native build/render/window/error checks and
   Linux ELF build are recorded in `dupretty/README.md`. Block-allocation
   reporting, multi-select/trash and cross-app actions remain out of scope.
-- [x] **prettybox (v1 + v2 search/comparison/archive/sed/df)** — BusyBox-style multi-call CLI
+- [x] **prettybox (v1 + v2 search/comparison/archive/sed/awk/df)** — BusyBox-style multi-call CLI
   binary in pure C for scripting and pretty-only installs: argv[0] alias +
   `prettybox MODE` + `--mode/-m` dispatch, `--list`/`--help`/`--version`/
   per-mode help, and all roadmap v1 modes implemented from scratch
   (text/stream filters, field/sort/join/relational tools, test/[, expr, path
   canonicalization, env/system helpers, base32/base64, MD5/SHA-1/SHA-256/
   SHA-512, od/hexdump/xxd, and chmod/chown/mkdir/rm/cp/mv/ln), plus `cat`
-  and the v2 `grep`/`find`/`xargs`, `sed`, `cmp`/`diff`/`stat`/`du`/`df` and
-  `gzip`/`gunzip`/`zcat`/`tar`/`zip`/`unzip` subsets (65 modes total; regex/glob
-  from searchpretty's engine, line diff from diffpretty's engine, archive and
-  DEFLATE/gzip from shrinkpretty's engine). 426 Linux checks plus 57-check
-  grep/find/xargs, 52-check cmp/diff/stat/du, 66-check archive and 66-check
-  sed/df suites (667 total), the same under ASan/UBSan, 165 native Windows
-  console checks plus 25 native search, 27 native v2fs, 53 native archive and
-  39 native sed/df checks (309 native total) pass; strict gcc compile clean;
-  Linux ELF via both build routes. See `prettybox/README.md`; remaining `awk`
-  and alias-installer links stay backlog.
+  and the v2 `grep`/`find`/`xargs`, `sed`, `awk`, `cmp`/`diff`/`stat`/`du`/`df`
+  and `gzip`/`gunzip`/`zcat`/`tar`/`zip`/`unzip` subsets (66 modes total;
+  regex/glob from searchpretty's engine, line diff from diffpretty's engine,
+  archive and DEFLATE/gzip from shrinkpretty's engine). 426 Linux checks plus
+  57-check grep/find/xargs, 52-check cmp/diff/stat/du, 66-check archive,
+  66-check sed/df and 73-check awk suites (740 total), the same under
+  ASan/UBSan, 165 native Windows console checks plus 25 native search,
+  27 native v2fs, 53 native archive, 39 native sed/df and 48 native awk checks
+  (357 native total) pass; strict gcc compile clean; Linux ELF via both build
+  routes. See `prettybox/README.md`; extended awk/other v2 options and
+  alias-installer links stay backlog.
 - [x] **tablepretty (table mode + spreadsheet face + `.xlsx`)** — table
   viewer/transformer and spreadsheet workbook with OOXML import/export; both
   faces and `.xlsx` shipped and verified (see *Recently shipped applications*
@@ -199,8 +200,9 @@ work is marked done; everything else is backlog.
   commands now pass `--target=x86_64-linux-gnu` explicitly. editpretty's
   Compile button builds Windows `.exe`s. Verification on the rebuilt binaries:
   all 22 native and ELF executables report version 1.0; 14 native CLI suites
-  pass with 0 failures; prettybox passes 667 Linux checks
-  (178+135+113+57+52+66+66) plus 309 native checks (165+25+27+53+39). AndoC self-host check: the Windows compiler built
+  pass with 0 failures; prettybox passes 740 Linux checks
+  (178+135+113+57+52+66+66+73) plus 357 native checks
+  (165+25+27+53+39+48). AndoC self-host check: the Windows compiler built
   itself byte-identically (SHA-256 `b6454e92072cd68ce9fb879260d78838419cdfbe06b88725bcc0af886816a35a`).
 
 ## Settled architecture decisions
@@ -498,11 +500,11 @@ prettysuite style. Implemented and verified; see
   multi-select/batch actions, trash/undo, search/filter and cross-app
   "open in" actions remain backlog/out of scope.
 
-### prettybox (v1 + v2 search/comparison/archive/sed/df subsets shipped)
+### prettybox (v1 + v2 search/comparison/archive/sed/awk/df subsets shipped)
 
 A BusyBox-style multi-call CLI executable in pure C for scripting and
 pretty-only installs: one native Windows console binary (BP only, no BX/GUI)
-or Linux ELF, with 65 applet modes and alias dispatch. Implemented and
+or Linux ELF, with 66 applet modes and alias dispatch. Implemented and
 verified; see [`prettybox/README.md`](prettybox/README.md).
 
 - [x] Dispatch: `prettybox MODE`, `--mode/-m MODE`, `argv[0]` aliases (`wc`,
@@ -554,26 +556,47 @@ verified; see [`prettybox/README.md`](prettybox/README.md).
   point by st_dev walking, Linux `/proc/self/mounts` device lookup, `-h/-k/-P`,
   multiple paths, current path default; no all-filesystem enumeration/-T/-i).
   Added `pb_sed.c` and `pb_df.c`; sed links the existing searchpretty engine.
+- [x] v2 pattern-scanning language subset: `awk` implemented from scratch in
+  `pb_awk.c` with a hand-written lexer, recursive-descent parser, AST
+  interpreter and value/array/field runtime. Supports `BEGIN`/`END` and
+  pattern/action rules (regex, expression, inclusive ranges, action-only and
+  default print), `$0/$n` fields with assignment rebuilding `$0`/`NF`,
+  scalar/associative-array variables, `in`/`for (k in a)`/`delete a[k]`,
+  `NR`/`FNR`/`NF`/`FS`/`OFS`/`ORS`/`RS`/`FILENAME`, arithmetic/string/regex
+  expressions and comparison/logical/concat/ternary operators, assignments and
+  `++/--`, `print`/`printf`/`sprintf`, `if`/`else`, `while`, `for(;;)`,
+  `break`/`continue`/`next`/`exit` with END/status semantics, and builtins
+  `length/substr/index/split/sub/gsub/match/toupper/tolower/int/sqrt/exp/log/
+  sin/cos/atan2/fabs/floor/ceil/rand/srand`. `-F`, repeatable `-v`, `-f`
+  program files and multiple inputs supported; regex matching reuses
+  searchpretty's engine (prettybox now compiles 18 own sources + 5 shared
+  sources = 23). Documented subset limits: no user-defined functions,
+  `getline`, output redirection/pipes/`system()`, whole-array `delete arr`,
+  multidimensional subscripts, `ARGV`/`ARGC`/`ENVIRON`, multi-character `RS`
+  or `-e` program chunks.
 - [x] Tests: 426 checks against the system coreutils implementation (uutils
   0.10.0, GNU-compatible CLI), util-linux xxd/hexdump and Python hashlib/
   codecs; same 426 under ASan/UBSan; 57-check grep/find/xargs suite compared
   with GNU grep/find/xargs, 52-check cmp/diff/stat/du suite compared with
   GNU cmp/diff/stat/du, 66-check archive suite using Python gzip/tarfile/
-  zipfile plus GNU tar interoperability and unsafe-path tests, and 66-check
+  zipfile plus GNU tar interoperability and unsafe-path tests, 66-check
   sed/df suite (58 GNU sed exact-output/exit comparisons including in-place
-  editing + 8 GNU df numeric/shape checks); all 667 checks pass under gcc and
-  ASan/UBSan; 165 native Windows console checks (including stdin parity with
-  the Linux build, aliases, `F:` path drive canonicalization, hashes/check
-  mode, dumps, file ops and system tools) plus 25 native grep/find/xargs,
-  27 native cmp/diff/stat/du, 53 native archive and 39 native sed/df checks
-  (309 native total, Python stdlib cross-checks, unicode/binary data and
-  unsafe-path tests); strict gcc compile for prettybox sources; Linux ELF via
-  `build.ps1 -Target linux` and `build.sh`; no GPL/third-party utility
+  editing + 8 GNU df numeric/shape checks), and 73-check awk suite compared
+  with GNU awk 5.3.2 (rules/fields/arrays/expressions/functions/printf/multi-
+  file/exit/errors); all 740 checks pass under gcc and ASan/UBSan; 165 native
+  Windows console checks (including stdin parity with the Linux build,
+  aliases, `F:` path drive canonicalization, hashes/check mode, dumps, file
+  ops and system tools) plus 25 native grep/find/xargs, 27 native
+  cmp/diff/stat/du, 53 native archive, 39 native sed/df and 48 native awk
+  checks (357 native total, Python stdlib cross-checks, unicode/binary data
+  and unsafe-path tests); strict gcc compile for prettybox sources; Linux ELF
+  via `build.ps1 -Target linux` and `build.sh`; no GPL/third-party utility
   dependency (only shared prettycore pc.c, searchpretty search.c, diffpretty
   diff.c, shrinkpretty archive.c/deflate.c + libc/libm + BP). Native
-  `prettybox.exe` is 816,128 bytes; Linux ELF 565,616 bytes.
-- [ ] v2 modes still backlog: `awk` (practical subset first); prefer sharing
-  domain engines. Also `find -exec/-delete`, `xargs -L/-P/-d`, recursive
+  `prettybox.exe` is 905,728 bytes; Linux ELF 664,144 bytes.
+- [ ] Further v2 backlog (all principal modes are now present): extended
+  `awk` (user functions, getline, redirection/pipes/system, multidimensional
+  subscripts, ARGV/ENVIRON), `find -exec/-delete`, `xargs -L/-P/-d`, recursive
   `diff -r`, `stat -f`, grep context/binary-file options, extended `sed`
   commands/backrefs/options, extended `df` modes (`-a/-T/-i/-l/--output`), and
   extended archive options (tar append/update/delete or bzip2/xz, encrypted
@@ -1318,15 +1341,15 @@ roadmap scope.
   `cut`, `tr`, `sort`, `uniq`, `paste`, `join`, `comm`, `base64`, `base32`,
   `md5sum`, `sha1sum`, `sha256sum`, `sha512sum`, `od`, `hexdump`/`xxd`-style
   output, and `chmod`/`chown`/`mkdir`/`rm`/`cp`/`mv`/`ln` for scripting.
-- [x] v2 search, comparison/disk, stream-editor and archive subsets for
+- [x] v2 search, comparison/disk, stream-editor, awk and archive subsets for
   scripting-heavy filters: `grep`, `find`, `xargs`, `cmp`, `diff`, `stat`,
-  `du`, `df`, `sed`, `gzip`/`gunzip`/`zcat`, `tar`, `zip`, `unzip` shipped with
-  practical options and tests (see *Recently shipped applications* and
-  `prettybox/README.md`).
-- [ ] Remaining v2 modes for scripting-heavy filters: `awk` (practical
-  subset); prefer sharing domain engines over reimplementing. Extended `sed`
-  commands/backreferences/options, extended `df` options, extended archive
-  options and safe extraction edge cases remain backlog (see prettybox README
+  `du`, `df`, `sed`, `awk`, `gzip`/`gunzip`/`zcat`, `tar`, `zip`, `unzip`
+  shipped with practical options and tests (see *Recently shipped applications*
+  and `prettybox/README.md`).
+- [ ] Extended v2 options remain backlog: extended `awk` (user functions,
+  getline, redirection/pipes/system, multidimensional subscripts), extended
+  `sed` commands/backreferences/options, extended `df` options, extended
+  archive options and safe extraction edge cases (see prettybox README
   limits).
 - [ ] Installer can create alias symlinks in a private Pretty Suite `PATH` and
   optionally wrapper names, so a pretty-only environment can use either

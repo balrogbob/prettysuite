@@ -12,6 +12,7 @@
 
 static const PbApplet table[] = {
     { "[", pb_test, "[ EXPRESSION ]", "Evaluate a conditional expression (alias of test; closing ] required)" },
+    { "awk", pb_awk, "awk [-F FS] [-v var=val] [-f PROGFILE] PROGRAM [FILE...]", "Pattern scanning and processing language (practical subset)" },
     { "base32", pb_base32, "base32 [-di] [-w COLS] [FILE]", "Encode or decode RFC 4648 base32 data" },
     { "base64", pb_base64, "base64 [-di] [-w COLS] [FILE]", "Encode or decode base64 data" },
     { "basename", pb_basename, "basename [-az] [-s SUFFIX] NAME...", "Strip directory (and optional suffix) from names" },
