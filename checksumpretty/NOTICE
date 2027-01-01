@@ -15,6 +15,6 @@ Version 2.0. No OpenSSL, coreutils, hashing or GUI-toolkit library is linked.
 
 checksumpretty is compiled with AndoC (https://github.com/balrogbob/andoc).
 AndoC is Copyright 2026 Joshua Richards (GitHub: balrogbob) and is distributed
-under the AndoC License, version 1.0 (see prettysuite's vendor/andoc/LICENSE).
+under the AndoC License, version 1.1 (see prettysuite's vendor/andoc/LICENSE).
 That source-available license is not the Apache License and does not relicense
 checksumpretty's own sources.

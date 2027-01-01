@@ -89,7 +89,8 @@ Get-FileHash * -Algorithm SHA256         # PowerShell (compare with SHA256SUMS)
   update check or background network code in the suite.
 - **Licensing/attribution audit:** apps and generated icons/scripts/docs are
   Apache-2.0 (root `LICENSE`), with each app's `LICENSE`/`NOTICE` included in
-  packages; the root `NOTICE` records the vendored AndoC (AndoC License 1.0),
+  packages; the root `NOTICE` records the vendored AndoC (AndoC License 1.1;
+  BP/BX separately Apache-2.0, see `vendor/andoc/LICENSE-APACHE`),
   the public-domain/MIT `stb` headers in `shared/prettyui/third_party/`, and
   original in-repository engines reused by prettybox (searchpretty regex/glob,
   diffpretty line diff, shrinkpretty archive/DEFLATE). No GPL utilities,

@@ -205,6 +205,17 @@ work is marked done; everything else is backlog.
   (178+135+113+57+52+66+66+73+53) plus 388 native checks
   (165+25+27+53+39+48+31). AndoC self-host check: the Windows compiler built
   itself byte-identically (SHA-256 `b6454e92072cd68ce9fb879260d78838419cdfbe06b88725bcc0af886816a35a`).
+- [x] **AndoC pull + license refresh** — `vendor/andoc/` upstream checkout
+  fast-forwarded from `fefe362574531b808a81abfd31a05ea9e211bfc1` to
+  `58939c81ed93b0ed00245cafb8c6a505f519dd6f` (2027-01-01): syncs AndoC
+  License 1.1 (`LICENSE`), the new Apache-2.0 `LICENSE-APACHE` for BP/BX,
+  upstream README, SPDX headers on the POSIX headers and the updated C++
+  headers (`shared_ptr.h`, `string`) into prettysuite's redistributable
+  `vendor/andoc/include/`. Root `LICENSE`/`NOTICE`/`README.md`, `docs/RELEASE.md`,
+  app `LICENSE`/`NOTICE`/README license notes updated to AndoC License 1.1
+  with BP/BX's separate Apache-2.0 terms. The tracked `andoc.exe` binary and
+  runtime libraries remain the earlier self-hosted `fefe362` build (binary SHA
+  unchanged; no compiler rebuild in this pull).
 
 ## Settled architecture decisions
 

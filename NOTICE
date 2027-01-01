@@ -166,16 +166,23 @@ following third-party and vendored components:
   (Balrog POSIX) and BX (Balrog X). The vendor/andoc directory is also a
   checkout of upstream AndoC's Git repository; prettysuite tracks only the
   compiler binary, the required redistributable headers/runtime libraries and
-  upstream README/LICENSE. AndoC is Copyright 2026 Joshua Richards (GitHub:
-  balrogbob) and is distributed under the AndoC License, version 1.0 (included
-  at vendor/andoc/LICENSE). That is a source-available license, not an OSI
-  open-source license; it restricts distribution of modified versions and
-  permits redistribution of unmodified compiled binaries, runtime components
-  and headers with the LICENSE file. The AndoC License requires compiled
-  output to carry the credit "Compiled with AndoC". Prettysuite is compiled
-  with AndoC. Prettysuite's own code remains under the Apache License, Version
-  2.0, and is not relicensed by AndoC's license. See vendor/andoc/README.md
-  for upstream build and usage documentation.
+  upstream README/LICENSE/LICENSE-APACHE. The upstream checkout and
+  redistributable headers/README/license files were fast-forwarded to commit
+  58939c81ed93b0ed00245cafb8c6a505f519dd6f on 2027-01-01; the tracked
+  compiler binary and runtime archives remain the self-hosted build from
+  fefe362574531b808a81abfd31a05ea9e211bfc1. AndoC is Copyright 2026 Joshua
+  Richards (GitHub: balrogbob) and is distributed under the AndoC License,
+  version 1.1 (included at vendor/andoc/LICENSE). That is a source-available
+  license, not an OSI open-source license; it restricts distribution of
+  modified versions and permits redistribution of unmodified compiled binaries,
+  runtime components and headers with the LICENSE file. BP and BX (including
+  their headers and runtime components) are separately distributed under the
+  Apache License, Version 2.0 (included at vendor/andoc/LICENSE-APACHE), so
+  they may be modified and distributed; compiled output still carries the
+  AndoC credit "Compiled with AndoC". Prettysuite is compiled with AndoC.
+  Prettysuite's own code remains under the Apache License, Version 2.0, and is
+  not relicensed by AndoC's license. See vendor/andoc/README.md for upstream
+  build and usage documentation.
 
 Fonts loaded at runtime come from the Ubuntu and DejaVu system packages on
 Linux, or from the Windows system Fonts folder on native Windows. No font
