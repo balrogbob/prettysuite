@@ -2635,7 +2635,7 @@ static int builtin(char **v, int n, Cmd *node)
     if (!strcmp(c, ":") || !strcmp(c, "true")) return 0;
     if (!strcmp(c, "false")) return 1;
     if (!strcmp(c, "echo")) {
-        int nl = 1, esc = 0, i = 1;
+        int nl = 1, esc = (sp_shopt_opts & (1ULL << 12)) != 0, i = 1;
         while (i < n && v[i][0] == '-' && v[i][1]) {
             int ok = 1; for (char *q = v[i] + 1; *q; q++) if (*q != 'n' && *q != 'e' && *q != 'E') ok = 0;
             if (!ok) break;
