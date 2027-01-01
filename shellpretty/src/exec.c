@@ -947,10 +947,15 @@ static int apply_redirs(Redir *r)
         if (r->ready) { free(t); t = dupstr(r->ready); }
 #endif
         if (!t) return -1;
+        if (r->kind == 15 || r->kind == 16) {
+            if (!strcmp(t, "-")) { free(t); close(r->fd); continue; }
+            int dfd = atoi(t); int valid = *t != 0; for (const char *dq = t; *dq; dq++) if (!isdigit((unsigned char)*dq)) { valid = 0; break; }
+            free(t); if (!valid || dup2(dfd, r->fd) < 0) return -1; continue;
+        }
         int isnull = !strcmp(t, "/dev/null");
-        if (r->kind == 1) { if (isnull) { int p[2]; if (pipe(p) != 0) { free(t); return -1; } close(p[1]); fd = p[0]; } else fd = open(t, O_RDONLY); }
-        else if (r->kind == 2 || r->kind == 4) { if (isnull) fd = null_write_fd(); else fd = open(t, O_WRONLY | O_CREAT | O_TRUNC, 0666); }
-        else if (r->kind == 3 || r->kind == 5) {
+        if (r->kind == 1 || r->kind == 14) { if (isnull) { int p[2]; if (pipe(p) != 0) { free(t); return -1; } close(p[1]); fd = p[0]; } else fd = open(t, O_RDONLY); }
+        else if (r->kind == 2 || r->kind == 4 || r->kind == 12) { if (isnull) fd = null_write_fd(); else fd = open(t, O_WRONLY | O_CREAT | O_TRUNC, 0666); }
+        else if (r->kind == 3 || r->kind == 5 || r->kind == 13) {
             if (isnull) fd = null_write_fd();
             else {
 #ifdef __ANDOC_WINDOWS__
@@ -968,7 +973,8 @@ static int apply_redirs(Redir *r)
         }
         free(t);
         if (fd < 0) return -1;
-        dup2(fd, r->fd); if (fd > 2) close(fd);
+        if (dup2(fd, r->fd) < 0) { if (fd > 2 && fd != r->fd) close(fd); return -1; }
+        if (fd > 2 && fd != r->fd) close(fd);
     }
     return 0;
 }
