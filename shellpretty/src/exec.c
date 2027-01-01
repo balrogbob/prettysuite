@@ -1177,7 +1177,21 @@ static int eval_simple(Cmd *c)
     if (nw_exp == 1 && words[0] && words[0][0] == '\0' && c->nw > first_cmd && !strncmp(c->words[first_cmd].raw, "$(", 2)) {
         free(words[0]); free(words); words = NULL; nw_exp = 0;
     }
-    if (nw_exp == 0) { int sr = sp_last_subst_status; free(words); if (sr >= 0) { sh.status = sr; return sr; } return 0; }
+    if (nw_exp == 0) {
+        int sr = sp_last_subst_status; free(words); words = NULL;
+        if (c->redirs) {
+            fflush(stdout); fflush(stderr); int rsave[3];
+            for (int k = 0; k < 3; k++) rsave[k] = dup(k);
+            if (apply_redirs(c->redirs) != 0) {
+                sp_err(c->line, "redirection failed: %s", strerror(errno));
+                for (int k = 0; k < 3; k++) if (rsave[k] >= 0) { dup2(rsave[k], k); close(rsave[k]); }
+                return 1;
+            }
+            fflush(stdout); fflush(stderr);
+            for (int k = 0; k < 3; k++) if (rsave[k] >= 0) { dup2(rsave[k], k); close(rsave[k]); }
+        }
+        if (sr >= 0) { sh.status = sr; return sr; } return 0;
+    }
     argv0 = words[0];
     int skip_func = 0;
     if (!strcmp(argv0, "command") && nw_exp >= 2) {
@@ -1466,20 +1480,27 @@ static int native_spawn_pipeline(Cmd *c, int *handled)
             ss[i].pnames[ss[i].npref] = nm; ss[i].pvals[ss[i].npref] = val; ss[i].npref++;
             first_cmd++;
         }
-        if (first_cmd >= stages[i]->nw) { sp_pipe_free(ss, i + 1); return -1; }
-        int n = 0; char **av = NULL;
-        n = expand_words(stages[i]->words + first_cmd, stages[i]->nw - first_cmd, &av);
-        if (sh.exit_req) {
-            if (av) { for (int k = 0; k < n; k++) free(av[k]); free(av); }
-            sp_pipe_free(ss, i + 1); *handled = 1; return sh.exit_code;
+        if (first_cmd >= stages[i]->nw) {
+            char *aexe = sp_self_exe();
+            if (!aexe) { sp_pipe_free(ss, i + 1); return -1; }
+            ss[i].argv = (char **)calloc(4, sizeof(char *));
+            ss[i].argv[0] = aexe; ss[i].argv[1] = dupstr("-c"); ss[i].argv[2] = dupstr(":"); ss[i].argv[3] = NULL;
+            ss[i].nstrings = 3; ss[i].path = dupstr(aexe);
+        } else {
+            int n = 0; char **av = NULL;
+            n = expand_words(stages[i]->words + first_cmd, stages[i]->nw - first_cmd, &av);
+            if (sh.exit_req) {
+                if (av) { for (int k = 0; k < n; k++) free(av[k]); free(av); }
+                sp_pipe_free(ss, i + 1); *handled = 1; return sh.exit_code;
+            }
+            if (n <= 0 || !av || !av[0]) {
+                if (av) { for (int k = 0; k < n; k++) free(av[k]); free(av); }
+                sp_pipe_free(ss, i + 1); return -1;
+            }
+            ss[i].argv = (char **)calloc((size_t)n + 1, sizeof(char *));
+            for (int k = 0; k < n; k++) ss[i].argv[k] = av[k];
+            free(av); ss[i].nstrings = n;
         }
-        if (n <= 0 || !av || !av[0]) {
-            if (av) { for (int k = 0; k < n; k++) free(av[k]); free(av); }
-            sp_pipe_free(ss, i + 1); return -1;
-        }
-        ss[i].argv = (char **)calloc((size_t)n + 1, sizeof(char *));
-        for (int k = 0; k < n; k++) ss[i].argv[k] = av[k];
-        free(av); ss[i].nstrings = n;
         int ri = 0;
         for (Redir *r = stages[i]->redirs; r; r = r->next) {
             SpawnRedir *rd = &ss[i].redirs[ri++];

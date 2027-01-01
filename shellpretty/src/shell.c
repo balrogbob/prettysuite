@@ -334,6 +334,15 @@ static Cmd *parse_cmd(void)
         }
         if (!wd("]]")) { seterr("missing ']]'", line); return NULL; } tp++; trailing_redirs(n); return n;
     }
+    if (wd("function")) {
+        tp++;
+        if (tp >= tn || tv[tp].type != TW) { seterr("function: expected function name", line); return NULL; }
+        Cmd *n = ncmd(C_FUNC, line); n->name = pc_strdup(tv[tp].s); tp++;
+        skipnl();
+        if (opp("(")) { tp++; skipnl(); if (!opp(")")) { seterr("function: expected ')'", line); return NULL; } tp++; skipnl(); }
+        if (!opp("{")) { seterr("function: expected '{'", line); return NULL; }
+        n->left = parse_cmd(); if (!n->left) return NULL; return n;
+    }
     if (tv[tp].type == TW && tp + 2 < tn && tv[tp + 1].type == TOP && !strcmp(tv[tp + 1].s, "(") && tv[tp + 2].type == TOP && !strcmp(tv[tp + 2].s, ")")) {
         {
             Cmd *n = ncmd(C_FUNC, line); n->name = pc_strdup(tv[tp].s); tp += 3; skipnl(); n->left = parse_cmd(); if (!n->left) return NULL; return n;
