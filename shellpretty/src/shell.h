@@ -30,7 +30,7 @@ typedef struct Shell {
     Var *vars; Func *funcs;
     char *arg0; char **args; int nargs;
     int status, exit_req, exit_code;
-    int opt_e, opt_u, opt_x, opt_f, pipefail;
+    int opt_a, opt_e, opt_u, opt_x, opt_f, pipefail;
     int no_errexit;
     char *trap_exit;
     char *trap_err;

@@ -83,6 +83,7 @@ static time_t sp_seconds_start = 0; static long long sp_seconds_base = 0;
 static char *sp_dyn_shellopts(void)
 {
     PcBuf b; memset(&b, 0, sizeof(b)); pc_buf_init(&b);
+    if (sh.opt_a) pc_buf_append(&b, "allexport:", 10);
     pc_buf_append(&b, "braceexpand:", 12);
     if (sh.opt_e) pc_buf_append(&b, "errexit:", 8);
     pc_buf_append(&b, "hashall:interactive-comments", 28);
@@ -146,6 +147,7 @@ void var_set(const char *n, const char *val, int exported)
     if (!strcmp(n, "UID") || !strcmp(n, "EUID") || !strcmp(n, "GID") || !strcmp(n, "EGID") || !strcmp(n, "PPID") || !strcmp(n, "BASHPID")) { sp_err(0, "%s: readonly variable", n); sh.exit_req = 1; sh.exit_code = 1; return; }
     if (sp_is_ref(n)) { n = sp_ref_resolve(n); }
     if (sp_is_readonly(n)) { sp_err(0, "%s: readonly variable", n); sh.exit_req = 1; sh.exit_code = 1; return; }
+    if (sh.opt_a) exported = 1;
     char numbuf[32];
     if (sp_is_integer(n) && !sp_in_int_assign) {
         sp_in_int_assign++;
@@ -1995,7 +1997,7 @@ static int sp_do_decl(Cmd *node, char **v, int n, int readonly_mode)
     const char *kw = readonly_mode ? "readonly" : ((!strcmp(v[0], "typeset")) ? "typeset" : "declare");
     const char *outkw = readonly_mode ? "declare" : kw;
     int pf = 0, xf = 0, rf = readonly_mode, iflag = 0, i = 1;
-    int unmark_int = 0, unexp = 0, uf = 0, lf = 0, unmark_upper = 0, unmark_lower = 0, nf = 0, unmark_ref = 0;
+    int unmark_int = 0, unexp = 0, uf = 0, lf = 0, unmark_upper = 0, unmark_lower = 0, nf = 0, unmark_ref = 0, Fflag = 0;
     if (!readonly_mode) {
         while (i < n && (v[i][0] == '-' || v[i][0] == '+') && v[i][1]) {
             if (!strcmp(v[i], "--")) { i++; break; }
@@ -2008,12 +2010,22 @@ static int sp_do_decl(Cmd *node, char **v, int n, int readonly_mode)
                 else if (*q == 'l') { if (sign == '-') { lf = 1; unmark_lower = 0; } else { unmark_lower = 1; lf = 0; } }
                 else if (*q == 'n') { if (sign == '-') { nf = 1; unmark_ref = 0; } else { unmark_ref = 1; nf = 0; } }
                 else if (*q == 'g') { }
+                else if (*q == 'F' && sign == '-') { Fflag = 1; }
                 else { sp_err(node->line, "%s: %c%c: invalid option", kw, sign, *q); return 2; }
             }
             i++;
         }
     } else if (i < n && !strcmp(v[i], "-p")) { pf = 1; i++; }
     if (uf && lf) { uf = 0; lf = 0; }
+    if (Fflag) {
+        if (i >= n) {
+            const char *fnames[256]; int fn = 0; for (Func *f = sh.funcs; f && fn < 256; f = f->next) fnames[fn++] = f->name;
+            qsort(fnames, (size_t)fn, sizeof(fnames[0]), sp_alias_cmp);
+            for (int k = 0; k < fn; k++) printf("declare -f %s\n", fnames[k]);
+            return 0;
+        }
+        int frc = 0; for (; i < n; i++) { if (sp_find_func(v[i])) printf("%s\n", v[i]); else frc = 1; } return frc;
+    }
     if (i >= n) {
         if (pf || readonly_mode) { sp_list_decl(outkw, readonly_mode, (pf && xf) ? 1 : 0); return 0; }
         sp_list_decl(outkw, 0, xf ? 1 : 0); return 0;
@@ -2395,7 +2407,7 @@ static int builtin(char **v, int n, Cmd *node)
     if (!strcmp(c, "set")) {
         int sawdd = 0; int i = 1; while (i < n) { const char *o = v[i]; if (o[0] != '-' && o[0] != '+') break; int on = o[0] == '-'; if (!strcmp(o, "--")) { i++; sawdd = 1; break; }
             for (const char *q = o + 1; *q; q++) {
-                if (*q == 'e') sh.opt_e = on; else if (*q == 'u') sh.opt_u = on; else if (*q == 'x') sh.opt_x = on; else if (*q == 'f') sh.opt_f = on; else if (*q == 'o') {
+                if (*q == 'e') sh.opt_e = on; else if (*q == 'u') sh.opt_u = on; else if (*q == 'x') sh.opt_x = on; else if (*q == 'f') sh.opt_f = on; else if (*q == 'a') sh.opt_a = on; else if (*q == 'o') {
                     const char *name = NULL;
                     if (q[1]) name = q + 1; else if (i + 1 < n) name = v[++i];
                     if (!name) {
@@ -2403,12 +2415,12 @@ static int builtin(char **v, int n, Cmd *node)
                         static const int odef[] = { 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 };
                         for (int oi = 0; onames[oi]; oi++) {
                             int oval;
-                            if (!strcmp(onames[oi], "errexit")) oval = sh.opt_e; else if (!strcmp(onames[oi], "nounset")) oval = sh.opt_u; else if (!strcmp(onames[oi], "xtrace")) oval = sh.opt_x; else if (!strcmp(onames[oi], "noglob")) oval = sh.opt_f; else if (!strcmp(onames[oi], "pipefail")) oval = sh.pipefail; else oval = odef[oi];
+                            if (!strcmp(onames[oi], "allexport")) oval = sh.opt_a; else if (!strcmp(onames[oi], "errexit")) oval = sh.opt_e; else if (!strcmp(onames[oi], "nounset")) oval = sh.opt_u; else if (!strcmp(onames[oi], "xtrace")) oval = sh.opt_x; else if (!strcmp(onames[oi], "noglob")) oval = sh.opt_f; else if (!strcmp(onames[oi], "pipefail")) oval = sh.pipefail; else oval = odef[oi];
                             if (on) printf("%-15s\t%s\n", onames[oi], oval ? "on" : "off"); else printf("set %co %s\n", oval ? '-' : '+', onames[oi]);
                         }
                         q += strlen(q) - 1; continue;
                     }
-                    if (!strcmp(name, "pipefail")) sh.pipefail = on; else if (!strcmp(name, "errexit")) sh.opt_e = on; else if (!strcmp(name, "nounset")) sh.opt_u = on; else if (!strcmp(name, "xtrace")) sh.opt_x = on; else if (!strcmp(name, "noglob")) sh.opt_f = on; else { sp_err(node->line, "set: unsupported option %s", name); return 2; }
+                    if (!strcmp(name, "pipefail")) sh.pipefail = on; else if (!strcmp(name, "allexport")) sh.opt_a = on; else if (!strcmp(name, "errexit")) sh.opt_e = on; else if (!strcmp(name, "nounset")) sh.opt_u = on; else if (!strcmp(name, "xtrace")) sh.opt_x = on; else if (!strcmp(name, "noglob")) sh.opt_f = on; else { sp_err(node->line, "set: unsupported option %s", name); return 2; }
                     q += strlen(q) - 1;
                 }
                 else { sp_err(node->line, "set: unsupported option -%c", *q); return 2; }
