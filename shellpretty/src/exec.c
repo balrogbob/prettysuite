@@ -160,7 +160,27 @@ static long long ar_prim(Ar *a)
     if (*a->p == '!') { a->p++; return !ar_prim(a); }
     if (*a->p == '~') { a->p++; return ~ar_prim(a); }
     if (*a->p == '$') { a->p++; const char *s = a->p; while (isalnum((unsigned char)*a->p) || *a->p == '_') a->p++; char nm[128]; size_t n = (size_t)(a->p - s); if (n >= sizeof(nm)) n = sizeof(nm) - 1; memcpy(nm, s, n); nm[n] = 0; char *v = var_get(nm); return v ? atoll(v) : 0; }
-    if (isdigit((unsigned char)*a->p)) { char *e; long long v = strtoll(a->p, &e, 0); a->p = e; return v; }
+    if (isdigit((unsigned char)*a->p)) {
+        const char *q = a->p; unsigned long long base = 0; int nd = 0;
+        while (isdigit((unsigned char)*q)) { base = base * 10 + (unsigned long long)(*q - '0'); q++; nd++; }
+        if (*q == '#' && nd >= 1) {
+            q++;
+            if (base < 2 || base > 64) { a->bad = 1; a->p = q; return 0; }
+            unsigned long long v = 0; int n = 0;
+            while (*q) {
+                int d = -1; unsigned char ch = (unsigned char)*q;
+                if (ch >= '0' && ch <= '9') d = ch - '0';
+                else if (ch >= 'a' && ch <= 'z') d = 10 + ch - 'a';
+                else if (ch >= 'A' && ch <= 'Z') d = 36 + ch - 'A';
+                else if (ch == '@') d = 62; else if (ch == '_') d = 63;
+                if (d < 0 || (unsigned long long)d >= base) break;
+                v = v * base + (unsigned long long)d; q++; n++;
+            }
+            if (n == 0) { a->bad = 1; a->p = q; return 0; }
+            a->p = (char *)q; return (long long)v;
+        }
+        char *e; long long v = strtoll(a->p, &e, 0); a->p = e; return v;
+    }
     if (isalpha((unsigned char)*a->p) || *a->p == '_') { const char *s = a->p; while (isalnum((unsigned char)*a->p) || *a->p == '_') a->p++; char nm[128]; size_t n = (size_t)(a->p - s); if (n >= sizeof(nm)) n = sizeof(nm) - 1; memcpy(nm, s, n); nm[n] = 0; char *v = var_get(nm); long long val = v ? atoll(v) : 0; if ((a->p[0] == '+' || a->p[0] == '-') && a->p[1] == a->p[0]) { char op = a->p[0]; ar_store(a, nm, val + (op == '+' ? 1 : -1)); a->p += 2; return val; } return val; }
     a->bad = 1; return 0;
 }
@@ -344,6 +364,7 @@ static void unesc_copy(const char *s, char *d, size_t cap)
 static void append_piece(PcBuf *cur, int *has, const char *piece, int split, SV *out)
 {
     if (!split) { pc_buf_append(cur, piece, strlen(piece)); *has = 1; return; }
+    if (!*piece) return;
     { int hasws = 0; for (const char *q = piece; *q; q++) if (isspace((unsigned char)*q)) hasws = 1; if (!hasws) { pc_buf_append(cur, piece, strlen(piece)); *has = 1; return; } }
     const char *p = piece; int any = 0;
     while (*p) {
@@ -509,7 +530,18 @@ int expand_words(Word *w, int nw, char ***outv)
     fin.v[fin.n] = NULL;
     *outv = fin.v; return fin.n;
 }
-char *expand_one(const char *raw) { SV s; memset(&s, 0, sizeof(s)); int saved_ns = sp_no_split; sp_no_split = 1; expand_add(raw, &s, 0); sp_no_split = saved_ns; PcBuf b; memset(&b, 0, sizeof(b)); pc_buf_init(&b); for (int i = 0; i < s.n; i++) pc_buf_append(&b, s.v[i], strlen(s.v[i])); size_t n = b.len; char *r = pc_buf_take(&b, &n); svfree(&s); return r ? r : dupstr(""); }
+static char *expand_one_mode(const char *raw, int keep_pattern)
+{
+    SV s; memset(&s, 0, sizeof(s)); int saved_ns = sp_no_split; sp_no_split = 1; expand_add(raw, &s, 0); sp_no_split = saved_ns;
+    PcBuf b; memset(&b, 0, sizeof(b)); pc_buf_init(&b);
+    for (int i = 0; i < s.n; i++) {
+        if (keep_pattern) { pc_buf_append(&b, s.v[i], strlen(s.v[i])); continue; }
+        const char *q = s.v[i];
+        while (*q) { if (*q == '\\' && q[1] && (q[1] == '\\' || q[1] == '*' || q[1] == '?' || q[1] == '[')) q++; pc_buf_appendc(&b, *q++); }
+    }
+    size_t n = b.len; char *r = pc_buf_take(&b, &n); svfree(&s); return r ? r : dupstr("");
+}
+char *expand_one(const char *raw) { return expand_one_mode(raw, 0); }
 static char *expand_heredoc(const char *raw) { SV s; memset(&s, 0, sizeof(s)); expand_add(raw, &s, 1); PcBuf b; memset(&b, 0, sizeof(b)); pc_buf_init(&b); for (int i = 0; i < s.n; i++) pc_buf_append(&b, s.v[i], strlen(s.v[i])); size_t n = b.len; char *r = pc_buf_take(&b, &n); svfree(&s); return r ? r : dupstr(""); }
 
 #ifdef __ANDOC_WINDOWS__
@@ -917,7 +949,7 @@ static int builtin(char **v, int n, Cmd *node)
     if (!strcmp(c, "cd")) return do_cd(v, n);
     if (!strcmp(c, "test")) return do_test(v + 1, n - 1);
     if (!strcmp(c, "[")) return do_test(v, n);
-    if (!strcmp(c, "export")) { for (int i = 1; i < n; i++) { char *eq = strchr(v[i], '='); if (eq) { char *nm = strndup(v[i], (size_t)(eq - v[i])); var_set(nm, eq + 1, 1); free(nm); } else { Var *va = vfind(v[i]); var_set(v[i], va ? va->val : "", 1); } } return 0; }
+    if (!strcmp(c, "export")) { for (int i = 1; i < n; i++) { char *eq = strchr(v[i], '='); if (eq) { char *nm = strndup(v[i], (size_t)(eq - v[i])); var_set(nm, eq + 1, 1); free(nm); } else { Var *va = vfind(v[i]); char *cv = dupstr(va && va->val ? va->val : ""); var_set(v[i], cv, 1); free(cv); } } return 0; }
     if (!strcmp(c, "unset")) { int funcs = 0, i = 1; while (i < n && v[i][0] == '-' && v[i][1]) { if (!strcmp(v[i], "-f")) funcs = 1; else if (strcmp(v[i], "-v")) { sp_err(node->line, "unset: unsupported option %s", v[i]); return 2; } i++; } for (; i < n; i++) { if (funcs) { Func **fp = &sh.funcs; while (*fp) { Func *ff = *fp; if (!strcmp(ff->name, v[i])) { *fp = ff->next; free(ff->name); free(ff); } else fp = &ff->next; } } else var_unset(v[i]); } return 0; }
     if (!strcmp(c, "shift")) { int k = n > 1 ? atoi(v[1]) : 1; if (k < 0) k = 0; if (k > sh.nargs) { sp_err(node->line, "shift: shift count out of range"); return 1; } sh.args += k; sh.nargs -= k; return 0; }
     if (!strcmp(c, "exit")) { sh.exit_code = n > 1 ? atoi(v[1]) : sh.status; sh.exit_req = 1; return sh.exit_code; }
@@ -1747,13 +1779,19 @@ static int eval_inner(Cmd *c)
     }
     case C_CASE: {
         char *w = expand_one(c->words[0].raw);
-        for (CaseItem *ci = c->cases; ci; ci = ci->next) { for (int i = 0; i < ci->np; i++) { char *pat = expand_one(ci->pats[i]); int hit = glob_match(pat, w); free(pat); if (hit) { free(w); return eval_cmd(ci->body); } } }
+        for (CaseItem *ci = c->cases; ci; ci = ci->next) { for (int i = 0; i < ci->np; i++) { char *pat = expand_one_mode(ci->pats[i], 1); int hit = glob_match(pat, w); free(pat); if (hit) { free(w); return eval_cmd(ci->body); } } }
         free(w); return 0;
     }
     case C_FUNC: { Func *f = calloc(1, sizeof(Func)); f->name = dupstr(c->name); f->body = c->left; f->next = sh.funcs; sh.funcs = f; return 0; }
     case C_TEST2: {
         int n = c->nw; char **v = (char **)calloc((size_t)(n > 0 ? n : 1), sizeof(char *));
-        for (int i = 0; i < n; i++) v[i] = expand_one(c->words[i].raw);
+        int want_pat = 0;
+        for (int i = 0; i < n; i++) {
+            const char *rw = c->words[i].raw;
+            if (want_pat) { v[i] = expand_one_mode(rw, 1); want_pat = 0; continue; }
+            v[i] = expand_one(rw);
+            if (!strcmp(rw, "=") || !strcmp(rw, "==") || !strcmp(rw, "!=")) want_pat = 1;
+        }
         int r = test2_expr(v, n); for (int i = 0; i < n; i++) free(v[i]); free(v); return r;
     }
     case C_ARITH_CMD: {
