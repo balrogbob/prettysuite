@@ -653,6 +653,7 @@ static int is_builtin(const char *n)
     for (int i = 0; b[i]; i++) if (!strcmp(b[i], n)) return 1;
     return 0;
 }
+static Func *sp_find_func(const char *name) { for (Func *f = sh.funcs; f; f = f->next) if (!strcmp(f->name, name)) return f; return NULL; }
 static int sp_isdigit_num(const char *s) { if (!s || !*s) return 0; if (*s == '-' || *s == '+') s++; if (!*s) return 0; while (*s) if (!isdigit((unsigned char)*s++)) return 0; return 1; }
 static int test_expr(char **a, int n);
 static int do_cd(char **v, int n)
@@ -995,14 +996,45 @@ static int builtin(char **v, int n, Cmd *node)
         if (!lookup) return 0;
         for (; i < n; i++) {
             char b[1200];
-            if (is_builtin(v[i])) { if (verbose) printf("%s is a shell builtin\n", v[i]); else printf("%s\n", v[i]); }
+            if (sp_find_func(v[i])) { if (verbose) printf("%s is a function\n", v[i]); else printf("%s\n", v[i]); }
+            else if (is_builtin(v[i])) { if (verbose) printf("%s is a shell builtin\n", v[i]); else printf("%s\n", v[i]); }
             else if (which_file(v[i], b, sizeof(b))) { if (verbose) printf("%s is %s\n", v[i], b); else printf("%s\n", b); }
             else if (is_applet(v[i]) && prettybox_path()) { if (verbose) printf("%s is a prettybox applet\n", v[i]); else printf("%s\n", v[i]); }
             else { if (verbose) printf("%s: not found\n", v[i]); return 1; }
         }
         return 0;
     }
-    if (!strcmp(c, "type")) { int start = 1; while (start < n && v[start][0] == '-') start++; for (int i = start; i < n; i++) { char b[1200]; if (is_builtin(v[i])) printf("%s is a shell builtin\n", v[i]); else if (which_file(v[i], b, sizeof(b))) printf("%s is %s\n", v[i], b); else if (is_applet(v[i]) && prettybox_path()) printf("%s is a prettybox applet\n", v[i]); else { printf("%s: not found\n", v[i]); rc = 1; } } return rc; }
+    if (!strcmp(c, "type")) {
+        int tflag = 0, pflag = 0, i = 1;
+        while (i < n && v[i][0] == '-' && v[i][1]) {
+            if (!strcmp(v[i], "--")) { i++; break; }
+            if (!strcmp(v[i], "-t")) { tflag = 1; i++; continue; }
+            if (!strcmp(v[i], "-p")) { pflag = 1; i++; continue; }
+            if (!strcmp(v[i], "-a")) { i++; continue; }
+            if (!strcmp(v[i], "-P")) { pflag = 1; i++; continue; }
+            break;
+        }
+        for (; i < n; i++) {
+            char b[1200];
+            if (sp_find_func(v[i])) {
+                if (tflag) printf("function\n");
+                else if (!pflag) printf("%s is a function\n", v[i]);
+            } else if (is_builtin(v[i])) {
+                if (tflag) printf("builtin\n");
+                else if (!pflag) printf("%s is a shell builtin\n", v[i]);
+            } else if (which_file(v[i], b, sizeof(b))) {
+                if (tflag) printf("file\n"); else if (pflag) printf("%s\n", b); else printf("%s is %s\n", v[i], b);
+            } else if (is_applet(v[i]) && prettybox_path()) {
+                if (tflag) printf("file\n");
+                else if (pflag) printf("%s\n", prettybox_path());
+                else printf("%s is a prettybox applet\n", v[i]);
+            } else {
+                if (!tflag && !pflag) printf("%s: not found\n", v[i]);
+                rc = 1;
+            }
+        }
+        return rc;
+    }
     if (!strcmp(c, "trap")) { if (n >= 2 && !strcmp(v[n - 1], "EXIT")) { free(sh.trap_exit); sh.trap_exit = NULL; if (n >= 3 && strcmp(v[1], "-")) sh.trap_exit = dupstr(v[1]); return 0; } if (n >= 2) { sp_err(node->line, "trap: only EXIT traps are supported"); return 2; } return 0; }
     if (!strcmp(c, "break") || !strcmp(c, "continue")) {
         int lvl = n > 1 ? atoi(v[1]) : 1;
