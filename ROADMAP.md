@@ -119,8 +119,24 @@ work is marked done; everything else is backlog.
   total), the same under ASan/UBSan, 165 native Windows console checks plus 25
   native search, 27 native v2fs, 53 native archive, 39 native sed/df, 48 native
   awk and 31 native extended find/xargs checks (388 native total) pass; strict
-  gcc compile clean; Linux ELF via both build routes. See `prettybox/README.md`;
-  further extended options and alias-installer links remain backlog.
+  gcc compile clean; Linux ELF via both build routes. **Round 45** extends
+  `find` with `-newer FILE` (strict whole-second mtime vs stat'ed reference)
+  and `-printf FORMAT` (raw escapes `\n\t\r\0\a\b\f\v\\\c`, directives `%%`,
+  `%p %f %h %H %P %s %m %n %i %u %g %d %y %Y %l`, ctime-style `%t %a %c`,
+  `%T/%A/%C` with `@`, `+` or strftime letters; unknown escapes/directives
+  literal, no field widths) and `xargs` with `-a FILE`/`--arg-file`,
+  `-E EOF` (item/line marker, empty disables, ignored with `-0`/`-d`),
+  `-s MAX` (1..1048576 exact argv+NUL bytes with `-I`/`-L` checks) and
+  `-x`/`--exit` (exit 1 `argument list too long` on overflow; single oversize
+  and oversized `-I`/`-L` invocations always fail). Verified: 46-check Linux
+  ELF suite (also ASan/UBSan+LeakSanitizer clean), 40-check native Windows
+  suite; rebuilt regressions pass (ELF search 57 + extended 53, native search
+  25 + extended 31, ELF core suites `pb_test1/2`, broad native-vs-ELF suite).
+  Native total 428 checks; final sizes `prettybox.exe` 925,184 bytes, Linux
+  ELF `prettybox` 686,024 bytes. Backlog: `xargs -p`, find `-exec ... +`/
+  `-execdir`/`-ok`/`-user`/`-group`/`-perm`/`-empty`/`-depth`/printf widths and
+  other extended options below. See `prettybox/README.md`; further extended
+  options and alias-installer links remain backlog.
 - [x] **tablepretty (table mode + spreadsheet face + `.xlsx`)** — table
   viewer/transformer and spreadsheet workbook with OOXML import/export; both
   faces and `.xlsx` shipped and verified (see *Recently shipped applications*

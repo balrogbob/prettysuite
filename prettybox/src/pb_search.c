@@ -673,7 +673,7 @@ done:
 
 typedef enum {
     FN_AND, FN_OR, FN_NOT, FN_TRUE, FN_NAME, FN_INAME, FN_PATH, FN_TYPE,
-    FN_SIZE, FN_MTIME, FN_PRINT, FN_PRINT0, FN_DELETE, FN_EXEC
+    FN_SIZE, FN_MTIME, FN_PRINT, FN_PRINT0, FN_PRINTF, FN_NEWER, FN_DELETE, FN_EXEC
 } FindKind;
 
 typedef struct {
@@ -700,6 +700,8 @@ typedef struct {
     char *paths[256];
     int npaths;
     const char *err;
+    char errbuf[512];
+    const char *start_path;
 } FindState;
 
 static int find_new_node(FindState *st, FindKind kind)
@@ -732,6 +734,7 @@ static int find_operand_start(const char *a)
         !strcmp(a, "-iname") || !strcmp(a, "-path") || !strcmp(a, "-type") ||
         !strcmp(a, "-size") || !strcmp(a, "-mtime") || !strcmp(a, "-maxdepth") ||
         !strcmp(a, "-mindepth") || !strcmp(a, "-delete") || !strcmp(a, "-exec") ||
+        !strcmp(a, "-printf") || !strcmp(a, "-newer") ||
         !strcmp(a, "!") || !strcmp(a, "-not") || !strcmp(a, "(") || !strcmp(a, "\\("))
         return 1;
     return 0;
@@ -861,6 +864,40 @@ static int find_parse_primary(FindParser *p)
         p->st->has_action = 1;
         return idx;
     }
+    if (!strcmp(a, "-printf")) {
+        p->pos++;
+        if (p->pos >= p->argc) {
+            p->st->err = "missing -printf format";
+            p->st->parse_error = 1;
+            return -1;
+        }
+        int idx = find_new_node(p->st, FN_PRINTF);
+        if (idx < 0) return -1;
+        p->st->nodes[idx].arg = pb_xstrdup(p->argv[p->pos++]);
+        p->st->has_action = 1;
+        return idx;
+    }
+    if (!strcmp(a, "-newer")) {
+        p->pos++;
+        if (p->pos >= p->argc) {
+            p->st->err = "missing -newer reference file";
+            p->st->parse_error = 1;
+            return -1;
+        }
+        const char *refpath = p->argv[p->pos++];
+        struct stat ref;
+        if (stat(refpath, &ref) != 0) {
+            snprintf(p->st->errbuf, sizeof(p->st->errbuf), "cannot stat -newer reference '%s': %s",
+                     refpath, strerror(errno));
+            p->st->err = p->st->errbuf;
+            p->st->parse_error = 1;
+            return -1;
+        }
+        int idx = find_new_node(p->st, FN_NEWER);
+        if (idx < 0) return -1;
+        p->st->nodes[idx].value = (long long)ref.st_mtime;
+        return idx;
+    }
     if (!strcmp(a, "-delete")) {
         p->pos++;
         int idx = find_new_node(p->st, FN_DELETE);
@@ -978,6 +1015,149 @@ static char *find_replace_braces(const char *arg, const char *path)
     return out ? out : pb_xstrdup("");
 }
 
+static char find_mode_char(mode_t mode)
+{
+    if (S_ISREG(mode)) return 'f';
+    if (S_ISDIR(mode)) return 'd';
+    if (S_ISLNK(mode)) return 'l';
+    if (S_ISCHR(mode)) return 'c';
+    if (S_ISBLK(mode)) return 'b';
+    if (S_ISFIFO(mode)) return 'p';
+    if (S_ISSOCK(mode)) return 's';
+    return '?';
+}
+
+static void find_printf_time(PcBuf *out, const char *code, time_t t)
+{
+    struct tm tmv;
+    struct tm *tmp = localtime(&t);
+    if (!tmp) { pc_buf_append(out, "?", 1); return; }
+    tmv = *tmp;
+    if (!code) { pc_buf_append(out, "?", 1); return; }
+    if (!strcmp(code, "ctime")) {
+        char buf[80];
+        size_t n = strftime(buf, sizeof(buf), "%a %b %e %H:%M:%S %Y", &tmv);
+        if (n) pc_buf_append(out, buf, n);
+        return;
+    }
+    if (code[0] == '@') { pc_buf_appendf(out, "%lld", (long long)t); return; }
+    if (code[0] == '+') {
+        char buf[80];
+        size_t n = strftime(buf, sizeof(buf), "%Y-%m-%d+%H:%M:%S", &tmv);
+        if (n) pc_buf_append(out, buf, n);
+        return;
+    }
+    char f[3] = { '%', code[0], '\0' };
+    char buf[128];
+    size_t n = strftime(buf, sizeof(buf), f, &tmv);
+    if (n) pc_buf_append(out, buf, n);
+    else { pc_buf_appendc(out, '%'); pc_buf_appendc(out, code[0]); }
+}
+
+/* Emit the supported subset of GNU find -printf directives for one path.
+ * Unknown % directives are emitted literally. */
+static void find_printf_emit(PcBuf *out, const char *fmt, const char *path, const struct stat *sb,
+                             int depth, const FindState *st)
+{
+    const char *base = strrchr(path, '/');
+    base = base ? base + 1 : path;
+    const char *p = fmt ? fmt : "";
+    while (*p) {
+        unsigned char c = (unsigned char)*p++;
+        if (c == '\\') {
+            if (!*p) { pc_buf_appendc(out, '\\'); break; }
+            unsigned char e = (unsigned char)*p++;
+            switch (e) {
+            case 'n': pc_buf_appendc(out, '\n'); break;
+            case 't': pc_buf_appendc(out, '\t'); break;
+            case 'r': pc_buf_appendc(out, '\r'); break;
+            case '0': pc_buf_appendc(out, '\0'); break;
+            case 'a': pc_buf_appendc(out, '\a'); break;
+            case 'b': pc_buf_appendc(out, '\b'); break;
+            case 'f': pc_buf_appendc(out, '\f'); break;
+            case 'v': pc_buf_appendc(out, '\v'); break;
+            case '\\': pc_buf_appendc(out, '\\'); break;
+            case 'c': return;
+            default: pc_buf_appendc(out, (char)e); break;
+            }
+            continue;
+        }
+        if (c != '%') { pc_buf_appendc(out, (char)c); continue; }
+        if (!*p) { pc_buf_appendc(out, '%'); break; }
+        char d = *p++;
+        switch (d) {
+        case '%': pc_buf_appendc(out, '%'); break;
+        case 'p': pc_buf_append(out, path, strlen(path)); break;
+        case 'f': pc_buf_append(out, base, strlen(base)); break;
+        case 'h': {
+            const char *slash = strrchr(path, '/');
+            if (!slash) pc_buf_appendc(out, '.');
+            else if (slash == path) pc_buf_appendc(out, '/');
+            else pc_buf_append(out, path, (size_t)(slash - path));
+            break;
+        }
+        case 'H': {
+            const char *s = st->start_path ? st->start_path : path;
+            pc_buf_append(out, s, strlen(s));
+            break;
+        }
+        case 'P': {
+            const char *s = st->start_path ? st->start_path : "";
+            size_t sl = strlen(s);
+            while (sl > 1 && s[sl - 1] == '/') sl--;
+            if (!sl) pc_buf_append(out, path, strlen(path));
+            else if (sl == 1 && s[0] == '/') {
+                if (path[0] == '/') pc_buf_append(out, path + 1, strlen(path + 1));
+                else pc_buf_append(out, path, strlen(path));
+            } else if (!strncmp(path, s, sl)) {
+                const char *rest = path + sl;
+                if (rest[0] == '/') pc_buf_append(out, rest + 1, strlen(rest + 1));
+                else if (rest[0]) pc_buf_append(out, rest, strlen(rest));
+            } else pc_buf_append(out, path, strlen(path));
+            break;
+        }
+        case 's': pc_buf_appendf(out, "%lld", (long long)sb->st_size); break;
+        case 'm': pc_buf_appendf(out, "%lo", (unsigned long)(sb->st_mode & 07777)); break;
+        case 'n': pc_buf_appendf(out, "%lu", (unsigned long)sb->st_nlink); break;
+        case 'i': pc_buf_appendf(out, "%llu", (unsigned long long)sb->st_ino); break;
+        case 'u': pc_buf_appendf(out, "%lu", (unsigned long)sb->st_uid); break;
+        case 'g': pc_buf_appendf(out, "%lu", (unsigned long)sb->st_gid); break;
+        case 'd': pc_buf_appendf(out, "%d", depth); break;
+        case 'y': pc_buf_appendc(out, find_mode_char(sb->st_mode)); break;
+        case 'Y': {
+            if (S_ISLNK(sb->st_mode)) {
+                struct stat dst;
+                if (stat(path, &dst) == 0) pc_buf_appendc(out, find_mode_char(dst.st_mode));
+                else pc_buf_appendc(out, '?');
+            } else pc_buf_appendc(out, find_mode_char(sb->st_mode));
+            break;
+        }
+        case 'l': {
+            if (S_ISLNK(sb->st_mode)) {
+                char lbuf[4096];
+                ssize_t n = readlink(path, lbuf, sizeof(lbuf) - 1);
+                if (n > 0) pc_buf_append(out, lbuf, (size_t)n);
+            }
+            break;
+        }
+        case 't': find_printf_time(out, "ctime", sb->st_mtime); break;
+        case 'a': find_printf_time(out, "ctime", sb->st_atime); break;
+        case 'c': find_printf_time(out, "ctime", sb->st_ctime); break;
+        case 'T': case 'A': case 'C': {
+            time_t tv = d == 'T' ? sb->st_mtime : (d == 'A' ? sb->st_atime : sb->st_ctime);
+            if (!*p) { pc_buf_appendc(out, '%'); pc_buf_appendc(out, d); break; }
+            char sub[2] = { *p++, '\0' };
+            find_printf_time(out, sub, tv);
+            break;
+        }
+        default:
+            pc_buf_appendc(out, '%');
+            pc_buf_appendc(out, d);
+            break;
+        }
+    }
+}
+
 static int find_eval(FindState *st, int ni, const char *path, const struct stat *sb, time_t now,
                      int depth)
 {
@@ -1028,6 +1208,17 @@ static int find_eval(FindState *st, int ni, const char *path, const struct stat 
     case FN_PRINT0:
         fputs(path, stdout); fputc('\0', stdout);
         return 1;
+    case FN_PRINTF: {
+        PcBuf out;
+        memset(&out, 0, sizeof(out));
+        pc_buf_init(&out);
+        find_printf_emit(&out, n->arg, path, sb, depth, st);
+        if (out.len) fwrite(out.s, 1, out.len, stdout);
+        pc_buf_free(&out);
+        return 1;
+    }
+    case FN_NEWER:
+        return (long long)sb->st_mtime > n->value;
     case FN_DELETE: {
         int rc = S_ISDIR(sb->st_mode) ? rmdir(path) : unlink(path);
         if (rc != 0) {
@@ -1139,13 +1330,19 @@ static void find_usage(void)
     printf("find - search for files in a directory hierarchy\n"
            "Usage: find [PATH...] [EXPRESSION]\n"
            "Predicates: -name GLOB, -iname GLOB, -path GLOB, -type f|d|l,\n"
-           "  -size [+-]N[cwbkMG], -mtime [+-]N, -maxdepth N, -mindepth N\n"
+           "  -size [+-]N[cwbkMG], -mtime [+-]N, -newer FILE, -maxdepth N, -mindepth N\n"
            "Operators: ! / -not, -a / -and (implicit), -o / -or, parentheses.\n"
-           "Actions: -print (default), -print0, -delete, -exec COMMAND ARGS... ';'.\n"
+           "Actions: -print (default), -print0, -printf FORMAT, -delete,\n"
+           "  -exec COMMAND ARGS... ';'.\n"
            "  In -exec arguments every {} is replaced by the matched path; a\n"
            "  nonzero/signal command status or spawn failure makes find exit 1.\n"
-           "Symlinks are not followed. Subset: no -exec ... +, -execdir/-ok/-printf/\n"
-           "  -newer/-user/-perm/-empty/-depth; paths are listed before the expression.\n");
+           "  -printf supports escapes \\n \\t \\r \\0 \\a \\b \\f \\v \\\\ \\c and\n"
+           "  directives %%%% %%p %%f %%h %%H %%P %%s %%m %%n %%i %%u %%g %%d %%y %%Y %%l %%t %%a %%c\n"
+           "  and %%T/%%A/%%C with @, + or a strftime code (e.g. %%TY-%%Tm-%%Td).\n"
+           "Symlinks are not followed. -newer compares whole-second mtime strictly\n"
+           "against the reference file. Subset: no -exec ... +, -execdir/-ok,\n"
+           "  -user/-group/-perm/-empty/-depth or printf field widths; paths are\n"
+           "  listed before the expression.\n");
 }
 
 int pb_find(int argc, char **argv, const char *name)
@@ -1185,7 +1382,10 @@ int pb_find(int argc, char **argv, const char *name)
             return 1;
         }
     }
-    for (int k = 0; k < st.npaths; k++) find_walk(&st, root, st.paths[k], 0);
+    for (int k = 0; k < st.npaths; k++) {
+        st.start_path = st.paths[k];
+        find_walk(&st, root, st.paths[k], 0);
+    }
     int find_rc = st.had_error ? 1 : 0;
     find_free_state(&st);
     return find_rc;
@@ -1216,6 +1416,13 @@ static void sv_free(StrVec *s)
     for (int i = 0; i < s->n; i++) free(s->v[i]);
     free(s->v);
     s->v = NULL; s->n = s->cap = 0;
+}
+
+static void sv_truncate(StrVec *s, int n)
+{
+    if (!s || n < 0 || n >= s->n) return;
+    for (int i = n; i < s->n; i++) free(s->v[i]);
+    s->n = n;
 }
 
 static int xargs_split_ws(const char *data, size_t len, StrVec *items)
@@ -1451,6 +1658,10 @@ static void xargs_usage(void)
     printf("xargs - build and execute command lines from standard input\n"
            "Usage: xargs [OPTION...] [COMMAND [ARG...]]\n"
            "  -0, --null              input items are NUL-separated\n"
+           "  -a FILE, --arg-file=FILE read items from FILE instead of stdin (- is stdin)\n"
+           "  -E EOF                  stop before an input item equal to EOF (empty disables)\n"
+           "  -s MAX                  limit each command line to MAX bytes (1-1048576)\n"
+           "  -x, --exit              exit 1 if the size limit (-s) would be exceeded\n"
            "  -n N                    pass at most N items per invocation\n"
            "  -L N                    use at most N nonblank input lines per invocation\n"
            "  -d DELIM                input items are separated by DELIM (single char or \\n/\\t/\\r/\\0/\\\\)\n"
@@ -1460,8 +1671,12 @@ static void xargs_usage(void)
            "  -t, --verbose           print commands before running them\n"
            "Default COMMAND is echo; items are split on whitespace with quotes and\n"
            "backslash escapes (or read as lines with -I/-L, raw delimiters with -d).\n"
+           "Command-line size counts each argv word plus its terminating NUL. -E is\n"
+           "ignored with -0/-d. -x makes an -s overflow an error instead of shortening\n"
+           "the batch (a single oversized item always fails with -s).\n"
            "Exit 123 if a command exits 1-125, 124 for 255, 125 for a signal, 126/127\n"
-           "for spawn failure. Subset: no -a/-E/-s/-x or -p confirmation.\n");
+           "for spawn failure. Subset: no -p confirmation or -L trailing-blank\n"
+           "continuation beyond per-line grouping.\n");
 }
 
 int pb_xargs(int argc, char **argv, const char *name)
@@ -1469,17 +1684,23 @@ int pb_xargs(int argc, char **argv, const char *name)
     (void)name;
     int null_input = 0, no_run_empty = 0, trace = 0;
     int batch_n = 0, line_mode = 0, delim_set = 0, max_procs = 1;
+    int max_chars_set = 0, exit_if_size = 0;
+    size_t max_chars = 0;
+    const char *arg_file = NULL;
+    const char *eof_str = NULL;
     char delim = '\0';
     char *replace = NULL;
     int i = 1;
     for (; i < argc; i++) {
         char *a = argv[i];
-        if (!strcmp(a, "--help")) { xargs_usage(); return 0; }
+        if (!strcmp(a, "--help") || !strcmp(a, "-h")) { xargs_usage(); return 0; }
         if (!strcmp(a, "--")) { i++; break; }
         if (!strcmp(a, "-0") || !strcmp(a, "--null")) { null_input = 1; continue; }
         if (!strcmp(a, "-r") || !strcmp(a, "--no-run-if-empty")) { no_run_empty = 1; continue; }
         if (!strcmp(a, "-t") || !strcmp(a, "--verbose")) { trace = 1; continue; }
-        if (!strcmp(a, "-n") || !strcmp(a, "-I") || !strcmp(a, "-L") || !strcmp(a, "-d") || !strcmp(a, "-P")) {
+        if (!strcmp(a, "-x") || !strcmp(a, "--exit")) { exit_if_size = 1; continue; }
+        if (!strcmp(a, "-n") || !strcmp(a, "-I") || !strcmp(a, "-L") || !strcmp(a, "-d") ||
+            !strcmp(a, "-P") || !strcmp(a, "-a") || !strcmp(a, "-E") || !strcmp(a, "-s")) {
             const char *opt = a;
             if (i + 1 >= argc) { pb_err("%s needs an argument", opt); free(replace); return 2; }
             const char *v = argv[++i];
@@ -1499,6 +1720,15 @@ int pb_xargs(int argc, char **argv, const char *name)
                 long long n = 0;
                 if (pb_parse_ll(v, &n) != 0 || n < 1 || n > 256) { pb_err("invalid -P value (1-256)"); free(replace); return 2; }
                 max_procs = (int)n;
+            } else if (!strcmp(opt, "-a")) {
+                arg_file = v;
+            } else if (!strcmp(opt, "-E")) {
+                eof_str = v;
+            } else if (!strcmp(opt, "-s")) {
+                long long n = 0;
+                if (pb_parse_ll(v, &n) != 0 || n < 1 || n > 1048576) { pb_err("invalid -s value (1-1048576)"); free(replace); return 2; }
+                max_chars = (size_t)n;
+                max_chars_set = 1;
             } else {
                 free(replace); replace = pb_xstrdup(v);
             }
@@ -1532,6 +1762,24 @@ int pb_xargs(int argc, char **argv, const char *name)
             free(replace); replace = pb_xstrdup(a + 2);
             continue;
         }
+        if (!strncmp(a, "-a", 2) && a[2]) { arg_file = a + 2; continue; }
+        if (!strncmp(a, "-E", 2) && a[2]) { eof_str = a + 2; continue; }
+        if (!strncmp(a, "-s", 2) && a[2]) {
+            long long n = 0;
+            if (pb_parse_ll(a + 2, &n) != 0 || n < 1 || n > 1048576) { pb_err("invalid -s value (1-1048576)"); free(replace); return 2; }
+            max_chars = (size_t)n;
+            max_chars_set = 1;
+            continue;
+        }
+        if (!strncmp(a, "--arg-file=", 11)) { arg_file = a + 11; continue; }
+        if (!strncmp(a, "--eof=", 6)) { eof_str = a + 6; continue; }
+        if (!strncmp(a, "--max-chars=", 12)) {
+            long long n = 0;
+            if (pb_parse_ll(a + 12, &n) != 0 || n < 1 || n > 1048576) { pb_err("invalid -s value (1-1048576)"); free(replace); return 2; }
+            max_chars = (size_t)n;
+            max_chars_set = 1;
+            continue;
+        }
         if (a[0] == '-' && a[1]) {
             pb_err("unsupported option %s", a);
             free(replace);
@@ -1553,8 +1801,15 @@ int pb_xargs(int argc, char **argv, const char *name)
     char **cmd = i < argc ? argv + i : NULL;
     int ncmd = i < argc ? argc - i : 0;
     size_t inlen = 0;
-    char *data = pb_read_limit(stdin, 0, &inlen);
-    if (!data) { pb_err("read error on stdin"); free(replace); return 1; }
+    FILE *infp = stdin;
+    int from_file = arg_file && strcmp(arg_file, "-") != 0;
+    if (from_file) {
+        infp = fopen(arg_file, "rb");
+        if (!infp) { pb_err("%s: %s", arg_file, strerror(errno)); free(replace); return 1; }
+    }
+    char *data = pb_read_limit(infp, 0, &inlen);
+    if (from_file) fclose(infp);
+    if (!data) { pb_err("%s", from_file ? "read error on input file" : "read error on stdin"); free(replace); return 1; }
     StrVec items;
     memset(&items, 0, sizeof(items));
     int *group_ends = NULL, ngroups = 0, line_groups = 0;
@@ -1568,6 +1823,16 @@ int pb_xargs(int argc, char **argv, const char *name)
     } else split_rc = xargs_split_ws(data, inlen, &items);
     free(data);
     if (split_rc != 0) { free(group_ends); sv_free(&items); free(replace); return 1; }
+    /* -E: stop before the first input item equal to the EOF marker. Ignored
+     * for raw NUL/character-delimited streams (like GNU xargs). */
+    if (eof_str && eof_str[0] && !null_input && !delim_set) {
+        for (int k = 0; k < items.n; k++) {
+            if (!strcmp(items.v[k], eof_str)) { sv_truncate(&items, k); break; }
+        }
+        if (line_groups) {
+            while (ngroups > 0 && group_ends[ngroups - 1] > items.n) ngroups--;
+        }
+    }
     int final = 0;
     if (items.n == 0) {
         free(group_ends);
@@ -1595,6 +1860,10 @@ int pb_xargs(int argc, char **argv, const char *name)
         if (max_procs > 1 && !default_used) jobs = (pid_t *)calloc((size_t)max_procs, sizeof(pid_t));
         for (int idx = 0; idx < items.n && !stop; idx++) {
             if (default_used) {
+                if (max_chars_set && strlen("echo") + 1 + strlen(items.v[idx]) + 1 > max_chars) {
+                    pb_err("argument list too long (max-chars %zu)", max_chars);
+                    final = 1; stop = 1; break;
+                }
                 if (trace) {
                     fputs("echo ", stderr);
                     fputs(items.v[idx], stderr);
@@ -1608,6 +1877,15 @@ int pb_xargs(int argc, char **argv, const char *name)
             memset(&av, 0, sizeof(av));
             for (int k = 0; k < ncmd; k++) sv_push(&av, xargs_replace_all(cmd[k], replace, items.v[idx]));
             sv_push(&av, NULL);
+            if (max_chars_set) {
+                size_t sz = 0;
+                for (int k = 0; k < av.n - 1; k++) sz += strlen(av.v[k]) + 1;
+                if (sz > max_chars) {
+                    pb_err("argument list too long (max-chars %zu)", max_chars);
+                    sv_free(&av);
+                    final = 1; stop = 1; break;
+                }
+            }
             if (max_procs <= 1) {
                 int rc = xargs_spawn(av.v, trace);
                 sv_free(&av);
@@ -1637,19 +1915,49 @@ int pb_xargs(int argc, char **argv, const char *name)
         pid_t *jobs = NULL;
         int njobs = 0, stop = 0, gi = 0;
         if (max_procs > 1 && !default_used) jobs = (pid_t *)calloc((size_t)max_procs, sizeof(pid_t));
+        size_t max_base = 0;
+        if (max_chars_set) {
+            if (default_used) max_base = strlen("echo") + 1;
+            else for (int k = 0; k < ncmd; k++) max_base += strlen(cmd[k]) + 1;
+            if (max_base > max_chars) {
+                pb_err("argument list too long (max-chars %zu)", max_chars);
+                final = 1;
+                stop = 1;
+            }
+        }
         for (int start = 0; start < items.n && !stop; ) {
             int take = 0;
             if (line_groups) {
                 if (gi >= ngroups) break;
-                int end = group_ends[gi++];
+                int end = group_ends[gi];
+                if (max_chars_set) {
+                    size_t used = max_base;
+                    for (int k = start; k < end; k++) used += strlen(items.v[k]) + 1;
+                    if (used > max_chars) {
+                        pb_err("argument list too long (max-chars %zu)", max_chars);
+                        final = 1;
+                        stop = 1;
+                        break;
+                    }
+                }
+                gi++;
                 take = end - start;
             } else {
                 size_t bytes = 0;
+                int size_stopped = 0;
                 while (start + take < items.n && take < limit) {
                     size_t add = strlen(items.v[start + take]) + 1;
-                    if (take > 0 && bytes + add > 8000) break;
+                    if (max_chars_set) {
+                        if (max_base + bytes + add > max_chars) { size_stopped = 1; break; }
+                    } else if (take > 0 && bytes + add > 8000) break;
                     bytes += add;
                     take++;
+                }
+                if (take == 0 || (max_chars_set && exit_if_size && size_stopped)) {
+                    pb_err("argument list too long (max-chars %zu)", max_chars);
+                    final = 1;
+                    stop = 1;
+                    break;
                 }
             }
             if (take < 1) take = 1;
