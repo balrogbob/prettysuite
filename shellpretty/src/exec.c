@@ -2123,16 +2123,22 @@ static void sp_list_decl(const char *kw, int only_ro, int only_exp)
     for (int i = 0; i < n; i++) sp_print_var_decl(names[i], kw);
 }
 static void sp_list_exported(void) { sp_list_decl("declare", 0, 1); }
-typedef struct SpHash { char *name, *path; int explicit_p; struct SpHash *next; } SpHash;
+typedef struct SpHash { char *name, *path; int explicit_p; unsigned long hits; struct SpHash *next; } SpHash;
 static SpHash *sp_hashes = NULL;
 static SpHash *sp_hash_find(const char *name) { for (SpHash *h = sp_hashes; h; h = h->next) if (!strcmp(h->name, name)) return h; return NULL; }
-static void sp_hash_set(const char *name, const char *path, int explicit_p) { SpHash *h = sp_hash_find(name); if (h) { free(h->path); h->path = dupstr(path); h->explicit_p = explicit_p; return; } h = (SpHash *)calloc(1, sizeof(SpHash)); h->name = dupstr(name); h->path = dupstr(path); h->explicit_p = explicit_p; h->next = sp_hashes; sp_hashes = h; }
-static int sp_hash_lookup(const char *name, char *out, size_t cap)
+static void sp_hash_set(const char *name, const char *path, int explicit_p) { SpHash *h = sp_hash_find(name); if (h) { free(h->path); h->path = dupstr(path); h->explicit_p = explicit_p; h->hits = 0; return; } h = (SpHash *)calloc(1, sizeof(SpHash)); h->name = dupstr(name); h->path = dupstr(path); h->explicit_p = explicit_p; h->hits = 0; h->next = sp_hashes; sp_hashes = h; }
+static int sp_hash_resolve(const char *name, char *out, size_t cap)
 {
     SpHash *h = sp_hash_find(name); if (!h || !h->path || !h->path[0]) return 0;
     if (!h->explicit_p && is_applet(name)) return 0;
     if (strlen(h->path) + 1 > cap) return 0;
     strcpy(out, h->path); return 1;
+}
+static int sp_hash_lookup(const char *name, char *out, size_t cap)
+{
+    if (!sp_hash_resolve(name, out, cap)) return 0;
+    SpHash *h = sp_hash_find(name); if (h) h->hits++;
+    return 1;
 }
 static int sp_alias_count_var(void) { int n = 0; for (SpAlias *a = sp_aliases; a; a = a->next) n++; return n; }
 static const char *sp_alias_value_var(const char *name) { SpAlias *a = sp_alias_find(name); return (a && a->val) ? a->val : ""; }
@@ -2162,6 +2168,14 @@ static void sp_hash_list(void)
     qsort(names, (size_t)n, sizeof(names[0]), sp_alias_cmp);
     for (int i = 0; i < n; i++) { SpHash *h = sp_hash_find(names[i]); printf("builtin hash -p %s %s\n", h->path, h->name); }
 }
+static void sp_hash_table_print(void)
+{
+    if (!sp_hashes) { printf("hash: hash table empty\n"); return; }
+    const char *names[256]; int n = 0; for (SpHash *h = sp_hashes; h && n < 256; h = h->next) names[n++] = h->name;
+    qsort(names, (size_t)n, sizeof(names[0]), sp_alias_cmp);
+    printf("hits\tcommand\n");
+    for (int i = 0; i < n; i++) { SpHash *h = sp_hash_find(names[i]); printf("%4lu\t%s\n", h->hits, h->path); }
+}
 static int sp_do_hash(Cmd *node, char **v, int n)
 {
     int reset = 0, listf = 0, tflag = 0, pflag = 0, dflag = 0, i = 1;
@@ -2179,10 +2193,10 @@ static int sp_do_hash(Cmd *node, char **v, int n)
         int rc = 0; for (; i < n; i++) if (!sp_hash_remove(v[i])) { sp_err(node->line, "hash: %s: not found", v[i]); rc = 1; } return rc;
     }
     if (tflag) {
-        int rc = 0; for (; i < n; i++) { SpHash *h = sp_hash_find(v[i]); if (h) printf("%s\n", h->path); else { sp_err(node->line, "hash: %s: not found", v[i]); rc = 1; } } return rc;
+        int rc = 0; for (; i < n; i++) { SpHash *h = sp_hash_find(v[i]); if (h) { h->hits++; printf("%s\n", h->path); } else { sp_err(node->line, "hash: %s: not found", v[i]); rc = 1; } } return rc;
     }
     if (listf) { sp_hash_list(); return 0; }
-    if (i >= n) { sp_hash_list(); return 0; }
+    if (i >= n) { sp_hash_table_print(); return 0; }
     int rc = 0;
     for (; i < n; i++) {
         SpHash *h = sp_hash_find(v[i]); if (h) continue;
@@ -3228,7 +3242,9 @@ static int eval_simple(Cmd *c)
 #ifdef __ANDOC_WINDOWS__
     if (strcmp(argv0, "sh") && strcmp(argv0, "bash") && strcmp(argv0, "shellpretty")) {
         char nres[1400];
-        if ((sp_hash_lookup(argv0, nres, sizeof(nres)) || which_file(argv0, nres, sizeof(nres))) && is_shell_script(nres)) {
+        int hres_ok = sp_hash_resolve(argv0, nres, sizeof(nres));
+        if ((hres_ok || which_file(argv0, nres, sizeof(nres))) && is_shell_script(nres)) {
+            if (hres_ok) { SpHash *hh = sp_hash_find(argv0); if (hh) hh->hits++; }
             NativeSnap sns = sp_ns_begin();
             char **srt_args = sh.args; char *srt_arg0 = sh.arg0; int srt_nargs = sh.nargs;
             for (int k = 0; k < np; k++) var_set(prefix_names[k], prefix_vals[k], 1);
@@ -3253,6 +3269,7 @@ static int eval_simple(Cmd *c)
     NativeSnap exns = sp_ns_begin();
     char **ex_pre_args = sh.args; char *ex_pre_arg0 = sh.arg0; int ex_pre_nargs = sh.nargs;
 #endif
+    { SpHash *hh = sp_hash_find(argv0); if (hh) hh->hits++; }
     pid_t pid = fork();
     if (pid == 0) {
         sp_enter_child();
@@ -3265,7 +3282,7 @@ static int eval_simple(Cmd *c)
             _exit(0);
         }
         char resolved[1400]; int is_script = 0;
-        if (sp_hash_lookup(argv0, resolved, sizeof(resolved)) || which_file(argv0, resolved, sizeof(resolved))) {
+        if (sp_hash_resolve(argv0, resolved, sizeof(resolved)) || which_file(argv0, resolved, sizeof(resolved))) {
             size_t rl = strlen(resolved); const char *ext = strrchr(resolved, '.');
             if ((ext && (!strcmp(ext, ".cmd") || !strcmp(ext, ".bat") || !strcmp(ext, ".ps1"))) ) { sp_err(line, "%s: cannot execute a %s script directly", resolved, ext); _exit(126); }
             is_script = is_shell_script(resolved);
