@@ -65,7 +65,22 @@ static int lex_all(const char *src, char *err, size_t ec)
         }
         if (c == '#') { while (i < n && src[i] != '\n') i++; continue; }
         int sl = line;
-        if ((c == '<' || c == '>') && src[i + 1] == '(') { snprintf(err, ec, "line %d: process substitution is not supported", sl); return -1; }
+        if ((c == '<' || c == '>') && src[i + 1] == '(') {
+            if (c == '>') { snprintf(err, ec, "line %d: output process substitution >(...) is not supported", sl); return -1; }
+            size_t j = (size_t)i + 2; int pdepth = 1; char pq = 0;
+            while (j < (size_t)n && pdepth > 0) {
+                char pc = src[j];
+                if (pq) { if (pc == '\\' && pq == '"' && j + 1 < (size_t)n) { j += 2; continue; } if (pc == pq) pq = 0; if (pc == '\n') line++; j++; continue; }
+                if (pc == '\\' && j + 1 < (size_t)n) { if (src[j + 1] == '\n') line++; j += 2; continue; }
+                if (pc == '\'' || pc == '"') { pq = pc; j++; continue; }
+                if (pc == '(') pdepth++;
+                else if (pc == ')') { pdepth--; if (pdepth == 0) break; }
+                if (pc == '\n') line++;
+                j++;
+            }
+            if (pdepth != 0) { snprintf(err, ec, "line %d: unterminated process substitution", sl); return -1; }
+            tok(TW, src + i, j + 1 - (size_t)i, sl); i = (int)j + 1; continue;
+        }
         if (c == '(' && src[i + 1] == '(') {
             tok(TOP, "((", 2, sl); i += 2; size_t astart = (size_t)i; int adepth = 0; int closed = 0;
             while (src[i]) {
@@ -161,6 +176,22 @@ static int lex_all(const char *src, char *err, size_t ec)
                 while (i < n && src[i] != '`') { if (src[i] == '\\' && i + 1 < n) { pc_buf_appendc(&w, src[i++]); } if (src[i] == '\n') line++; pc_buf_appendc(&w, src[i++]); }
                 if (i >= n) { snprintf(err, ec, "line %d: unterminated backquote", sl); pc_buf_free(&w); return -1; }
                 pc_buf_appendc(&w, src[i++]); continue;
+            }
+            if ((c == '<' || c == '>') && i + 1 < n && src[i + 1] == '(') {
+                if (c == '>') { snprintf(err, ec, "line %d: output process substitution >(...) is not supported", sl); pc_buf_free(&w); return -1; }
+                pc_buf_appendc(&w, src[i++]); pc_buf_appendc(&w, src[i++]); int pd = 1; char pq = 0;
+                while (i < n && pd > 0) {
+                    char pc = src[i];
+                    if (pq) { if (pc == '\\' && pq == '"' && i + 1 < n) { pc_buf_appendc(&w, src[i++]); pc_buf_appendc(&w, src[i++]); continue; } if (pc == pq) pq = 0; if (pc == '\n') line++; pc_buf_appendc(&w, src[i++]); continue; }
+                    if (pc == '\\' && i + 1 < n) { if (src[i + 1] == '\n') line++; pc_buf_appendc(&w, src[i++]); pc_buf_appendc(&w, src[i++]); continue; }
+                    if (pc == '\'' || pc == '"') pq = pc;
+                    else if (pc == '(') pd++;
+                    else if (pc == ')') pd--;
+                    if (pc == '\n') line++;
+                    pc_buf_appendc(&w, src[i++]);
+                }
+                if (pd) { snprintf(err, ec, "line %d: unterminated process substitution", sl); pc_buf_free(&w); return -1; }
+                continue;
             }
             if (c == '$' && i + 1 < n && (src[i + 1] == '(' || src[i + 1] == '{')) {
                 int par = src[i + 1] == '('; char open = src[i + 1], close = par ? ')' : '}';

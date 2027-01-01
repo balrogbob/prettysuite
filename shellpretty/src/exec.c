@@ -478,6 +478,7 @@ typedef struct { char **v; int n, cap; } SV;
 static void svadd(SV *s, const char *x) { if (s->n == s->cap) { s->cap = s->cap ? s->cap * 2 : 8; s->v = realloc(s->v, sizeof(char *) * (size_t)s->cap); } s->v[s->n++] = dupstr(x); }
 static void svfree(SV *s) { for (int i = 0; i < s->n; i++) free(s->v[i]); free(s->v); s->v = NULL; s->n = s->cap = 0; }
 static char *command_subst(const char *code);
+static char *process_subst(const char *code);
 static int finish_exit_trap(int rc);
 static char *expand_one_mode(const char *raw, int keep_pattern);
 static int sp_pos_slice(const char *spec, int *start, int *count)
@@ -926,6 +927,11 @@ static void expand_add(const char *raw, SV *out, int heredoc_mode)
     PcBuf cur; memset(&cur, 0, sizeof(cur)); pc_buf_init(&cur); int has = 0;
     for (const char *p = raw; *p;) {
         unsigned char c = (unsigned char)*p;
+        if (c == '<' && p[1] == '(' && !heredoc_mode) {
+            const char *ps = p + 2; const char *pe = ps; int pd = 1; char pq = 0;
+            while (*pe && pd > 0) { char pc = *pe; if (pq) { if (pc == '\\' && pq == '"' && pe[1]) { pe += 2; continue; } if (pc == pq) pq = 0; pe++; continue; } if (pc == '\\' && pe[1]) { pe += 2; continue; } if (pc == '\'' || pc == '"') { pq = pc; pe++; continue; } if (pc == '(') pd++; else if (pc == ')') { pd--; if (pd == 0) break; } pe++; }
+            if (pd == 0) { size_t cl = (size_t)(pe - ps); char *pcode = (char *)malloc(cl + 1); memcpy(pcode, ps, cl); pcode[cl] = 0; char *path = process_subst(pcode); free(pcode); append_qstr(&cur, path); free(path); has = 1; p = pe + 1; continue; }
+        }
         if (heredoc_mode) {
             if (c == '\\' && (p[1] == '$' || p[1] == '`' || p[1] == '\\' || p[1] == '\n')) { if (p[1] == '\n') { p += 2; continue; } pc_buf_appendc(&cur, p[1]); p += 2; continue; }
             if (c == '$') { size_t used = 0; char *v = param_expand(p + 1, &used, NULL); pc_buf_append(&cur, v, strlen(v)); free(v); p += 1 + used; has = 1; continue; }
@@ -1302,6 +1308,44 @@ static char *command_subst(const char *code)
 #endif
 }
 
+static char *sp_psub_files[128]; static int sp_psub_count = 0, sp_psub_atexit = 0;
+static void sp_psub_cleanup(void) { for (int i = 0; i < sp_psub_count; i++) { if (sp_psub_files[i]) { unlink(sp_psub_files[i]); free(sp_psub_files[i]); sp_psub_files[i] = NULL; } } sp_psub_count = 0; }
+static char *process_subst(const char *code)
+{
+    static unsigned long pseq = 0;
+    char ppath[1400]; if (sp_temp_path("psub", ++pseq, ppath, sizeof(ppath)) != 0) return dupstr("");
+#ifndef __ANDOC_WINDOWS__
+    if (ppath[0] != '/') { char absps[1500]; snprintf(absps, sizeof(absps), "/tmp/%s", ppath); strncpy(ppath, absps, sizeof(ppath) - 1); ppath[sizeof(ppath) - 1] = 0; }
+#endif
+    fflush(stdout);
+#ifdef __ANDOC_WINDOWS__
+    int saved = dup(1); int fd = open(ppath, O_WRONLY | O_CREAT | O_TRUNC, 0666);
+    if (fd < 0) { if (saved >= 0) close(saved); return dupstr(""); }
+    dup2(fd, 1); if (fd > 1) close(fd);
+    int saved_ns = sp_no_split; sp_no_split = 0;
+    NativeSnap ns = sp_ns_begin();
+    Cmd *root = NULL; char err[400]; int rc = 0;
+    if (parse_script(code, &root, err, sizeof(err)) != 0) { fprintf(stderr, "shellpretty: %s\n", err); rc = 2; }
+    else { rc = eval_cmd(root); if (sh.exit_req) rc = sh.exit_code; rc = finish_exit_trap(rc); }
+    fflush(stdout); if (saved >= 0) { dup2(saved, 1); close(saved); }
+    int prc = sp_ns_end(&ns, rc); (void)prc;
+    sp_no_split = saved_ns;
+#else
+    fflush(stdout); pid_t pid = fork();
+    if (pid == 0) {
+        sp_enter_child(); int fd = open(ppath, O_WRONLY | O_CREAT | O_TRUNC, 0666);
+        if (fd < 0) _exit(1); dup2(fd, 1); if (fd > 1) close(fd);
+        sp_no_split = 0; Shell saved = sh; saved.exit_req = 0; saved.exit_code = 0; saved.ret_flag = 0;
+        Cmd *root = NULL; char err[400];
+        if (parse_script(code, &root, err, sizeof(err)) != 0) { fprintf(stderr, "shellpretty: %s\n", err); _exit(2); }
+        int rc = eval_cmd(root); if (saved.exit_req) rc = saved.exit_code; rc = finish_exit_trap(rc); child_exit(rc);
+    }
+    if (pid < 0) return dupstr("");
+    sp_add_kid(pid); int st = 0; waitpid(pid, &st, 0); sp_del_kid(pid);
+#endif
+    if (sp_psub_count < 128) { sp_psub_files[sp_psub_count++] = dupstr(ppath); if (!sp_psub_atexit) { atexit(sp_psub_cleanup); sp_psub_atexit = 1; } }
+    return dupstr(ppath);
+}
 /* ---------------------------- redirections ---------------------------- */
 static int which_file(const char *name, char *out, size_t cap);
 static int run_script_child(const char *path, char **args, int nargs);
@@ -3360,8 +3404,8 @@ static void help(void)
            "$()/backticks/$((64-bit arithmetic)), globs, echo/printf/cd/pwd/test/[/read/export/\n"
            "unset/set -e -u -x -o pipefail/shift/exit/eval/source/command/type/trap EXIT/etc.\n"
            "Unsupported syntax is a line-numbered error (exit 2) before any command runs.\n"
-           "Not yet: arrays, background &, job control, [[ < ]], select, process substitution,\n"
-           "for ((;;)), coprocesses; these are reported rather than silently accepted.\n");
+           "Input process substitution <(cmd) is supported via temporary files; output >(cmd) is not.\n"
+           "Not yet: arrays, background &, job control, coprocesses; these are reported rather than silently accepted.\n");
 }
 int main(int argc, char **argv)
 {
