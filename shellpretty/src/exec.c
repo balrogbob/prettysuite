@@ -1413,7 +1413,7 @@ static int native_spawn_pipeline(Cmd *c, int *handled)
             if (r->kind == 1 || r->kind == 2 || r->kind == 3 || r->kind == 4 || r->kind == 5 || r->kind == 8) {
                 char *t = expand_one(r->target->raw);
                 if (sh.exit_req) { free(t); sp_pipe_free(ss, i + 1); *handled = 1; return sh.exit_code; }
-                if (!t || !*t || !strcmp(t, "/dev/null")) { free(t); sp_pipe_free(ss, i + 1); return -1; }
+                if (!t || !*t) { free(t); sp_pipe_free(ss, i + 1); return -1; }
                 rd->path = t;
             }
         }
@@ -1438,7 +1438,24 @@ static int native_spawn_pipeline(Cmd *c, int *handled)
         int sp_appfd[SP_PIPE_MAX_REDIRS]; int sp_napp = 0; int sp_redfail = 0;
         for (int k = 0; k < ss[i].nredirs; k++) {
             SpawnRedir *rd = &ss[i].redirs[k];
-            if (rd->kind == 3 || rd->kind == 5) {
+            int rd_null = rd->path && !strcmp(rd->path, "/dev/null");
+            if (rd->kind == 1 && rd_null) {
+                int afd = make_mem_input("", 0);
+                if (afd < 0) { sp_redfail = 1; break; }
+                posix_spawn_file_actions_adddup2(&fa, afd, 0);
+                posix_spawn_file_actions_addclose(&fa, afd);
+                sp_appfd[sp_napp++] = afd;
+            }
+            else if (rd_null && (rd->kind == 2 || rd->kind == 3 || rd->kind == 4 || rd->kind == 5 || rd->kind == 8)) {
+                int afd = null_write_fd();
+                if (afd < 0) { sp_redfail = 1; break; }
+                int wtgt = (rd->kind == 2 || rd->kind == 3 || rd->kind == 8) ? 1 : 2;
+                posix_spawn_file_actions_adddup2(&fa, afd, wtgt);
+                if (rd->kind == 8) posix_spawn_file_actions_adddup2(&fa, afd, 2);
+                posix_spawn_file_actions_addclose(&fa, afd);
+                sp_appfd[sp_napp++] = afd;
+            }
+            else if (rd->kind == 3 || rd->kind == 5) {
                 int afd = open(rd->path, O_WRONLY | O_CREAT, 0666);
                 if (afd < 0) { sp_redfail = 1; break; }
                 lseek(afd, 0, SEEK_END);
