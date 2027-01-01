@@ -19,6 +19,7 @@
 extern char **environ;
 int sp_line;
 static int sp_last_subst_status = -1;
+static int sp_no_split = 0;
 static int g_null_wr = -2;
 static void child_exit(int c) { fflush(stdout); fflush(stderr); _exit(c); }
 
@@ -275,12 +276,12 @@ static void expand_add(const char *raw, SV *out, int heredoc_mode)
         if (c == '$') {
             if (p[1] == '\'') { p++; continue; }
             size_t used = 0;
-            if (p[1] == '@' && !heredoc_mode) { p += 2; has = 0; for (int i = 0; i < sh.nargs; i++) { pc_buf_append(&cur, sh.args[i], strlen(sh.args[i])); size_t n = cur.len; char *f = pc_buf_take(&cur, &n); svadd(out, f ? f : ""); free(f); } if (sh.nargs == 0) has = 0; continue; }
+            if (p[1] == '@' && !heredoc_mode) { p += 2; if (sp_no_split) { for (int i = 0; i < sh.nargs; i++) { if (i) pc_buf_appendc(&cur, ' '); pc_buf_append(&cur, sh.args[i], strlen(sh.args[i])); } has = 1; continue; } has = 0; for (int i = 0; i < sh.nargs; i++) { pc_buf_append(&cur, sh.args[i], strlen(sh.args[i])); size_t n = cur.len; char *f = pc_buf_take(&cur, &n); svadd(out, f ? f : ""); free(f); } if (sh.nargs == 0) has = 0; continue; }
             char *v = param_expand(p + 1, &used, NULL); int had = has;
-            append_piece(&cur, &has, v, 1, out); free(v); has = had || has; p += 1 + used; continue;
+            append_piece(&cur, &has, v, !sp_no_split, out); free(v); has = had || has; p += 1 + used; continue;
         }
         if (c == '`') {
-            const char *e = strchr(p + 1, '`'); if (e) { size_t n = (size_t)(e - p - 1); char *code = malloc(n + 1); memcpy(code, p + 1, n); code[n] = 0; char *v = command_subst(code); free(code); append_piece(&cur, &has, v, 1, out); free(v); p = e + 1; continue; }
+            const char *e = strchr(p + 1, '`'); if (e) { size_t n = (size_t)(e - p - 1); char *code = malloc(n + 1); memcpy(code, p + 1, n); code[n] = 0; char *v = command_subst(code); free(code); append_piece(&cur, &has, v, !sp_no_split, out); free(v); p = e + 1; continue; }
         }
         if (c == '~' && p == raw && (p[1] == '\0' || p[1] == '/')) { char *home = var_get("HOME"); if (home) { pc_buf_append(&cur, home, strlen(home)); p++; has = 1; continue; } }
         pc_buf_appendc(&cur, (char)c); p++; has = 1;
@@ -368,7 +369,7 @@ int expand_words(Word *w, int nw, char ***outv)
     fin.v[fin.n] = NULL;
     *outv = fin.v; return fin.n;
 }
-char *expand_one(const char *raw) { SV s; memset(&s, 0, sizeof(s)); expand_add(raw, &s, 0); PcBuf b; memset(&b, 0, sizeof(b)); pc_buf_init(&b); for (int i = 0; i < s.n; i++) pc_buf_append(&b, s.v[i], strlen(s.v[i])); size_t n = b.len; char *r = pc_buf_take(&b, &n); svfree(&s); return r ? r : dupstr(""); }
+char *expand_one(const char *raw) { SV s; memset(&s, 0, sizeof(s)); int saved_ns = sp_no_split; sp_no_split = 1; expand_add(raw, &s, 0); sp_no_split = saved_ns; PcBuf b; memset(&b, 0, sizeof(b)); pc_buf_init(&b); for (int i = 0; i < s.n; i++) pc_buf_append(&b, s.v[i], strlen(s.v[i])); size_t n = b.len; char *r = pc_buf_take(&b, &n); svfree(&s); return r ? r : dupstr(""); }
 static char *expand_heredoc(const char *raw) { SV s; memset(&s, 0, sizeof(s)); expand_add(raw, &s, 1); PcBuf b; memset(&b, 0, sizeof(b)); pc_buf_init(&b); for (int i = 0; i < s.n; i++) pc_buf_append(&b, s.v[i], strlen(s.v[i])); size_t n = b.len; char *r = pc_buf_take(&b, &n); svfree(&s); return r ? r : dupstr(""); }
 
 static int sp_temp_path(const char *tag, unsigned long seq, char *out, size_t cap)
@@ -393,12 +394,13 @@ static char *command_subst(const char *code)
     fflush(stdout); int saved = dup(1); int fd = open(cpath, O_WRONLY | O_CREAT | O_TRUNC, 0666);
     if (fd < 0) { if (saved >= 0) close(saved); return dupstr(""); }
     dup2(fd, 1); if (fd > 1) close(fd);
+    int saved_ns = sp_no_split; sp_no_split = 0;
     Shell snap = sh; Cmd *root = NULL; char err[400]; int rc = 0;
     if (parse_script(code, &root, err, sizeof(err)) != 0) { fprintf(stderr, "shellpretty: %s\n", err); rc = 2; }
     else { rc = eval_cmd(root); if (snap.exit_req) rc = snap.exit_code; }
     sp_last_subst_status = rc & 255;
     fflush(stdout); if (saved >= 0) { dup2(saved, 1); close(saved); }
-    sh = snap; sh.exit_req = 0; sh.exit_code = 0; sh.ret_flag = 0; sh.brk = 0; sh.cont = 0;
+    sh = snap; sp_no_split = saved_ns; sh.exit_req = 0; sh.exit_code = 0; sh.ret_flag = 0; sh.brk = 0; sh.cont = 0;
     PcBuf b; memset(&b, 0, sizeof(b)); pc_buf_init(&b); fd = open(cpath, O_RDONLY);
     if (fd >= 0) { char rb[4096]; ssize_t n; while ((n = read(fd, rb, sizeof(rb))) > 0) pc_buf_append(&b, rb, (size_t)n); close(fd); }
     unlink(cpath);
@@ -407,7 +409,7 @@ static char *command_subst(const char *code)
 #else
     int pp[2]; if (pipe(pp) != 0) return dupstr("");
     fflush(stdout); pid_t pid = fork();
-    if (pid == 0) { close(pp[0]); dup2(pp[1], 1); close(pp[1]); Shell saved = sh; saved.exit_req = 0; saved.exit_code = 0; saved.ret_flag = 0; Cmd *root = NULL; char err[400]; if (parse_script(code, &root, err, sizeof(err)) != 0) { fprintf(stderr, "shellpretty: %s\n", err); _exit(2); } int rc = eval_cmd(root); child_exit(saved.exit_req ? saved.exit_code : rc); }
+    if (pid == 0) { close(pp[0]); dup2(pp[1], 1); close(pp[1]); sp_no_split = 0; Shell saved = sh; saved.exit_req = 0; saved.exit_code = 0; saved.ret_flag = 0; Cmd *root = NULL; char err[400]; if (parse_script(code, &root, err, sizeof(err)) != 0) { fprintf(stderr, "shellpretty: %s\n", err); _exit(2); } int rc = eval_cmd(root); child_exit(saved.exit_req ? saved.exit_code : rc); }
     close(pp[1]); PcBuf b; memset(&b, 0, sizeof(b)); pc_buf_init(&b); char buf[4096]; ssize_t n;
     while ((n = read(pp[0], buf, sizeof(buf))) > 0) pc_buf_append(&b, buf, (size_t)n);
     close(pp[0]); int st = 0; waitpid(pid, &st, 0);
