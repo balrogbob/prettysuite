@@ -1355,9 +1355,17 @@ static int sp_pipe_stage_ok(Cmd *st)
 static int sp_pipe_stage_classify(SpawnStage *ss, const char *pb)
 {
     char *name = ss->argv[0];
-    if (is_builtin(name) || !strcmp(name, "sh") || !strcmp(name, "bash") || !strcmp(name, "shellpretty")) return 0;
+    if (!strcmp(name, "sh") || !strcmp(name, "bash") || !strcmp(name, "shellpretty")) return 0;
     for (Func *fn = sh.funcs; fn; fn = fn->next) if (!strcmp(fn->name, name)) return 0;
-    if (is_applet(name)) {
+    int map_builtin = 0;
+    if (!strcmp(name, "true") || !strcmp(name, "false") || !strcmp(name, "echo")) map_builtin = 1;
+    else if (!strcmp(name, "printf")) {
+        map_builtin = 1;
+        if (ss->argv[1] && ss->argv[1][0] == '-') map_builtin = 0;
+        for (int i = 1; i < ss->nstrings && map_builtin; i++) if (strstr(ss->argv[i], "\\u") || strstr(ss->argv[i], "\\U")) map_builtin = 0;
+    }
+    if (is_builtin(name) && !map_builtin) return 0;
+    if (map_builtin || is_applet(name)) {
         if (!pb) return 0;
         int n = 0; while (ss->argv[n]) n++;
         char **av = (char **)calloc((size_t)n + 2, sizeof(char *));
