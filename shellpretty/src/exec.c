@@ -1437,7 +1437,7 @@ static int make_mem_input(const char *data, size_t len)
     unlink(path);
     return fd;
 }
-static int sp_open_out(const char *path, int append)
+static int sp_open_out(const char *path, int append, int force)
 {
     if (append) {
 #ifdef __ANDOC_WINDOWS__
@@ -1446,7 +1446,7 @@ static int sp_open_out(const char *path, int append)
         return open(path, O_WRONLY | O_CREAT | O_APPEND, 0666);
 #endif
     }
-    if (sh.opt_C) {
+    if (sh.opt_C && !force) {
         struct stat st; if (stat(path, &st) == 0) { if (S_ISREG(st.st_mode)) { errno = EEXIST; return -1; } return open(path, O_WRONLY | O_CREAT | O_TRUNC, 0666); }
         return open(path, O_WRONLY | O_CREAT | O_EXCL, 0666);
     }
@@ -1465,7 +1465,7 @@ static int apply_redirs(Redir *r)
             char *t = r->target ? expand_one(r->target->raw) : NULL;
             if (r->ready) { free(t); t = dupstr(r->ready); }
             int both = !t || !strcmp(t, "/dev/null");
-            if (both) fd = null_write_fd(); else fd = sp_open_out(t, 0); free(t);
+            if (both) fd = null_write_fd(); else fd = sp_open_out(t, 0, 0); free(t);
             if (fd < 0) return -1; dup2(fd, 1); dup2(fd, 2); if (fd > 2) close(fd); continue;
         }
         if (r->kind == 10 || r->kind == 11) {
@@ -1485,7 +1485,7 @@ static int apply_redirs(Redir *r)
         }
         int isnull = !strcmp(t, "/dev/null");
         if (r->kind == 1 || r->kind == 14) { if (isnull) { int p[2]; if (pipe(p) != 0) { free(t); return -1; } close(p[1]); fd = p[0]; } else fd = open(t, O_RDONLY); }
-        else if (r->kind == 2 || r->kind == 4 || r->kind == 12) { if (isnull) fd = null_write_fd(); else fd = sp_open_out(t, 0); }
+        else if (r->kind == 2 || r->kind == 4 || r->kind == 12 || r->kind == 18) { if (isnull) fd = null_write_fd(); else fd = sp_open_out(t, 0, r->kind == 18); }
         else if (r->kind == 3 || r->kind == 5 || r->kind == 13) {
             if (isnull) fd = null_write_fd();
             else {

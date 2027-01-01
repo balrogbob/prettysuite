@@ -123,7 +123,7 @@ static int lex_all(const char *src, char *err, size_t ec)
                 j += 2; if (has_prefix || j > (size_t)i) { tok(TOP, src + i, j - (size_t)i, sl); i = (int)j; continue; }
             } else if (has_prefix && (src[j] == '>' || src[j] == '<')) {
                 j++;
-                if (src[j - 1] == '>' && src[j] == '>') j++;
+                if (src[j - 1] == '>' && src[j] == '>') j++; else if (src[j - 1] == '>' && src[j] == '|') j++;
                 if (j > (size_t)i + 1) { tok(TOP, src + i, j - (size_t)i, sl); i = (int)j; continue; }
             }
         }
@@ -134,7 +134,7 @@ static int lex_all(const char *src, char *err, size_t ec)
                 j++; while (isalnum((unsigned char)src[j]) || src[j] == '_') j++;
                 if (src[j] == '}' && (src[j + 1] == '>' || src[j + 1] == '<')) {
                     size_t k = j + 1;
-                    if (src[k] == '>') { k++; if (src[k] == '>') k++; }
+                    if (src[k] == '>') { k++; if (src[k] == '>') k++; else if (src[k] == '|') k++; }
                     else k++;
                     if (src[k] == '&') { k++; if (src[k] == '-') k++; else while (isdigit((unsigned char)src[k])) k++; }
                     tok(TOP, src + i, k - (size_t)i, sl); i = (int)k; continue;
@@ -142,7 +142,7 @@ static int lex_all(const char *src, char *err, size_t ec)
             }
         }
         /* operators */
-        static const char *ops[] = { "2>&1", "2>>", "&&", "||", "&>", ">&2", ">>", "2>", "<<", ";;&", ";&", ";;", ";", "|", "&", "<", ">", "(", ")", NULL };
+        static const char *ops[] = { "2>&1", "2>>", "&&", "||", "&>", ">&2", ">>", "2>", "<<", "<<<", ";;&", ";&", ";;", ";", "|", "&", "<", ">|", ">", "(", ")", NULL };
         if (opc(c) || (c == '2' && src[i + 1] == '>')) {
             int matched = 0;
             for (int k = 0; ops[k]; k++) {
@@ -256,7 +256,7 @@ static int fdvarredirop(const char *s) {
     for (const char *q = s + 1; q < rb; q++) if (!isalnum((unsigned char)*q) && *q != '_') return 0;
     if (!(isalpha((unsigned char)s[1]) || s[1] == '_')) return 0;
     const char *suf = rb + 1;
-    if (!strcmp(suf, ">") || !strcmp(suf, ">>") || !strcmp(suf, "<")) return 1;
+    if (!strcmp(suf, ">") || !strcmp(suf, ">|") || !strcmp(suf, ">>") || !strcmp(suf, "<")) return 1;
     if (!strcmp(suf, ">&") || !strcmp(suf, "<&")) return 1;
     if (!strncmp(suf, ">&", 2) && (isdigit((unsigned char)suf[2]) || suf[2] == '-')) return 1;
     if (!strncmp(suf, "<&", 2) && (isdigit((unsigned char)suf[2]) || suf[2] == '-')) return 1;
@@ -266,7 +266,7 @@ static int genericredirop(const char *s) {
     size_t gi = 0; while (isdigit((unsigned char)s[gi])) gi++;
     const char *suf = s + gi;
     if (!gi) { if (!strcmp(suf, ">&") || !strcmp(suf, "<&")) return 1; if (!strncmp(suf, ">&", 2) && (isdigit((unsigned char)suf[2]) || suf[2] == '-')) return 1; if (!strncmp(suf, "<&", 2) && (isdigit((unsigned char)suf[2]) || suf[2] == '-')) return 1; return 0; }
-    if (!strcmp(suf, ">") || !strcmp(suf, ">>") || !strcmp(suf, "<")) return 1;
+    if (!strcmp(suf, ">") || !strcmp(suf, ">|") || !strcmp(suf, ">>") || !strcmp(suf, "<")) return 1;
     if (!strcmp(suf, ">&") || !strcmp(suf, "<&")) return 1;
     if (!strncmp(suf, ">&", 2) && (isdigit((unsigned char)suf[2]) || suf[2] == '-')) return 1;
     if (!strncmp(suf, "<&", 2) && (isdigit((unsigned char)suf[2]) || suf[2] == '-')) return 1;
@@ -275,13 +275,13 @@ static int genericredirop(const char *s) {
 static int redirop(void) {
     if (tv[tp].type == THD || tv[tp].type == 10 || tv[tp].type == 11) return 1;
     if (tv[tp].type != TOP) return 0;
-    return !strcmp(tv[tp].s, "<") || !strcmp(tv[tp].s, ">") || !strcmp(tv[tp].s, ">>") || !strcmp(tv[tp].s, "2>") || !strcmp(tv[tp].s, "2>>") || !strcmp(tv[tp].s, "2>&1") || !strcmp(tv[tp].s, ">&2") || !strcmp(tv[tp].s, "&>") || !strcmp(tv[tp].s, "<<<") || tv[tp].type == THD || genericredirop(tv[tp].s) || fdvarredirop(tv[tp].s);
+    return !strcmp(tv[tp].s, "<") || !strcmp(tv[tp].s, ">") || !strcmp(tv[tp].s, ">|") || !strcmp(tv[tp].s, ">>") || !strcmp(tv[tp].s, "2>") || !strcmp(tv[tp].s, "2>>") || !strcmp(tv[tp].s, "2>&1") || !strcmp(tv[tp].s, ">&2") || !strcmp(tv[tp].s, "&>") || !strcmp(tv[tp].s, "<<<") || tv[tp].type == THD || genericredirop(tv[tp].s) || fdvarredirop(tv[tp].s);
 }
 static Redir *parseredir(void)
 {
     Tok *t = &tv[tp]; int kind = 0, fd = 0; int line = t->line;
     if (t->type == THD || t->type == 10 || t->type == 11) { kind = t->type == 11 ? 11 : 10; fd = 0; }
-    else if (!strcmp(t->s, "<")) { kind = 1; fd = 0; } else if (!strcmp(t->s, ">")) { kind = 2; fd = 1; } else if (!strcmp(t->s, ">>")) { kind = 3; fd = 1; }
+    else if (!strcmp(t->s, "<")) { kind = 1; fd = 0; } else if (!strcmp(t->s, ">")) { kind = 2; fd = 1; } else if (!strcmp(t->s, ">|")) { kind = 18; fd = 1; } else if (!strcmp(t->s, ">>")) { kind = 3; fd = 1; }
     else if (!strcmp(t->s, "2>")) { kind = 4; fd = 2; } else if (!strcmp(t->s, "2>>")) { kind = 5; fd = 2; } else if (!strcmp(t->s, "2>&1")) { kind = 6; fd = 2; }
     else if (!strcmp(t->s, ">&2")) { kind = 7; fd = 1; } else if (!strcmp(t->s, "&>")) { kind = 8; fd = 1; } else if (!strcmp(t->s, "<<<")) { kind = 9; fd = 0; }
     const char *dup_tgt = NULL; const char *gs = t->s;
@@ -290,6 +290,7 @@ static Redir *parseredir(void)
         if (gs[0] == '{') {
             const char *rb = strchr(gs, '}'); if (!rb) return NULL; gi = (size_t)(rb - gs) + 1; suf = gs + gi;
             if (!strcmp(suf, ">")) { kind = 12; }
+            else if (!strcmp(suf, ">|")) { kind = 18; }
             else if (!strcmp(suf, ">>")) { kind = 13; }
             else if (!strcmp(suf, "<")) { kind = 14; }
             else if (!strcmp(suf, ">&-")) { kind = 17; }
@@ -301,6 +302,7 @@ static Redir *parseredir(void)
             suf = gs + gi;
             if (!gi) { if (!strncmp(suf, ">&", 2)) gd = 1; else if (!strncmp(suf, "<&", 2)) gd = 0; }
             if (!strcmp(suf, ">")) { kind = 12; fd = gd; }
+            else if (!strcmp(suf, ">|")) { kind = 18; fd = gd; }
             else if (!strcmp(suf, ">>")) { kind = 13; fd = gd; }
             else if (!strcmp(suf, "<")) { kind = 14; fd = gd; }
             else if (!strcmp(suf, ">&") || !strcmp(suf, "<&")) { kind = suf[0] == '>' ? 15 : 16; fd = gd; }
