@@ -80,6 +80,8 @@ int pb_gzip(int argc, char **argv, const char *name);
 int pb_tar(int argc, char **argv, const char *name);
 int pb_zip(int argc, char **argv, const char *name);
 int pb_unzip(int argc, char **argv, const char *name);
+int pb_sed(int argc, char **argv, const char *name);
+int pb_df(int argc, char **argv, const char *name);
 
 /* System/applets */
 int pb_env(int argc, char **argv, const char *name);
