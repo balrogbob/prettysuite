@@ -192,6 +192,18 @@ static int lex_all(const char *src, char *err, size_t ec)
                 while (i < n && src[i] != '\'') { if (src[i] == '\\' && i + 1 < n) pc_buf_appendc(&w, src[i++]); pc_buf_appendc(&w, src[i++]); }
                 if (i < n) pc_buf_appendc(&w, src[i++]); continue;
             }
+            if ((c == '@' || c == '?' || c == '*' || c == '+' || c == '!') && src[i + 1] == '(') {
+                pc_buf_appendc(&w, (char)c); pc_buf_appendc(&w, '('); i += 2; int ed = 1;
+                while (i < n && ed > 0) {
+                    unsigned char ec = (unsigned char)src[i];
+                    if (ec == '\\' && i + 1 < n) { pc_buf_appendc(&w, src[i++]); pc_buf_appendc(&w, src[i++]); continue; }
+                    if (ec == '(') ed++; else if (ec == ')') ed--;
+                    if (ec == '\n') line++;
+                    pc_buf_appendc(&w, src[i++]);
+                }
+                if (ed) { snprintf(err, ec, "line %d: unterminated extglob pattern", sl); pc_buf_free(&w); return -1; }
+                continue;
+            }
             if (isspace(c) || opc(c)) break;
             pc_buf_appendc(&w, (char)c); i++;
         }

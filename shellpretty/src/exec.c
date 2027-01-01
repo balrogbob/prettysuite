@@ -117,9 +117,124 @@ static int sp_ns_end(NativeSnap *ns, int r)
 }
 #endif
 
+/* ---------------------------- extglob matching ---------------------------- */
+static int sp_eg_match(const char *p, const char *s);
+static const char *sp_eg_close(const char *open)
+{
+    int depth = 1; const char *q = open + 1;
+    while (*q) {
+        if (*q == '\\' && q[1]) { q += 2; continue; }
+        if (*q == '(') depth++;
+        else if (*q == ')') { depth--; if (!depth) return q; }
+        q++;
+    }
+    return NULL;
+}
+static int sp_eg_any_full(const char *inside, const char *s)
+{
+    const char *a = inside; int depth = 0;
+    for (const char *q = inside;; q++) {
+        if (*q == '\\' && q[1]) { q++; continue; }
+        if (*q == '(') depth++;
+        else if (*q == ')' && depth > 0) depth--;
+        if ((*q == '|' && depth == 0) || *q == '\0') {
+            size_t l = (size_t)(q - a); char *seg = (char *)malloc(l + 1); memcpy(seg, a, l); seg[l] = 0;
+            int hit = sp_eg_match(seg, s); free(seg);
+            if (hit) return 1;
+            if (*q == '\0') break;
+            a = q + 1;
+        }
+    }
+    return 0;
+}
+static int sp_eg_any_tail(const char *inside, const char *tail, const char *s)
+{
+    const char *a = inside; int depth = 0;
+    for (const char *q = inside;; q++) {
+        if (*q == '\\' && q[1]) { q++; continue; }
+        if (*q == '(') depth++;
+        else if (*q == ')' && depth > 0) depth--;
+        if ((*q == '|' && depth == 0) || *q == '\0') {
+            size_t l = (size_t)(q - a), tl = strlen(tail); char *comb = (char *)malloc(l + tl + 1);
+            memcpy(comb, a, l); memcpy(comb + l, tail, tl + 1);
+            int hit = sp_eg_match(comb, s); free(comb);
+            if (hit) return 1;
+            if (*q == '\0') break;
+            a = q + 1;
+        }
+    }
+    return 0;
+}
+static int sp_eg_plus(const char *inside, const char *tail, const char *s)
+{
+    const char *a = inside; int depth = 0;
+    for (const char *q = inside;; q++) {
+        if (*q == '\\' && q[1]) { q++; continue; }
+        if (*q == '(') depth++;
+        else if (*q == ')' && depth > 0) depth--;
+        if ((*q == '|' && depth == 0) || *q == '\0') {
+            size_t l = (size_t)(q - a); char *seg = (char *)malloc(l + 1); memcpy(seg, a, l); seg[l] = 0;
+            size_t sl = strlen(s);
+            for (size_t k = 1; k <= sl; k++) {
+                char *pre = (char *)malloc(k + 1); memcpy(pre, s, k); pre[k] = 0;
+                int hit = sp_eg_match(seg, pre); free(pre);
+                if (hit && (sp_eg_match(tail, s + k) || sp_eg_plus(inside, tail, s + k))) { free(seg); return 1; }
+            }
+            free(seg);
+            if (*q == '\0') break;
+            a = q + 1;
+        }
+    }
+    return 0;
+}
+static int sp_eg_not(const char *inside, const char *tail, const char *s)
+{
+    if (!*tail) return !sp_eg_any_full(inside, s);
+    size_t sl = strlen(s);
+    for (size_t k = 0; k <= sl; k++) {
+        if (!sp_eg_match(tail, s + k)) continue;
+        char *pre = (char *)malloc(k + 1); memcpy(pre, s, k); pre[k] = 0;
+        int excluded = sp_eg_any_full(inside, pre); free(pre);
+        if (!excluded) return 1;
+    }
+    return 0;
+}
+static int sp_eg_match(const char *p, const char *s)
+{
+    while (*p) {
+        char c = *p;
+        if ((c == '@' || c == '?' || c == '*' || c == '+' || c == '!') && p[1] == '(') {
+            const char *close = sp_eg_close(p + 1); if (!close) { if (c != *s) return 0; p++; if (*s) s++; continue; }
+            size_t il = (size_t)(close - (p + 2)); char *inside = (char *)malloc(il + 1); memcpy(inside, p + 2, il); inside[il] = 0;
+            const char *tail = close + 1; int res = 0;
+            if (c == '@') res = sp_eg_any_tail(inside, tail, s);
+            else if (c == '?') res = sp_eg_match(tail, s) || sp_eg_any_tail(inside, tail, s);
+            else if (c == '+') res = sp_eg_plus(inside, tail, s);
+            else if (c == '*') res = sp_eg_match(tail, s) || sp_eg_plus(inside, tail, s);
+            else res = sp_eg_not(inside, tail, s);
+            free(inside); return res;
+        }
+        if (c == '*') { while (*p == '*') p++; if (!*p) return 1; for (; *s; s++) if (sp_eg_match(p, s)) return 1; return sp_eg_match(p, ""); }
+        if (c == '?') { if (!*s) return 0; p++; s++; continue; }
+        if (c == '[') {
+            const char *q = p + 1; int neg = 0; if (*q == '!' || *q == '^') { neg = 1; q++; }
+            int hit = 0;
+            while (*q && *q != ']') {
+                if (q[1] == '-' && q[2] && q[2] != ']') { if ((unsigned char)*s >= (unsigned char)q[0] && (unsigned char)*s <= (unsigned char)q[2]) hit = 1; q += 3; }
+                else { if (*s == *q) hit = 1; q++; }
+            }
+            if (*q != ']' || !*s || hit == neg) return 0; p = q + 1; s++; continue;
+        }
+        if (*p == '\\' && p[1]) p++;
+        if (*p != *s) return 0; p++; if (*s) s++;
+    }
+    return !*s;
+}
+
 /* ---------------------------- glob matching ---------------------------- */
 int glob_match(const char *p, const char *s)
 {
+    if (sp_shopt_opts & 1) return sp_eg_match(p, s);
     while (*p) {
         if (*p == '*') { while (*p == '*') p++; if (!*p) return 1; for (; *s; s++) if (glob_match(p, s)) return 1; return glob_match(p, ""); }
         if (*p == '?') { if (!*s) return 0; p++; s++; continue; }
@@ -322,7 +437,7 @@ static char *param_expand(const char *raw, size_t *used, int *quoted)
             }
             free(pat); size_t cl = cb.len; char *cr = pc_buf_take(&cb, &cl); return cr ? cr : dupstr("");
         }
-        char *op = NULL; for (char *oq = expr; *oq; oq++) if (*oq == '?' || *oq == '=' || *oq == '+' || *oq == '-') { op = oq; break; }
+        char *op = NULL; for (char *oq = expr; *oq; oq++) { if (*oq == '?' || *oq == '=' || *oq == '+' || *oq == '-') { op = oq; break; } if (!isalnum((unsigned char)*oq) && *oq != '_' && *oq != '@' && *oq != '*') break; }
         if (!colon && op && op > expr) {
             char opc = *op; *op = 0; char *val = var_get(expr); int opnum = expr[0] != 0;
             for (char *dq = expr; *dq; dq++) if (!isdigit((unsigned char)*dq)) { opnum = 0; break; }
@@ -387,7 +502,7 @@ static char *param_expand(const char *raw, size_t *used, int *quoted)
                 if (!found) pc_buf_append(&o, v, vl);
             }
             else {
-                int haswild = 0; for (const char *pp = epat; *pp; pp++) { if (*pp == '\\' && pp[1]) { pp++; continue; } if (*pp == '*' || *pp == '?' || *pp == '[') haswild = 1; }
+                int haswild = 0; for (const char *pp = epat; *pp; pp++) { if (*pp == '\\' && pp[1]) { pp++; continue; } if (*pp == '*' || *pp == '?' || *pp == '[') haswild = 1; if ((sp_shopt_opts & 1) && (*pp == '@' || *pp == '+' || *pp == '?' || *pp == '*' || *pp == '!') && pp[1] == '(') haswild = 1; }
                 if (!haswild) {
                     PcBuf lit; memset(&lit, 0, sizeof(lit)); pc_buf_init(&lit);
                     for (const char *pp = epat; *pp; pp++) { if (*pp == '\\' && pp[1]) pp++; pc_buf_appendc(&lit, *pp); }
@@ -452,7 +567,7 @@ static char *param_expand(const char *raw, size_t *used, int *quoted)
     *used = 1; return dupstr("$");
 }
 
-static int field_wild(const char *s) { int q = 0; for (; *s; s++) { if (*s == '\\') { if (s[1]) s++; continue; } if (*s == '*' || *s == '?' || *s == '[') q = 1; } return q; }
+static int field_wild(const char *s) { int q = 0; for (; *s; s++) { if (*s == '\\') { if (s[1]) s++; continue; } if (*s == '*' || *s == '?' || *s == '[') q = 1; if ((sp_shopt_opts & 1) && (*s == '@' || *s == '+' || *s == '?' || *s == '*' || *s == '!') && s[1] == '(') q = 1; } return q; }
 static void append_qchar(PcBuf *b, char c) { if (c == '\\' || c == '*' || c == '?' || c == '[') pc_buf_appendc(b, '\\'); pc_buf_appendc(b, c); }
 static void append_qstr(PcBuf *b, const char *s) { while (*s) append_qchar(b, *s++); }
 static void unesc_copy(const char *s, char *d, size_t cap)
