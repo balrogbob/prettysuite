@@ -665,6 +665,12 @@ static void brace_expand_raw(const char *raw, SV *out, int depth)
             } else {
                 char *dots = strstr(content, ".."); if (dots) {
                     *dots = 0; char *stepstr = strstr(dots + 2, ".."); long step = 1; if (stepstr) { *stepstr = 0; step = atol(stepstr + 2); if (!step) step = 1; if (step < 0) step = -step; }
+                    if (strlen(content) == 1 && strlen(dots + 2) == 1 && isalpha((unsigned char)content[0]) && isalpha((unsigned char)(dots + 2)[0])) {
+                        int sc = (unsigned char)content[0], ec = (unsigned char)(dots + 2)[0];
+                        if (sc <= ec) { for (int cc = sc; cc <= ec && np < 200; cc += (int)step) { char b[2] = { (char)cc, 0 }; parts[np++] = pc_strdup(b); } }
+                        else { for (int cc = sc; cc >= ec && np < 200; cc -= (int)step) { char b[2] = { (char)cc, 0 }; parts[np++] = pc_strdup(b); } }
+                        goto brace_parts_done;
+                    }
                     long start = atol(content), end = atol(dots + 2);
                     int pad = (content[0] == '0' && content[1]) || ((dots + 2)[0] == '0' && (dots + 2)[1]);
                     int width = 0; if (pad) { size_t l1 = strlen(content), l2 = strlen(dots + 2); width = (int)(l1 > l2 ? l1 : l2); }
@@ -672,6 +678,7 @@ static void brace_expand_raw(const char *raw, SV *out, int depth)
                     else { for (long v = start; v >= end && np < 200; v -= step) { char b[32]; if (pad) snprintf(b, sizeof(b), "%0*ld", width, v); else snprintf(b, sizeof(b), "%ld", v); parts[np++] = pc_strdup(b); } }
                 }
             }
+            brace_parts_done:;
             for (int k = 0; k < np; k++) {
                 PcBuf cand; memset(&cand, 0, sizeof(cand)); pc_buf_init(&cand);
                 pc_buf_append(&cand, raw, (size_t)i); pc_buf_append(&cand, parts[k], strlen(parts[k])); pc_buf_append(&cand, raw + close + 1, (size_t)(n - close - 1));
@@ -905,7 +912,7 @@ static int do_cd(char **v, int n)
 }
 static int test_is_unary2(const char *op)
 {
-    return !strcmp(op, "-n") || !strcmp(op, "-z") || !strcmp(op, "-f") || !strcmp(op, "-d") || !strcmp(op, "-e") || !strcmp(op, "-s") || !strcmp(op, "-L") || !strcmp(op, "-h") || !strcmp(op, "-r") || !strcmp(op, "-w") || !strcmp(op, "-x") || !strcmp(op, "-a") || !strcmp(op, "-v") || !strcmp(op, "-o");
+    return !strcmp(op, "-n") || !strcmp(op, "-z") || !strcmp(op, "-f") || !strcmp(op, "-d") || !strcmp(op, "-e") || !strcmp(op, "-s") || !strcmp(op, "-L") || !strcmp(op, "-h") || !strcmp(op, "-r") || !strcmp(op, "-w") || !strcmp(op, "-x") || !strcmp(op, "-a") || !strcmp(op, "-v") || !strcmp(op, "-o") || !strcmp(op, "-t") || !strcmp(op, "-p") || !strcmp(op, "-S") || !strcmp(op, "-b") || !strcmp(op, "-c") || !strcmp(op, "-g") || !strcmp(op, "-u") || !strcmp(op, "-k");
 }
 static int test_is_binary(const char *op)
 {
@@ -927,6 +934,14 @@ static int test_unary_op(const char *op, const char *x, int *err)
     if (!strcmp(op, "-r")) return access(x, R_OK) == 0;
     if (!strcmp(op, "-w")) return access(x, W_OK) == 0;
     if (!strcmp(op, "-x")) return access(x, X_OK) == 0;
+    if (!strcmp(op, "-t")) return isatty(atoi(x)) == 1;
+    if (!strcmp(op, "-p")) return stat(x, &st) == 0 && S_ISFIFO(st.st_mode);
+    if (!strcmp(op, "-S")) return stat(x, &st) == 0 && S_ISSOCK(st.st_mode);
+    if (!strcmp(op, "-b")) return stat(x, &st) == 0 && S_ISBLK(st.st_mode);
+    if (!strcmp(op, "-c")) return stat(x, &st) == 0 && S_ISCHR(st.st_mode);
+    if (!strcmp(op, "-g")) return stat(x, &st) == 0 && (st.st_mode & S_ISGID);
+    if (!strcmp(op, "-u")) return stat(x, &st) == 0 && (st.st_mode & S_ISUID);
+    if (!strcmp(op, "-k")) return stat(x, &st) == 0 && (st.st_mode & S_ISVTX);
     *err = 1; return 0;
 }
 static int test_binary_op(const char *a, const char *op, const char *b, int *err)
@@ -1087,6 +1102,129 @@ static int sp_do_umask(Cmd *node, char **v, int n)
     if (bad || !anytok) { sp_err(node->line, "umask: %s: invalid symbolic mode", arg); return 1; }
     umask((mode_t)((~allowed) & 0777)); return 0;
 }
+
+static int sp_is_ifs_ws(char c, const char *ifs) { return (c == ' ' || c == '\t' || c == '\n') && strchr(ifs, c) != NULL; }
+static int sp_is_ifs_nonws(char c, const char *ifs) { return !sp_is_ifs_ws(c, ifs) && strchr(ifs, c) != NULL; }
+static char *sp_printf_q(const char *s)
+{
+    if (!*s) return dupstr("''");
+    int safe = 1, ctrl = 0;
+    for (const unsigned char *q = (const unsigned char *)s; *q; q++) {
+        if (*q < 0x20 || *q == 0x7f) { ctrl = 1; break; }
+        if (*q < 0x80 && !(isalnum(*q) || strchr("_@%+=:./-", *q))) { safe = 0; }
+    }
+    if (safe && !ctrl) return dupstr(s);
+    PcBuf b; memset(&b, 0, sizeof(b)); pc_buf_init(&b);
+    if (ctrl) {
+        pc_buf_append(&b, "$'", 2);
+        for (const unsigned char *q = (const unsigned char *)s; *q; q++) {
+            unsigned char c = *q;
+            if (c == '\n') pc_buf_append(&b, "\\n", 2);
+            else if (c == '\t') pc_buf_append(&b, "\\t", 2);
+            else if (c == '\r') pc_buf_append(&b, "\\r", 2);
+            else if (c == '\\') pc_buf_append(&b, "\\\\", 2);
+            else if (c == '\'') pc_buf_append(&b, "\\'", 2);
+            else if (c < 0x20 || c == 0x7f) { char esc[8]; snprintf(esc, sizeof(esc), "\\%03o", (unsigned)c); pc_buf_append(&b, esc, strlen(esc)); }
+            else pc_buf_appendc(&b, (char)c);
+        }
+        pc_buf_appendc(&b, '\'');
+    } else {
+        for (const unsigned char *q = (const unsigned char *)s; *q; q++) {
+            if (*q >= 0x80 || isalnum(*q) || strchr("_@%+=:./-", *q)) pc_buf_appendc(&b, (char)*q);
+            else { pc_buf_appendc(&b, '\\'); pc_buf_appendc(&b, (char)*q); }
+        }
+    }
+    size_t n = b.len; char *r = pc_buf_take(&b, &n); return r ? r : dupstr("''");
+}
+static int sp_do_read(Cmd *node, char **v, int n)
+{
+    int raw = 0, i = 1, delim = '\n', nchars = -1;
+    while (i < n && v[i][0] == '-' && v[i][1]) {
+        if (!strcmp(v[i], "--")) { i++; break; }
+        if (!strcmp(v[i], "-r")) { raw = 1; i++; continue; }
+        if (!strcmp(v[i], "-d")) { if (i + 1 >= n) { sp_err(node->line, "read: -d: option requires an argument"); return 2; } i++; delim = v[i][0] ? (unsigned char)v[i][0] : '\0'; i++; continue; }
+        if (!strcmp(v[i], "-n")) { if (i + 1 >= n) { sp_err(node->line, "read: -n: option requires an argument"); return 2; } i++; nchars = atoi(v[i]); if (nchars < 0) nchars = 0; i++; continue; }
+        if (!strcmp(v[i], "-")) break;
+        sp_err(node->line, "read: unsupported option %s", v[i]); return 2;
+    }
+    PcBuf line; memset(&line, 0, sizeof(line)); pc_buf_init(&line); char ch = 0; int gotany = 0; int more = 0; int nread = 0;
+    do {
+        more = 0; int saw_nl = 0;
+        for (;;) { if (nchars >= 0 && nread >= nchars) break; ssize_t rr = read(0, &ch, 1); if (rr != 1) break; gotany = 1; if (ch == delim) { if (delim == '\n') saw_nl = 1; break; } pc_buf_appendc(&line, ch); nread++; }
+        if (delim == '\n' && line.len && line.s[line.len - 1] == '\r') line.len--;
+        if (!raw && saw_nl && line.len && line.s[line.len - 1] == '\\') { line.len--; more = 1; }
+    } while (more);
+    if (!gotany) { pc_buf_free(&line); return 1; }
+    if (line.s) line.s[line.len] = 0;
+    const char *lp = line.s ? line.s : "";
+    int nvars = n - i;
+    if (nvars <= 0) {
+        PcBuf f; memset(&f, 0, sizeof(f)); pc_buf_init(&f);
+        for (const char *q = lp; *q; q++) { if (!raw && *q == '\\' && q[1]) q++; pc_buf_appendc(&f, *q); }
+        var_set("REPLY", f.s ? f.s : "", 0); pc_buf_free(&f); pc_buf_free(&line); return 0;
+    }
+    const char *ifs = var_get("IFS"); if (!ifs) ifs = " \t\n";
+    int ifs_empty = ifs[0] == '\0';
+    int ifs_custom = ifs[0] && ifs[1] == '\0' && ifs[0] != ' ' && ifs[0] != '\t' && ifs[0] != '\n';
+    if (ifs_empty) {
+        for (int k = 0; k < nvars; k++) {
+            PcBuf f; memset(&f, 0, sizeof(f)); pc_buf_init(&f);
+            if (k == 0) for (const char *q = lp; *q; q++) { if (!raw && *q == '\\' && q[1]) q++; pc_buf_appendc(&f, *q); }
+            var_set(v[i + k], f.s ? f.s : "", 0); pc_buf_free(&f);
+        }
+        pc_buf_free(&line); return 0;
+    }
+    int has_nonws = 0; for (const char *q = ifs; *q; q++) if (sp_is_ifs_nonws(*q, ifs)) has_nonws = 1;
+    if (has_nonws && strlen(ifs) > 1) {
+        const char *p = lp;
+        for (int k = 0; k < nvars; k++) {
+            PcBuf f; memset(&f, 0, sizeof(f)); pc_buf_init(&f);
+            if (k < nvars - 1) {
+                while (*p && sp_is_ifs_ws(*p, ifs)) p++;
+                if (*p && sp_is_ifs_nonws(*p, ifs)) { var_set(v[i + k], "", 0); p++; while (*p && sp_is_ifs_ws(*p, ifs)) p++; pc_buf_free(&f); continue; }
+                while (*p && !sp_is_ifs_ws(*p, ifs) && !sp_is_ifs_nonws(*p, ifs)) { if (!raw && *p == '\\' && p[1]) { p++; pc_buf_appendc(&f, *p++); continue; } pc_buf_appendc(&f, *p++); }
+                var_set(v[i + k], f.s ? f.s : "", 0);
+                if (*p && sp_is_ifs_ws(*p, ifs)) { while (*p && sp_is_ifs_ws(*p, ifs)) p++; if (*p && sp_is_ifs_nonws(*p, ifs)) { p++; while (*p && sp_is_ifs_ws(*p, ifs)) p++; } }
+                else if (*p && sp_is_ifs_nonws(*p, ifs)) { p++; while (*p && sp_is_ifs_ws(*p, ifs)) p++; }
+            } else {
+                while (*p && sp_is_ifs_ws(*p, ifs)) p++;
+                const char *end = p + strlen(p); while (end > p && strchr(ifs, end[-1])) end--;
+                for (const char *q = p; q < end; q++) { if (!raw && *q == '\\' && q + 1 < end) q++; pc_buf_appendc(&f, *q); }
+                var_set(v[i + k], f.s ? f.s : "", 0); p += strlen(p);
+            }
+            pc_buf_free(&f);
+        }
+        pc_buf_free(&line); return 0;
+    }
+    const char *p = lp;
+    for (int k = 0; k < nvars; k++) {
+        while (!ifs_custom && (*p == ' ' || *p == '\t')) p++;
+        PcBuf f; memset(&f, 0, sizeof(f)); pc_buf_init(&f);
+        if (ifs_custom) {
+            char delim = ifs[0];
+            if (k < nvars - 1) {
+                while (*p) { if (!raw && *p == '\\') { p++; if (*p) { pc_buf_appendc(&f, *p); p++; } continue; } if (*p == delim) break; pc_buf_appendc(&f, *p); p++; }
+                var_set(v[i + k], f.s ? f.s : "", 0); if (*p == delim) p++;
+            } else {
+                const char *end = p + strlen(p); while (end > p && end[-1] == delim) end--;
+                for (const char *q = p; q < end; q++) { if (!raw && *q == '\\' && q + 1 < end) q++; pc_buf_appendc(&f, *q); }
+                var_set(v[i + k], f.s ? f.s : "", 0); p += strlen(p);
+            }
+            pc_buf_free(&f); continue;
+        }
+        if (k < nvars - 1) {
+            while (*p) { if (!raw && *p == '\\') { p++; if (*p) { pc_buf_appendc(&f, *p); p++; } continue; } if (*p == ' ' || *p == '\t') break; pc_buf_appendc(&f, *p); p++; }
+            var_set(v[i + k], f.s ? f.s : "", 0);
+        } else {
+            const char *end = p + strlen(p); while (end > p && (end[-1] == ' ' || end[-1] == '\t')) end--;
+            for (const char *q = p; q < end; q++) { if (!raw && *q == '\\' && q + 1 < end) q++; pc_buf_appendc(&f, *q); }
+            var_set(v[i + k], f.s ? f.s : "", 0); p += strlen(p);
+        }
+        pc_buf_free(&f);
+    }
+    pc_buf_free(&line); return 0;
+}
+
 static int builtin(char **v, int n, Cmd *node)
 {
     const char *c = v[0]; int rc = 0;
@@ -1194,6 +1332,7 @@ static int builtin(char **v, int n, Cmd *node)
                 else if (spec == 'u' || spec == 'o' || spec == 'x' || spec == 'X') { snprintf(fmt2, sizeof(fmt2), "%s%sll%c", flags, width, spec); fprintf(out, fmt2, (unsigned long long)strtoull(arg, NULL, 0)); }
                 else if (spec == 'c') { snprintf(fmt2, sizeof(fmt2), "%s%sc", flags, width); fprintf(out, fmt2, (arg && *arg) ? *arg : 0); }
                 else if (spec == 'f' || spec == 'F' || spec == 'e' || spec == 'g') { snprintf(fmt2, sizeof(fmt2), "%s%s%c", flags, width, spec); fprintf(out, fmt2, strtod(arg, NULL)); }
+                else if (spec == 'q') { char *qv = sp_printf_q(arg); snprintf(fmt2, sizeof(fmt2), "%s%ss", flags, width); fprintf(out, fmt2, qv); free(qv); }
                 else { fputc('%', out); fputc(spec, out); }
             }
         } while (any && ai < n);
@@ -1221,85 +1360,7 @@ static int builtin(char **v, int n, Cmd *node)
         else if (sawdd) { sh.args = NULL; sh.nargs = 0; }
         return 0;
     }
-    if (!strcmp(c, "read")) {
-        int raw = 0, i = 1;
-        while (i < n && v[i][0] == '-') {
-            if (!strcmp(v[i], "--")) { i++; break; }
-            if (!strcmp(v[i], "-r")) { raw = 1; i++; continue; }
-            if (!strcmp(v[i], "-")) break;
-            sp_err(node->line, "read: unsupported option %s", v[i]); return 2;
-        }
-        PcBuf line; memset(&line, 0, sizeof(line)); pc_buf_init(&line); char ch = 0; int gotany = 0; int more = 0;
-        do {
-            more = 0; int saw_nl = 0;
-            while (read(0, &ch, 1) == 1) { gotany = 1; if (ch == '\n') { saw_nl = 1; break; } pc_buf_appendc(&line, ch); }
-            if (line.len && line.s[line.len - 1] == '\r') line.len--;
-            if (!raw && saw_nl && line.len && line.s[line.len - 1] == '\\') { line.len--; more = 1; }
-        } while (more);
-        if (!gotany) { pc_buf_free(&line); return 1; }
-        if (line.s) line.s[line.len] = 0;
-        const char *lp = line.s ? line.s : "";
-        int nvars = n - i;
-        if (nvars <= 0) {
-            PcBuf f; memset(&f, 0, sizeof(f)); pc_buf_init(&f);
-            for (const char *q = lp; *q; q++) { if (!raw && *q == '\\' && q[1]) q++; pc_buf_appendc(&f, *q); }
-            var_set("REPLY", f.s ? f.s : "", 0); pc_buf_free(&f); pc_buf_free(&line); return 0;
-        }
-        const char *ifs = var_get("IFS");
-        int ifs_empty = ifs && ifs[0] == '\0';
-        int ifs_custom = ifs && ifs[1] == '\0' && ifs[0] != ' ' && ifs[0] != '\t' && ifs[0] != '\n';
-        if (ifs_empty) {
-            for (int k = 0; k < nvars; k++) {
-                PcBuf f; memset(&f, 0, sizeof(f)); pc_buf_init(&f);
-                if (k == 0) for (const char *q = lp; *q; q++) { if (!raw && *q == '\\' && q[1]) q++; pc_buf_appendc(&f, *q); }
-                var_set(v[i + k], f.s ? f.s : "", 0); pc_buf_free(&f);
-            }
-            pc_buf_free(&line); return 0;
-        }
-        const char *p = lp;
-        for (int k = 0; k < nvars; k++) {
-            while (!ifs_custom && (*p == ' ' || *p == '\t')) p++;
-            PcBuf f; memset(&f, 0, sizeof(f)); pc_buf_init(&f);
-            if (ifs_custom) {
-                char delim = ifs[0];
-                if (k < nvars - 1) {
-                    while (*p) {
-                        if (!raw && *p == '\\') { p++; if (*p) { pc_buf_appendc(&f, *p); p++; } continue; }
-                        if (*p == delim) break;
-                        pc_buf_appendc(&f, *p); p++;
-                    }
-                    var_set(v[i + k], f.s ? f.s : "", 0);
-                    if (*p == delim) p++;
-                } else {
-                    const char *end = p + strlen(p);
-                    while (end > p && end[-1] == delim) end--;
-                    for (const char *q = p; q < end; q++) { if (!raw && *q == '\\' && q + 1 < end) q++; pc_buf_appendc(&f, *q); }
-                    var_set(v[i + k], f.s ? f.s : "", 0);
-                    p += strlen(p);
-                }
-                pc_buf_free(&f); continue;
-            }
-            if (k < nvars - 1) {
-                while (*p) {
-                    if (!raw && *p == '\\') { p++; if (*p) { pc_buf_appendc(&f, *p); p++; } continue; }
-                    if (*p == ' ' || *p == '\t') break;
-                    pc_buf_appendc(&f, *p); p++;
-                }
-                var_set(v[i + k], f.s ? f.s : "", 0);
-            } else {
-                const char *end = p + strlen(p);
-                while (end > p && (end[-1] == ' ' || end[-1] == '\t')) end--;
-                for (const char *q = p; q < end; q++) {
-                    if (!raw && *q == '\\' && q + 1 < end) q++;
-                    pc_buf_appendc(&f, *q);
-                }
-                var_set(v[i + k], f.s ? f.s : "", 0);
-                p += strlen(p);
-            }
-            pc_buf_free(&f);
-        }
-        pc_buf_free(&line); return 0;
-    }
+    if (!strcmp(c, "read")) return sp_do_read(node, v, n);
     if (!strcmp(c, "eval")) { PcBuf b; memset(&b, 0, sizeof(b)); pc_buf_init(&b); for (int i = 1; i < n; i++) { if (i > 1) pc_buf_appendc(&b, ' '); pc_buf_append(&b, v[i], strlen(v[i])); } Cmd *root = NULL; char err[400]; if (parse_script(b.s ? b.s : "", &root, err, sizeof(err)) != 0) { sp_err(node->line, "%s", err); pc_buf_free(&b); return 2; } pc_buf_free(&b); return eval_cmd(root); }
     if (!strcmp(c, "source") || !strcmp(c, ".")) {
         if (n < 2) { sp_err(node->line, "%s: filename argument required", c); return 2; }
