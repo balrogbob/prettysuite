@@ -98,7 +98,7 @@ static int lex_all(const char *src, char *err, size_t ec)
             continue;
         }
         /* operators */
-        static const char *ops[] = { "2>&1", "2>>", "&&", "||", "&>", ">&2", ">>", "2>", "<<", ";;", ";", "|", "&", "<", ">", "(", ")", NULL };
+        static const char *ops[] = { "2>&1", "2>>", "&&", "||", "&>", ">&2", ">>", "2>", "<<", ";;&", ";&", ";;", ";", "|", "&", "<", ">", "(", ")", NULL };
         if (opc(c) || (c == '2' && src[i + 1] == '>')) {
             int matched = 0;
             for (int k = 0; ops[k]; k++) {
@@ -230,7 +230,7 @@ static Cmd *parse_list(int stop)
 {
     skipnl(); Cmd *head = NULL;
     while (!eofp()) {
-        if (opp(")") || opp("}") || opp(";;")) break;
+        if (opp(")") || opp("}") || opp(";;") || opp(";&") || opp(";;&")) break;
         if (tv[tp].type == TW && isstop(stop, tv[tp].s)) break;
         int line = tv[tp].line; Cmd *p = parse_andor(); if (!p) return NULL;
         if (head) { Cmd *l = ncmd(C_LIST, line); l->left = head; l->right = p; head = l; } else head = p;
@@ -312,7 +312,10 @@ static Cmd *parse_cmd(void)
             }
             if (!opp(")")) { seterr("case: expected ')'", tv[tp].line); return NULL; } tp++;
             ci->body = parse_list(4);
-            while (opp(";;") || tv[tp].type == TNL) tp++;
+            if (opp(";;&")) { ci->fallthrough = 2; tp++; }
+            else if (opp(";&")) { ci->fallthrough = 1; tp++; }
+            else if (opp(";;")) { tp++; }
+            while (tv[tp].type == TNL) tp++;
             *tail = ci; tail = &ci->next;
         }
         if (!wd("esac")) { seterr("case: missing 'esac'", tv[tp].line); return NULL; } tp++; trailing_redirs(n); return n;
@@ -359,14 +362,22 @@ static Cmd *parse_cmd(void)
                 if (eq && eq > s && !saw) { for (const char *q = s; q < eq; q++) if (*q == '[' || *q == ']') arr = 1; }
                 for (const char *q = s; (q = strstr(q, "${")) != NULL; q += 2) {
                     const char *e = strchr(q, '}'); if (!e) continue;
-                    if (memchr(q, '[', (size_t)(e - q))) arr = 1;
                     const char *nm = q + 2; size_t elen = (size_t)(e - nm);
+                    if (memchr(q, '[', (size_t)(e - q))) {
+                        const char *nb = nm; if (nb < e && (*nb == '#' || *nb == '!')) nb++;
+                        while (nb < e && (isalnum((unsigned char)*nb) || *nb == '_')) nb++;
+                        int pattern_bracket = nb < e && strchr("^,/#%:-+=?", *nb) != NULL;
+                        if (!pattern_bracket) arr = 1;
+                    }
                     int special = (elen == 1 && (nm[0] == '@' || nm[0] == '*')) || (elen == 2 && nm[0] == '#' && (nm[1] == '@' || nm[1] == '*'));
                     if (!special) {
-                        if (nm < e && (*nm == '!' || *nm == '^' || *nm == ',' || *nm == '@' || *nm == '*')) { seterr(*nm == '!' ? "indirect parameter expansion is not supported" : "parameter expansion operators ^ , @ are not supported", tv[tp].line); return NULL; }
-                        if (nm < e && (*nm == '#' || *nm == '!')) nm++;
-                        while (nm < e && (isalnum((unsigned char)*nm) || *nm == '_')) nm++;
-                        if (nm < e && (*nm == '^' || *nm == ',' || *nm == '@' || *nm == '*')) { seterr("parameter expansion operators ^ , @ are not supported", tv[tp].line); return NULL; }
+                        int pos_slice = (nm + 1 < e && (nm[0] == '@' || nm[0] == '*') && nm[1] == ':');
+                        if (!pos_slice) {
+                            if (nm < e && (*nm == '!' || *nm == '@' || *nm == '*')) { seterr(*nm == '!' ? "indirect parameter expansion is not supported" : "positional/array parameter expansion is not supported", tv[tp].line); return NULL; }
+                            if (nm < e && (*nm == '#' || *nm == '!')) nm++;
+                            while (nm < e && (isalnum((unsigned char)*nm) || *nm == '_')) nm++;
+                            if (nm < e && (*nm == '@' || *nm == '*')) { seterr("positional/array parameter expansion is not supported", tv[tp].line); return NULL; }
+                        }
                     }
                 }
                 for (const char *q = s; (q = strstr(q, "$((")) != NULL; q += 3) { const char *e = strstr(q, "))"); if (e && memchr(q, '[', (size_t)(e - q))) arr = 1; }
