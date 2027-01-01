@@ -537,15 +537,51 @@ static int builtin(char **v, int n, Cmd *node)
     if (!strcmp(c, ":") || !strcmp(c, "true")) return 0;
     if (!strcmp(c, "false")) return 1;
     if (!strcmp(c, "echo")) {
-        int nl = 1, esc = 0, i = 1; while (i < n && v[i][0] == '-' && v[i][1]) { int ok = 1; for (char *q = v[i] + 1; *q; q++) if (*q != 'n' && *q != 'e' && *q != 'E') ok = 0; if (!ok) break; for (char *q = v[i] + 1; *q; q++) { if (*q == 'n') nl = 0; else if (*q == 'e') esc = 1; else esc = 0; } i++; }
-        int first = 1; for (; i < n; i++) { if (!first) fputc(' ', stdout); first = 0; if (!esc) { fputs(v[i], stdout); continue; } for (const char *q = v[i]; *q; q++) { if (*q == '\\' && q[1]) { q++; if (*q == 'n') fputc('\n', stdout); else if (*q == 't') fputc('\t', stdout); else if (*q == 'r') fputc('\r', stdout); else if (*q == '\\') fputc('\\', stdout); else if (*q == 'c') return 0; else { fputc('\\', stdout); fputc(*q, stdout); } } else fputc(*q, stdout); } } if (nl) fputc('\n', stdout); return 0;
+        int nl = 1, esc = 0, i = 1;
+        while (i < n && v[i][0] == '-' && v[i][1]) {
+            int ok = 1; for (char *q = v[i] + 1; *q; q++) if (*q != 'n' && *q != 'e' && *q != 'E') ok = 0;
+            if (!ok) break;
+            for (char *q = v[i] + 1; *q; q++) { if (*q == 'n') nl = 0; else if (*q == 'e') esc = 1; else esc = 0; }
+            i++;
+        }
+        int first = 1;
+        for (; i < n; i++) {
+            if (!first) fputc(' ', stdout);
+            first = 0;
+            if (!esc) { fputs(v[i], stdout); continue; }
+            const char *q = v[i];
+            while (*q) {
+                if (*q != '\\') { fputc(*q++, stdout); continue; }
+                q++; if (!*q) break; char e = *q++;
+                if (e == 'n') fputc('\n', stdout); else if (e == 't') fputc('\t', stdout); else if (e == 'r') fputc('\r', stdout);
+                else if (e == 'a') fputc('\a', stdout); else if (e == 'b') fputc('\b', stdout); else if (e == 'f') fputc('\f', stdout); else if (e == 'v') fputc('\v', stdout); else if (e == 'e' || e == 'E') fputc(27, stdout);
+                else if (e == '\\') fputc('\\', stdout); else if (e == 'c') return 0;
+                else if (e == 'x') { int val = 0, nn = 0; while (nn < 2 && isxdigit((unsigned char)*q)) { char h = *q++; val = val * 16 + (isdigit((unsigned char)h) ? h - '0' : tolower((unsigned char)h) - 'a' + 10); nn++; } if (nn) fputc(val, stdout); else fputs("\\x", stdout); }
+                else if (e == 'u' || e == 'U') { int maxd = e == 'u' ? 4 : 8, val = 0, nn = 0; while (nn < maxd && isxdigit((unsigned char)*q)) { char h = *q++; val = val * 16 + (isdigit((unsigned char)h) ? h - '0' : tolower((unsigned char)h) - 'a' + 10); nn++; } if (nn) { char u8[5]; int un = pc_utf8_encode((unsigned)val, u8); if (un > 0) fwrite(u8, 1, (size_t)un, stdout); } else { fputc('\\', stdout); fputc(e, stdout); } }
+                else if (e == '0') { int val = 0, nn = 0; while (nn < 3 && *q >= '0' && *q <= '7') { val = val * 8 + (*q++ - '0'); nn++; } if (nn) fputc(val, stdout); else fputc(0, stdout); }
+                else if (e >= '1' && e <= '7') { int val = e - '0', nn = 1; while (nn < 3 && *q >= '0' && *q <= '7') { val = val * 8 + (*q++ - '0'); nn++; } fputc(val, stdout); }
+                else { fputc('\\', stdout); fputc(e, stdout); }
+            }
+        }
+        if (nl) fputc('\n', stdout);
+        return 0;
     }
     if (!strcmp(c, "printf")) {
         if (n < 2) { sp_err(node->line, "printf: missing format"); return 2; }
         const char *fmt = v[1]; int ai = 2; int any = 0;
         do {
             for (const char *q = fmt; *q; q++) {
-                if (*q == '\\' && q[1]) { q++; if (*q == 'n') fputc('\n', stdout); else if (*q == 't') fputc('\t', stdout); else if (*q == 'r') fputc('\r', stdout); else if (*q == '\\') fputc('\\', stdout); else if (*q == 'a') fputc('\a', stdout); else if (*q == 'b') fputc('\b', stdout); else if (*q == 'f') fputc('\f', stdout); else if (*q == 'v') fputc('\v', stdout); else if (*q == 'c') return 0; else fputc(*q, stdout); continue; }
+                if (*q == '\\' && q[1]) {
+                    const char *r = q + 1; char pe = *r++;
+                    if (pe == 'n') fputc('\n', stdout); else if (pe == 't') fputc('\t', stdout); else if (pe == 'r') fputc('\r', stdout);
+                    else if (pe == '\\') fputc('\\', stdout); else if (pe == 'a') fputc('\a', stdout); else if (pe == 'b') fputc('\b', stdout); else if (pe == 'f') fputc('\f', stdout); else if (pe == 'v') fputc('\v', stdout); else if (pe == 'e' || pe == 'E') fputc(27, stdout);
+                    else if (pe == 'c') return 0;
+                    else if (pe == 'x') { int v = 0, nn = 0; while (nn < 2 && isxdigit((unsigned char)*r)) { char h = *r++; v = v * 16 + (isdigit((unsigned char)h) ? h - '0' : tolower((unsigned char)h) - 'a' + 10); nn++; } if (nn) fputc(v, stdout); else fputs("\\x", stdout); }
+                    else if (pe == 'u' || pe == 'U') { int md = pe == 'u' ? 4 : 8, v = 0, nn = 0; while (nn < md && isxdigit((unsigned char)*r)) { char h = *r++; v = v * 16 + (isdigit((unsigned char)h) ? h - '0' : tolower((unsigned char)h) - 'a' + 10); nn++; } if (nn) { char u8[5]; int un = pc_utf8_encode((unsigned)v, u8); if (un > 0) fwrite(u8, 1, (size_t)un, stdout); } else { fputc('\\', stdout); fputc(pe, stdout); } }
+                    else if (pe >= '0' && pe <= '7') { int v = pe - '0', nn = 1; while (nn < 3 && *r >= '0' && *r <= '7') { v = v * 8 + (*r++ - '0'); nn++; } fputc(v, stdout); }
+                    else fputc(pe, stdout);
+                    q = r - 1; continue;
+                }
                 if (*q != '%') { fputc(*q, stdout); continue; }
                 q++; if (!*q) break;
                 if (*q == '%') { fputc('%', stdout); continue; }
@@ -585,10 +621,14 @@ static int builtin(char **v, int n, Cmd *node)
     }
     if (!strcmp(c, "read")) {
         int raw = 0, i = 1; while (i < n && v[i][0] == '-') { if (strchr(v[i], 'r')) raw = 1; i++; }
-        PcBuf line; memset(&line, 0, sizeof(line)); pc_buf_init(&line); char ch; int gotany = 0;
-        while (read(0, &ch, 1) == 1) { gotany = 1; if (ch == '\n') break; pc_buf_appendc(&line, ch); }
+        PcBuf line; memset(&line, 0, sizeof(line)); pc_buf_init(&line); char ch = 0; int gotany = 0; int more = 0;
+        do {
+            more = 0; int saw_nl = 0;
+            while (read(0, &ch, 1) == 1) { gotany = 1; if (ch == '\n') { saw_nl = 1; break; } pc_buf_appendc(&line, ch); }
+            if (line.len && line.s[line.len - 1] == '\r') line.len--;
+            if (!raw && saw_nl && line.len && line.s[line.len - 1] == '\\') { line.len--; more = 1; }
+        } while (more);
         if (!gotany) { pc_buf_free(&line); return 1; }
-        if (line.len && line.s[line.len - 1] == '\r') line.len--;
         if (line.s) line.s[line.len] = 0;
         char *vals[64]; int nv = 0, cap = 0;
         if (raw) { vals[0] = dupstr(line.s ? line.s : ""); nv = 1; }
@@ -755,9 +795,11 @@ static int eval_simple(Cmd *c)
     if (is_builtin(argv0)) {
         int save[3] = { -1, -1, -1 };
         if (c->redirs) { fflush(stdout); fflush(stderr); for (int k = 0; k < 3; k++) save[k] = dup(k); if (apply_redirs(c->redirs) != 0) { sp_err(c->line, "redirection failed: %s", strerror(errno)); for (int k = 0; k < 3; k++) if (save[k] >= 0) { dup2(save[k], k); close(save[k]); } for (int i = 0; i < nw_exp; i++) free(words[i]); free(words); return 1; } }
-        /* temporary prefix env for builtins */
-        for (int k = 0; k < np; k++) var_set(prefix_names[k], prefix_vals[k], 0);
+        /* temporary prefix env for builtins: visible during the builtin, then restored */
+        char *old_pref_vals[32]; int old_pref_had[32];
+        for (int k = 0; k < np; k++) { char *ov = var_get(prefix_names[k]); old_pref_had[k] = ov != NULL; old_pref_vals[k] = ov ? dupstr(ov) : NULL; var_set(prefix_names[k], prefix_vals[k], 0); }
         fflush(stdout); int rc = builtin(words, nw_exp, c);
+        for (int k = 0; k < np; k++) { if (old_pref_had[k]) var_set(prefix_names[k], old_pref_vals[k], 0); else var_unset(prefix_names[k]); free(old_pref_vals[k]); }
         if (c->redirs) { fflush(stdout); for (int k = 0; k < 3; k++) if (save[k] >= 0) { dup2(save[k], k); close(save[k]); } }
         for (int i = 0; i < nw_exp; i++) free(words[i]); free(words); return rc;
     }
@@ -824,11 +866,12 @@ static int eval_inner(Cmd *c)
         int save1 = dup(1); int fd = open(tpath, O_WRONLY | O_CREAT | O_TRUNC, 0666);
         if (fd < 0) { if (save1 >= 0) close(save1); return 1; }
         dup2(fd, 1); if (fd > 1) close(fd);
-        int r1 = eval_cmd(c->left);
+        Cmd *lc = c->left; if (lc && !lc->redirs && (lc->kind == C_SUBSHELL || lc->kind == C_GROUP)) lc = lc->left;
+        int r1 = eval_cmd(lc);
         fflush(stdout); if (save1 >= 0) { dup2(save1, 1); close(save1); }
         if (sh.exit_req) { unlink(tpath); return sh.exit_code; }
         int save0 = dup(0); fd = open(tpath, O_RDONLY); int r2 = 1;
-        if (fd >= 0) { dup2(fd, 0); if (fd > 0) close(fd); r2 = eval_cmd(c->right); fflush(stdout); if (save0 >= 0) { dup2(save0, 0); close(save0); } }
+        if (fd >= 0) { dup2(fd, 0); if (fd > 0) close(fd); Cmd *rcnode = c->right; if (rcnode && !rcnode->redirs && (rcnode->kind == C_SUBSHELL || rcnode->kind == C_GROUP)) rcnode = rcnode->left; r2 = eval_cmd(rcnode); fflush(stdout); if (save0 >= 0) { dup2(save0, 0); close(save0); } }
         else if (save0 >= 0) close(save0);
         unlink(tpath);
         if (sh.pipefail) return r2 ? r2 : r1; return r2;
