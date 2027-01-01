@@ -2591,16 +2591,35 @@ static int sp_do_times(Cmd *node, char **v, int n)
     return 0;
 #endif
 }
-static int sp_trap_sigspec_valid(const char *s)
+static char *sp_sig_traps[65];
+static const char *sp_sig_primary[32] = { "", "HUP","INT","QUIT","ILL","TRAP","ABRT","BUS","FPE","KILL","USR1","SEGV","USR2","PIPE","ALRM","TERM","STKFLT","CHLD","CONT","STOP","TSTP","TTIN","TTOU","URG","XCPU","XFSZ","VTALRM","PROF","WINCH","IO","PWR","SYS" };
+static int sp_sig_num_from_spec(const char *s)
 {
-    if (!s || !*s) return 0;
+    if (!s || !*s) return -1;
     int alldig = 1; for (const char *q = s; *q; q++) if (*q < '0' || *q > '9') { alldig = 0; break; }
-    if (alldig) { long n = strtol(s, NULL, 10); return n >= 0 && n <= 64; }
+    if (alldig) { long n = strtol(s, NULL, 10); return (n >= 0 && n <= 64) ? (int)n : -1; }
     if (!strncasecmp(s, "SIG", 3)) s += 3;
-    static const char *names[] = { "HUP","INT","QUIT","ILL","TRAP","ABRT","IOT","BUS","FPE","KILL","USR1","SEGV","USR2","PIPE","ALRM","TERM","STKFLT","CHLD","CLD","CONT","STOP","TSTP","TTIN","TTOU","URG","XCPU","XFSZ","VTALRM","PROF","WINCH","IO","POLL","PWR","SYS","UNUSED",NULL };
-    for (int i = 0; names[i]; i++) if (!strcasecmp(s, names[i])) return 1;
-    if (!strncasecmp(s, "RTMIN", 5) || !strncasecmp(s, "RTMAX", 5)) { const char *q = s + 5; if (*q == 0 || ((*q == '+' || *q == '-') && q[1] && strspn(q + 1, "0123456789") == strlen(q + 1))) return 1; }
-    return 0;
+    static const struct { const char *nm; int num; } aliases[] = {
+        {"HUP",1},{"INT",2},{"QUIT",3},{"ILL",4},{"TRAP",5},{"ABRT",6},{"IOT",6},{"BUS",7},{"FPE",8},{"KILL",9},{"USR1",10},{"SEGV",11},{"USR2",12},{"PIPE",13},{"ALRM",14},{"TERM",15},{"STKFLT",16},{"CHLD",17},{"CLD",17},{"CONT",18},{"STOP",19},{"TSTP",20},{"TTIN",21},{"TTOU",22},{"URG",23},{"XCPU",24},{"XFSZ",25},{"VTALRM",26},{"PROF",27},{"WINCH",28},{"IO",29},{"POLL",29},{"PWR",30},{"SYS",31},{"UNUSED",31},{NULL,0}
+    };
+    for (int i = 0; aliases[i].nm; i++) if (!strcasecmp(s, aliases[i].nm)) return aliases[i].num;
+    if (!strncasecmp(s, "RTMIN", 5) || !strncasecmp(s, "RTMAX", 5)) {
+        int base = !strncasecmp(s, "RTMIN", 5) ? 34 : 64; const char *q = s + 5; int delta = 0;
+        if (*q) { if ((*q != '+' && *q != '-') || !q[1] || strspn(q + 1, "0123456789") != strlen(q + 1)) return -1; delta = atoi(q + 1); if (*q == '-') delta = -delta; }
+        int r = base + delta; if (r < 1 || r > 64) return -1;
+        if ((base == 34 && r < 34 && r > 31) || (base == 64 && r > 63)) { } return r;
+    }
+    return -1;
+}
+static int sp_trap_sigspec_valid(const char *s) { return sp_sig_num_from_spec(s) >= 0; }
+static void sp_sig_canonical(int n, char *buf, size_t cap)
+{
+    if (n >= 1 && n <= 31) snprintf(buf, cap, "SIG%s", sp_sig_primary[n]);
+    else if (n == 34) snprintf(buf, cap, "SIGRTMIN");
+    else if (n > 34 && n < 50) snprintf(buf, cap, "SIGRTMIN+%d", n - 34);
+    else if (n == 64) snprintf(buf, cap, "SIGRTMAX");
+    else if (n >= 50 && n < 64) snprintf(buf, cap, "SIGRTMAX-%d", 64 - n);
+    else snprintf(buf, cap, "%d", n);
 }
 static int builtin(char **v, int n, Cmd *node)
 {
@@ -3069,13 +3088,16 @@ static int builtin(char **v, int n, Cmd *node)
         }
         if (!strcmp(v[1], "-p")) {
             int rc = 0;
-            if (n == 2) { sp_trap_print(sh.trap_exit, "EXIT"); sp_trap_print(sh.trap_err, "ERR"); sp_trap_print(sh.trap_ret, "RETURN"); return 0; }
+            if (n == 2) {
+                sp_trap_print(sh.trap_exit, "EXIT"); sp_trap_print(sh.trap_err, "ERR"); sp_trap_print(sh.trap_ret, "RETURN");
+                for (int sn = 1; sn <= 64; sn++) if (sp_sig_traps[sn]) { char cb[32]; sp_sig_canonical(sn, cb, sizeof(cb)); sp_trap_print(sp_sig_traps[sn], cb); }
+                return 0;
+            }
             for (int i = 2; i < n; i++) {
-                if (!strcmp(v[i], "EXIT")) sp_trap_print(sh.trap_exit, "EXIT");
+                if (!strcmp(v[i], "EXIT") || !strcmp(v[i], "0")) sp_trap_print(sh.trap_exit, "EXIT");
                 else if (!strcmp(v[i], "ERR")) sp_trap_print(sh.trap_err, "ERR");
                 else if (!strcmp(v[i], "RETURN")) sp_trap_print(sh.trap_ret, "RETURN");
-                else if (sp_trap_sigspec_valid(v[i])) { /* signal trap listing not supported: no traps set */ }
-                else { sp_err(node->line, "trap: %s: invalid signal specification", v[i]); rc = 1; }
+                else { int sn = sp_sig_num_from_spec(v[i]); if (sn > 0) { if (sp_sig_traps[sn]) { char cb[32]; sp_sig_canonical(sn, cb, sizeof(cb)); sp_trap_print(sp_sig_traps[sn], cb); } } else { sp_err(node->line, "trap: %s: invalid signal specification", v[i]); rc = 1; } }
             }
             return rc;
         }
@@ -3091,9 +3113,7 @@ static int builtin(char **v, int n, Cmd *node)
             if (slot) {
                 free(*slot); *slot = NULL;
                 if (!isreset && action) *slot = dupstr(action);
-            } else if (sp_trap_sigspec_valid(tgt)) {
-                /* signal trap registration/removal accepted but not actioned in this subset */
-            } else { sp_err(node->line, "trap: %s: invalid signal specification", tgt); trc = 1; }
+            } else { int sn = sp_sig_num_from_spec(tgt); if (sn > 0) { free(sp_sig_traps[sn]); sp_sig_traps[sn] = NULL; if (!isreset && action) sp_sig_traps[sn] = dupstr(action); } else { sp_err(node->line, "trap: %s: invalid signal specification", tgt); trc = 1; } }
         }
         return trc;
     }
