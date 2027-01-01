@@ -72,7 +72,7 @@ static void sp_install_handlers(void)
 static char *dupstr(const char *s) { return pc_strdup(s ? s : ""); }
 char *trim_crlf(char *s) { size_t n = strlen(s); while (n > 0 && (s[n - 1] == '\n' || s[n - 1] == '\r')) s[--n] = 0; return s; }
 static char sp_dyn_bufs[20][128]; static int sp_dyn_slot = 0;
-static const char *sp_dyn_store(const char *v) { sp_dyn_slot = (sp_dyn_slot + 1) % 20; strncpy(sp_dyn_bufs[sp_dyn_slot], v, 127); sp_dyn_bufs[sp_dyn_slot][127] = 0; return sp_dyn_bufs[sp_dyn_slot]; }
+static char *sp_dyn_store(const char *v) { sp_dyn_slot = (sp_dyn_slot + 1) % 20; strncpy(sp_dyn_bufs[sp_dyn_slot], v, 127); sp_dyn_bufs[sp_dyn_slot][127] = 0; return sp_dyn_bufs[sp_dyn_slot]; }
 static unsigned long long sp_rand_state = 0;
 static unsigned long long sp_rand_next(void)
 {
@@ -80,7 +80,7 @@ static unsigned long long sp_rand_next(void)
     unsigned long long x = sp_rand_state; x ^= x << 13; x ^= x >> 7; x ^= x << 17; sp_rand_state = x; return x;
 }
 static time_t sp_seconds_start = 0; static long long sp_seconds_base = 0;
-static const char *sp_dyn_shellopts(void)
+static char *sp_dyn_shellopts(void)
 {
     PcBuf b; memset(&b, 0, sizeof(b)); pc_buf_init(&b);
     pc_buf_append(&b, "braceexpand:", 12);
@@ -90,7 +90,7 @@ static const char *sp_dyn_shellopts(void)
     if (sh.opt_u) pc_buf_append(&b, ":nounset", 8);
     if (sh.pipefail) pc_buf_append(&b, ":pipefail", 9);
     if (sh.opt_x) pc_buf_append(&b, ":xtrace", 7);
-    size_t n = b.len; char *r = pc_buf_take(&b, &n); const char *res = sp_dyn_store(r ? r : ""); free(r); return res;
+    size_t n = b.len; char *r = pc_buf_take(&b, &n); char *res = sp_dyn_store(r ? r : ""); free(r); return res;
 }
 
 static const char *sp_ro_names[256]; static int sp_ro_count = 0;
@@ -1496,7 +1496,7 @@ static int apply_redirs(Redir *r)
 
 static int is_builtin(const char *n)
 {
-    static const char *b[] = { ":", "true", "false", "echo", "printf", "cd", "pwd", "test", "[", "read", "export", "unset", "set", "shift", "exit", "eval", "source", ".", "command", "type", "trap", "break", "continue", "return", "local", "shopt", "umask", "wait", "let", "getopts", "alias", "unalias", "declare", "typeset", "readonly", "pushd", "popd", "dirs", "hash", "jobs", NULL };
+    static const char *b[] = { ":", "true", "false", "echo", "printf", "cd", "pwd", "test", "[", "read", "export", "unset", "set", "shift", "exit", "eval", "source", ".", "command", "type", "trap", "break", "continue", "return", "local", "shopt", "umask", "wait", "let", "getopts", "alias", "unalias", "declare", "typeset", "readonly", "pushd", "popd", "dirs", "hash", "jobs", "builtin", "help", "enable", NULL };
     for (int i = 0; b[i]; i++) if (!strcmp(b[i], n)) return 1;
     return 0;
 }
@@ -2150,9 +2150,80 @@ static int sp_do_dir_builtin(Cmd *node, char **v, int n, const char *c)
     if (!no_cd && sp_dirs_chdir(sp_dirs_stack[0], "popd") != 0) return 1;
     sp_dirs_print(0); return 0;
 }
+typedef struct { const char *name, *usage, *desc; } SpHelp;
+static const SpHelp sp_helps[] = {
+    { ":", ": [arguments]", "Null command; does nothing and returns success." },
+    { "true", "true", "Return a successful result." },
+    { "false", "false", "Return an unsuccessful result." },
+    { "echo", "echo [-neE] [arg ...]", "Write arguments to standard output." },
+    { "printf", "printf [-v var] format [arguments]", "Format and print data to standard output." },
+    { "cd", "cd [-L|-P] [dir]", "Change the shell working directory." },
+    { "pwd", "pwd [-LP]", "Print the current working directory." },
+    { "test", "test expr | [ expr ]", "Evaluate conditional expression." },
+    { "[", "[ expr ]", "Evaluate conditional expression." },
+    { "read", "read [-ers] [-a array] [-d delim] [-i text] [-n nchars] [-N nchars] [-p prompt] [-t timeout] [-u fd] [name ...]", "Read a line from standard input and split into words." },
+    { "export", "export [-fn] [name[=value] ...] or export -p", "Set export attribute for shell variables or list exported variables." },
+    { "unset", "unset [-f] [-v] [-n] [name ...]", "Unset values and attributes of shell variables and functions." },
+    { "set", "set [-abefhkmnptuvxBCHP] [-o option-name] [--] [arg ...]", "Set or unset values of shell options and positional parameters." },
+    { "shift", "shift [n]", "Shift positional parameters." },
+    { "exit", "exit [n]", "Exit the shell with status n." },
+    { "eval", "eval [arg ...]", "Execute arguments as a shell command." },
+    { "source", "source filename [arguments]", "Execute commands from a file in the current shell." },
+    { ".", ". filename [arguments]", "Execute commands from a file in the current shell." },
+    { "command", "command [-pVv] command [arg ...]", "Execute a simple command or display information about commands." },
+    { "type", "type [-afptP] name [name ...]", "Display information about command type." },
+    { "trap", "trap [-lp] [[arg] signal_spec ...]", "Trap signals and other events." },
+    { "break", "break [n]", "Exit for, while, until or select loops." },
+    { "continue", "continue [n]", "Resume the next iteration of a loop." },
+    { "return", "return [n]", "Return from a shell function or sourced script." },
+    { "local", "local [option] name[=value] ...", "Define local variables in a function." },
+    { "shopt", "shopt [-pqsu] [-o] [optname ...]", "Set and unset shell options." },
+    { "umask", "umask [-p] [-S] [mode]", "Display or set the file mode creation mask." },
+    { "wait", "wait [id]", "Wait for job completion and return exit status." },
+    { "let", "let arg [arg ...]", "Evaluate arithmetic expressions." },
+    { "getopts", "getopts optstring name [arg ...]", "Parse option arguments." },
+    { "alias", "alias [-p] [name[=value] ...]", "Define or display aliases." },
+    { "unalias", "unalias [-a] name [name ...]", "Remove each name from the list of defined aliases." },
+    { "declare", "declare [-aAfFgilnrtux] [-p] [name[=value] ...]", "Set variable values and attributes." },
+    { "typeset", "typeset [-aAfFgilnrtux] [-p] [name[=value] ...]", "Set variable values and attributes." },
+    { "readonly", "readonly [-aAf] [-p] [name[=value] ...]", "Mark shell variables as unchangeable." },
+    { "pushd", "pushd [-n] [+N | -N | dir]", "Add directories to stack and change directory." },
+    { "popd", "popd [-n] [+N | -N]", "Remove directories from stack and change directory." },
+    { "dirs", "dirs [-clpv] [+N] [-N]", "Display directory stack." },
+    { "hash", "hash [-lr] [-p pathname] [-dt] [name ...]", "Remember or display program locations." },
+    { "jobs", "jobs [-lnprs] [jobspec ...]", "Display status of jobs." },
+    { "builtin", "builtin [shell-builtin [arg ...]]", "Execute shell builtins." },
+    { "help", "help [-dms] [pattern ...]", "Display information about builtin commands." },
+    { "enable", "enable [-a] [-dnps] [name ...]", "Enable and disable shell builtins." },
+    { NULL, NULL, NULL }
+};
+static const SpHelp *sp_help_lookup(const char *name) { for (int i = 0; sp_helps[i].name; i++) if (!strcmp(sp_helps[i].name, name)) return &sp_helps[i]; return NULL; }
+static int sp_do_help(Cmd *node, char **v, int n)
+{
+    int dflag = 0, sflag = 0, i = 1;
+    while (i < n && v[i][0] == '-' && v[i][1]) { if (!strcmp(v[i], "--")) { i++; break; } for (const char *q = v[i] + 1; *q; q++) { if (*q == 'd') dflag = 1; else if (*q == 's') sflag = 1; else { sp_err(node->line, "help: -%c: invalid option", *q); return 2; } } i++; }
+    if (i >= n) { printf("GNU bash, version 5.3.9(1)-release (x86_64-pc-linux-gnu)\nThese shell commands are defined internally.  Type `help' to see this list.\nType `help name' to find out more about the function `name'.\n\n"); for (int k = 0; sp_helps[k].name; k++) printf("%s: %s\n    %s\n", sp_helps[k].name, sp_helps[k].usage, sp_helps[k].desc); return 0; }
+    int rc = 0;
+    for (; i < n; i++) { const SpHelp *h = sp_help_lookup(v[i]); if (!h) { sp_err(node->line, "help: no help topics match `%s'.  Try `help help' or `man -k %s' or `info %s'.", v[i], v[i], v[i]); rc = 1; continue; } if (sflag) printf("%s\n", h->usage); else if (dflag) printf("    %s\n", h->desc); else printf("%s: %s\n    %s\n", h->name, h->usage, h->desc); }
+    return rc;
+}
 static int builtin(char **v, int n, Cmd *node)
 {
     const char *c = v[0]; int rc = 0;
+    if (!strcmp(c, "builtin")) {
+        if (n < 2) return 0; int bi = 1; if (!strcmp(v[1], "--")) bi++;
+        if (bi >= n) return 0;
+        if (!is_builtin(v[bi])) { sp_err(node->line, "builtin: %s: not a shell builtin", v[bi]); return 1; }
+        return builtin(v + bi, n - bi, node);
+    }
+    if (!strcmp(c, "help")) return sp_do_help(node, v, n);
+    if (!strcmp(c, "enable")) {
+        int allflag = 0, nflag = 0, i = 1;
+        while (i < n && v[i][0] == '-' && v[i][1]) { if (!strcmp(v[i], "--")) { i++; break; } for (const char *q = v[i] + 1; *q; q++) { if (*q == 'a') allflag = 1; else if (*q == 'n') nflag = 1; else { sp_err(node->line, "enable: -%c: invalid option", *q); return 2; } } i++; }
+        (void)nflag;
+        if (i >= n || allflag) { for (int k = 0; sp_helps[k].name; k++) printf("enable %s\n", sp_helps[k].name); return 0; }
+        int erc = 0; for (; i < n; i++) if (!is_builtin(v[i])) { sp_err(node->line, "enable: %s: not a shell builtin", v[i]); erc = 1; } return erc;
+    }
     if (!strcmp(c, ":") || !strcmp(c, "true")) return 0;
     if (!strcmp(c, "false")) return 1;
     if (!strcmp(c, "echo")) {
