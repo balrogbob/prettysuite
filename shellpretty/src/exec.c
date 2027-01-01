@@ -1663,12 +1663,17 @@ static int apply_redirs(Redir *r)
     return 0;
 }
 
-static int is_builtin(const char *n)
+static const char *sp_disabled_builtins[128]; static int sp_disabled_builtin_count = 0;
+static int sp_builtin_known(const char *n)
 {
     static const char *b[] = { ":", "true", "false", "echo", "printf", "cd", "pwd", "test", "[", "read", "export", "unset", "set", "shift", "exit", "eval", "source", ".", "command", "type", "trap", "break", "continue", "return", "local", "shopt", "umask", "wait", "let", "getopts", "alias", "unalias", "declare", "typeset", "readonly", "pushd", "popd", "dirs", "hash", "jobs", "builtin", "help", "enable", "caller", NULL };
     for (int i = 0; b[i]; i++) if (!strcmp(b[i], n)) return 1;
     return 0;
 }
+static int sp_builtin_is_disabled(const char *n) { for (int i = 0; i < sp_disabled_builtin_count; i++) if (!strcmp(sp_disabled_builtins[i], n)) return 1; return 0; }
+static void sp_builtin_disable_name(const char *n) { if (!sp_builtin_is_disabled(n) && sp_disabled_builtin_count < 128) sp_disabled_builtins[sp_disabled_builtin_count++] = dupstr(n); }
+static void sp_builtin_enable_name(const char *n) { for (int i = 0; i < sp_disabled_builtin_count; i++) if (!strcmp(sp_disabled_builtins[i], n)) { for (int j = i; j + 1 < sp_disabled_builtin_count; j++) sp_disabled_builtins[j] = sp_disabled_builtins[j + 1]; sp_disabled_builtin_count--; return; } }
+static int is_builtin(const char *n) { return sp_builtin_known(n) && !sp_builtin_is_disabled(n); }
 static Func *sp_find_func(const char *name) { for (Func *f = sh.funcs; f; f = f->next) if (!strcmp(f->name, name)) return f; return NULL; }
 static int sp_isdigit_num(const char *s) { if (!s || !*s) return 0; if (*s == '-' || *s == '+') s++; if (!*s) return 0; while (*s) if (!isdigit((unsigned char)*s++)) return 0; return 1; }
 static int test_expr(char **a, int n);
@@ -2459,9 +2464,20 @@ static int builtin(char **v, int n, Cmd *node)
     if (!strcmp(c, "enable")) {
         int allflag = 0, nflag = 0, i = 1;
         while (i < n && v[i][0] == '-' && v[i][1]) { if (!strcmp(v[i], "--")) { i++; break; } for (const char *q = v[i] + 1; *q; q++) { if (*q == 'a') allflag = 1; else if (*q == 'n') nflag = 1; else { sp_err(node->line, "enable: -%c: invalid option", *q); return 2; } } i++; }
-        (void)nflag;
-        if (i >= n || allflag) { for (int k = 0; sp_helps[k].name; k++) printf("enable %s\n", sp_helps[k].name); return 0; }
-        int erc = 0; for (; i < n; i++) if (!is_builtin(v[i])) { sp_err(node->line, "enable: %s: not a shell builtin", v[i]); erc = 1; } return erc;
+        if (allflag || i >= n) {
+            for (int k = 0; sp_helps[k].name; k++) {
+                const char *bn = sp_helps[k].name; int dis = sp_builtin_is_disabled(bn);
+                if (dis) { if (allflag || nflag) printf("enable -n %s\n", bn); }
+                else if (allflag || !nflag) printf("enable %s\n", bn);
+            }
+            return 0;
+        }
+        int erc = 0;
+        for (; i < n; i++) {
+            if (!sp_builtin_known(v[i])) { sp_err(node->line, "enable: %s: not a shell builtin", v[i]); erc = 1; continue; }
+            if (nflag) sp_builtin_disable_name(v[i]); else sp_builtin_enable_name(v[i]);
+        }
+        return erc;
     }
     if (!strcmp(c, ":") || !strcmp(c, "true")) return 0;
     if (!strcmp(c, "false")) return 1;
