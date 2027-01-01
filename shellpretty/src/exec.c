@@ -25,6 +25,7 @@ static int sp_last_subst_status = -1;
 static int sp_no_split = 0;
 static int g_null_wr = -2;
 static char *g_self_path = NULL;
+static unsigned int sp_shopt_opts = 0;
 static void child_exit(int c) { fflush(stdout); fflush(stderr); _exit(c); }
 #define SP_MAX_KIDS 64
 static pid_t sp_kids[SP_MAX_KIDS];
@@ -618,16 +619,30 @@ static void add_unescaped(SV *out, const char *word)
 {
     char tmp[4096]; unesc_copy(word, tmp, sizeof(tmp)); svadd(out, tmp);
 }
+static int sp_glob_match_ci(const char *pat, const char *name)
+{
+    char *p = dupstr(pat), *n = dupstr(name);
+    for (char *q = p; *q; q++) *q = (char)tolower((unsigned char)*q);
+    for (char *q = n; *q; q++) *q = (char)tolower((unsigned char)*q);
+    int r = glob_match(p, n); free(p); free(n); return r;
+}
 static void glob_add(SV *out, const char *word)
 {
-    if (!field_wild(word)) { add_unescaped(out, word); return; }
+    if (sh.opt_f || !field_wild(word)) { add_unescaped(out, word); return; }
+    int nullglob = (sp_shopt_opts >> 1) & 1, dotglob = (sp_shopt_opts >> 2) & 1, nocaseglob = (sp_shopt_opts >> 5) & 1;
     char dir[1024] = "."; const char *pat = word; const char *slash = strrchr(word, '/');
     if (slash) { size_t n = (size_t)(slash - word); if (n == 0) { dir[0] = '/'; dir[1] = 0; } else { char rawdir[1024]; if (n >= sizeof(rawdir)) n = sizeof(rawdir) - 1; memcpy(rawdir, word, n); rawdir[n] = 0; unesc_copy(rawdir, dir, sizeof(dir)); } pat = slash + 1; }
-    DIR *d = opendir(dir); if (!d) { add_unescaped(out, word); return; }
+    DIR *d = opendir(dir); if (!d) { if (!nullglob) add_unescaped(out, word); return; }
     SV names; memset(&names, 0, sizeof(names)); struct dirent *de;
-    while ((de = readdir(d))) { if (de->d_name[0] == '.' && pat[0] != '.') continue; if (glob_match(pat, de->d_name)) { char full[1400]; if (slash) snprintf(full, sizeof(full), "%s/%s", dir[0] == '/' && strlen(dir) == 1 ? "" : dir, de->d_name); else snprintf(full, sizeof(full), "%s", de->d_name); svadd(&names, full); } }
+    while ((de = readdir(d))) {
+        const char *nm = de->d_name;
+        if (!strcmp(nm, ".") || !strcmp(nm, "..")) continue;
+        if (nm[0] == '.' && pat[0] != '.' && !dotglob) continue;
+        int hit = nocaseglob ? sp_glob_match_ci(pat, nm) : glob_match(pat, nm);
+        if (hit) { char full[1400]; if (slash) snprintf(full, sizeof(full), "%s/%s", dir[0] == '/' && strlen(dir) == 1 ? "" : dir, nm); else snprintf(full, sizeof(full), "%s", nm); svadd(&names, full); }
+    }
     closedir(d);
-    if (!names.n) { svfree(&names); add_unescaped(out, word); return; }
+    if (!names.n) { svfree(&names); if (!nullglob) add_unescaped(out, word); return; }
     for (int i = 0; i < names.n; i++) for (int j = i + 1; j < names.n; j++) if (strcmp(names.v[i], names.v[j]) > 0) { char *t = names.v[i]; names.v[i] = names.v[j]; names.v[j] = t; }
     for (int i = 0; i < names.n; i++) svadd(out, names.v[i]); svfree(&names);
 }
@@ -1025,7 +1040,6 @@ static int test2_expr(char **v, int n)
 }
 
 static int sp_source_depth = 0;
-static unsigned int sp_shopt_opts = 0;
 static void sp_umask_symbolic(int allowed, char *out, size_t cap)
 {
     static const char classes[3] = { 'u', 'g', 'o' }; static const int shifts[3] = { 6, 3, 0 }; size_t o = 0;
@@ -1177,7 +1191,7 @@ static int builtin(char **v, int n, Cmd *node)
     if (!strcmp(c, "set")) {
         int sawdd = 0; int i = 1; while (i < n) { const char *o = v[i]; if (o[0] != '-' && o[0] != '+') break; int on = o[0] == '-'; if (!strcmp(o, "--")) { i++; sawdd = 1; break; }
             for (const char *q = o + 1; *q; q++) {
-                if (*q == 'e') sh.opt_e = on; else if (*q == 'u') sh.opt_u = on; else if (*q == 'x') sh.opt_x = on; else if (*q == 'o') { const char *name = (q[1] || i + 1 >= n) ? q + 1 : v[++i]; if (!strcmp(name, "pipefail")) sh.pipefail = on; else if (!strcmp(name, "errexit")) sh.opt_e = on; else if (!strcmp(name, "nounset")) sh.opt_u = on; else if (!strcmp(name, "xtrace")) sh.opt_x = on; else { sp_err(node->line, "set: unsupported option %s", name); return 2; } q += strlen(q) - 1; }
+                if (*q == 'e') sh.opt_e = on; else if (*q == 'u') sh.opt_u = on; else if (*q == 'x') sh.opt_x = on; else if (*q == 'f') sh.opt_f = on; else if (*q == 'o') { const char *name = (q[1] || i + 1 >= n) ? q + 1 : v[++i]; if (!strcmp(name, "pipefail")) sh.pipefail = on; else if (!strcmp(name, "errexit")) sh.opt_e = on; else if (!strcmp(name, "nounset")) sh.opt_u = on; else if (!strcmp(name, "xtrace")) sh.opt_x = on; else if (!strcmp(name, "noglob")) sh.opt_f = on; else { sp_err(node->line, "set: unsupported option %s", name); return 2; } q += strlen(q) - 1; }
                 else { sp_err(node->line, "set: unsupported option -%c", *q); return 2; }
             } i++;
         }
