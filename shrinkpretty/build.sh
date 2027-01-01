@@ -82,7 +82,7 @@ if command -v "$ANDOC" >/dev/null 2>&1; then
             fi
         done
         echo "[andoc] $from/$u.c -> build/$u.o"
-        "$ANDOC" -O2 -std=c11 -I src -I "$SHARED_SRC" -I "$SHARED_TP" "${sysroot_flag[@]}" -c "$src_file" -o "build/$u.o"
+        "$ANDOC" --target=x86_64-linux-gnu -O2 -std=c11 -I src -I "$SHARED_SRC" -I "$SHARED_TP" "${sysroot_flag[@]}" -c "$src_file" -o "build/$u.o"
         objs+=("build/$u.o")
     done
     lib="/usr/lib/x86_64-linux-gnu"
@@ -94,7 +94,7 @@ if command -v "$ANDOC" >/dev/null 2>&1; then
         fi
     done
     echo "[andoc] linking $APP"
-    "$ANDOC" -nostdlib -o "$APP" "$lib/crt1.o" "$lib/crti.o" "${objs[@]}" \
+    "$ANDOC" --target=x86_64-linux-gnu -nostdlib -o "$APP" "$lib/crt1.o" "$lib/crti.o" "${objs[@]}" \
         "$lib/libc.so.6" "$lib/libm.so.6" "$lib/crtn.o"
     echo "[ok] $APP ($(stat -c%s "$APP") bytes)"
 elif command -v powershell.exe >/dev/null 2>&1; then

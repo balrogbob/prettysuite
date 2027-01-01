@@ -172,7 +172,7 @@ $objects = @()
 foreach ($u in $units) {
     $objFile = Join-Path $build "$($u.Name).o"
     Write-Host ("[andoc] {0}/{1}.c -> build/{1}.o" -f $u.From, $u.Name)
-    & $Andoc -O2 -std=c11 -I $src -I $sharedSrc -I $sharedThirdParty -I $pcSrc "--sysroot=$Sysroot" -c $u.File -o $objFile
+    & $Andoc --target=x86_64-linux-gnu -O2 -std=c11 -I $src -I $sharedSrc -I $sharedThirdParty -I $pcSrc "--sysroot=$Sysroot" -c $u.File -o $objFile
     if ($LASTEXITCODE -ne 0) { Write-Host "error: compile failed: $($u.Name).c" -ForegroundColor Red; exit 1 }
     $objects += $objFile
 }
@@ -185,7 +185,7 @@ $libm = Join-Path $libdir 'libm.so.6'
 
 Write-Host "[andoc] linking $app (Linux ELF)"
 $linkArgs = @('-nostdlib', '-o', $outLinux, $crt1, $crti) + $objects + @($libc, $libm, $crtn)
-& $Andoc @linkArgs
+& $Andoc --target=x86_64-linux-gnu @linkArgs
 if ($LASTEXITCODE -ne 0) { Write-Host 'error: link failed' -ForegroundColor Red; exit 1 }
 
 $size = (Get-Item -LiteralPath $outLinux).Length

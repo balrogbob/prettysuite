@@ -75,15 +75,15 @@ if command -v "$ANDOC" >/dev/null 2>&1; then
     objs=()
     for u in "${units[@]}"; do
         echo "[andoc] src/$u.c -> build/$u.o"
-        "$ANDOC" -O2 -std=c11 -I src -I "$SHARED_SRC" -I "$SHARED_TP" -I "$PC_SRC" "${sysroot_flag[@]}" -c "src/$u.c" -o "build/$u.o"
+        "$ANDOC" --target=x86_64-linux-gnu -O2 -std=c11 -I src -I "$SHARED_SRC" -I "$SHARED_TP" -I "$PC_SRC" "${sysroot_flag[@]}" -c "src/$u.c" -o "build/$u.o"
         objs+=("build/$u.o")
     done
     echo "[andoc] shared/prettycore/src/pc.c -> build/pc.o"
-    "$ANDOC" -O2 -std=c11 -I src -I "$SHARED_SRC" -I "$SHARED_TP" -I "$PC_SRC" "${sysroot_flag[@]}" -c "$PC_SRC/pc.c" -o build/pc.o
+    "$ANDOC" --target=x86_64-linux-gnu -O2 -std=c11 -I src -I "$SHARED_SRC" -I "$SHARED_TP" -I "$PC_SRC" "${sysroot_flag[@]}" -c "$PC_SRC/pc.c" -o build/pc.o
     objs+=(build/pc.o)
     for u in "${shared_units[@]}"; do
         echo "[andoc] shared/prettyui/src/$u.c -> build/$u.o"
-        "$ANDOC" -O2 -std=c11 -I src -I "$SHARED_SRC" -I "$SHARED_TP" -I "$PC_SRC" "${sysroot_flag[@]}" -c "$SHARED_SRC/$u.c" -o "build/$u.o"
+        "$ANDOC" --target=x86_64-linux-gnu -O2 -std=c11 -I src -I "$SHARED_SRC" -I "$SHARED_TP" -I "$PC_SRC" "${sysroot_flag[@]}" -c "$SHARED_SRC/$u.c" -o "build/$u.o"
         objs+=("build/$u.o")
     done
     lib="/usr/lib/x86_64-linux-gnu"
@@ -95,7 +95,7 @@ if command -v "$ANDOC" >/dev/null 2>&1; then
         fi
     done
     echo "[andoc] linking $APP"
-    "$ANDOC" -nostdlib -o "$APP" "$lib/crt1.o" "$lib/crti.o" "${objs[@]}" \
+    "$ANDOC" --target=x86_64-linux-gnu -nostdlib -o "$APP" "$lib/crt1.o" "$lib/crti.o" "${objs[@]}" \
         "$lib/libc.so.6" "$lib/libm.so.6" "$lib/crtn.o"
     echo "[ok] $APP ($(stat -c%s "$APP") bytes)"
 elif command -v powershell.exe >/dev/null 2>&1; then

@@ -30,7 +30,9 @@ typedef __PTRDIFF_TYPE__ ptrdiff_t;
 #if defined(_ANDOC_STDDEF_ALL) || defined(__need_wchar_t)
 #ifndef _ANDOC_WCHAR_T_DEFINED
 #define _ANDOC_WCHAR_T_DEFINED
+#ifndef __cplusplus
 typedef __WCHAR_TYPE__ wchar_t;
+#endif
 #endif
 #undef __need_wchar_t
 #endif
@@ -45,7 +47,11 @@ typedef __WINT_TYPE__ wint_t;
 
 #if defined(_ANDOC_STDDEF_ALL) || defined(__need_NULL)
 #undef NULL
+#ifdef __cplusplus
+#define NULL __null
+#else
 #define NULL ((void *)0)
+#endif
 #undef __need_NULL
 #endif
 
@@ -64,6 +70,14 @@ typedef struct {
 #undef offsetof
 #define offsetof(type, member) __builtin_offsetof(type, member)
 #undef __need_offsetof
+#endif
+
+#if defined(_ANDOC_STDDEF_ALL) && defined(__STDC_VERSION__) && __STDC_VERSION__ > 201710L
+#ifndef __STDC_VERSION_STDDEF_H__
+#define __STDC_VERSION_STDDEF_H__ 202311L
+typedef typeof(nullptr) nullptr_t;
+#define unreachable() (__builtin_unreachable())
+#endif
 #endif
 
 #undef _ANDOC_STDDEF_ALL

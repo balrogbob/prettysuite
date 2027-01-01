@@ -58,7 +58,7 @@ Use `./netpretty` on Linux/WSL instead of `.\netpretty.exe`. `run.ps1 -Wsl` laun
 - **Native Windows:** Windows 10/11 x86_64. `netpretty.exe` is self-contained apart from Windows system DLLs; BP provides the POSIX layer (including sockets and `getaddrinfo`) and BX the in-process X server. No WSL, X server or sysroot is needed. `/proc` is absent, so pass `--proc-root examples\net-sample` for the socket table on native Windows.
 - **Linux/WSL:** x86_64 Linux with X11/WSLg for an interactive window. The ELF links only `libc.so.6` and `libm.so.6`; `build.sh` / `-Target linux` uses a prepared sysroot. Real `/proc/net` entries and `/proc/<pid>/fd` are available in WSL.
 - **Fonts:** Ubuntu and DejaVu under `/usr/share/fonts/truetype/` on Linux, or Segoe UI/Consolas/Georgia (then Arial/Courier/Times) from `%SystemRoot%\Fonts` on Windows.
-- **AndoC:** the pinned Windows package is vendored at [`../vendor/andoc/`](../vendor/andoc/PIN), so no download is needed. `build.ps1` searches `..\vendor\andoc\andoc.exe`, legacy local placements, then `PATH`; override with `-Andoc` or `PRETTY_ANDOC` / `ANDOC` / `NETPRETTY_ANDOC`. `-Target linux` also needs `../.sysroot/` or `-Sysroot <dir>`.
+- **AndoC:** the pinned Windows package is vendored at [`../vendor/andoc/`](../vendor/andoc/README.md), so no download is needed. `build.ps1` searches `..\vendor\andoc\andoc.exe`, legacy local placements, then `PATH`; override with `-Andoc` or `PRETTY_ANDOC` / `ANDOC` / `NETPRETTY_ANDOC`. `-Target linux` also needs `../.sysroot/` or `-Sysroot <dir>`.
 
 ## Command line
 

@@ -51,7 +51,7 @@ cd prettysuite/slidepretty
 - **Native Windows:** Windows 10/11 x86_64; self-contained apart from Windows system DLLs (BP/BX linked into `slidepretty.exe`). No WSL or external X server. `-Console` builds a debug console variant.
 - **Linux/WSL:** x86_64 with X11/WSLg for the GUI; ELF links `libc.so.6`/`libm.so.6` via the prepared sysroot. Builds reuse `../mdpretty/src/md.c`, `layout.c` and `../docpretty/src/doc.c`; those source trees must be present at build time.
 - **Fonts:** Ubuntu and DejaVu under `/usr/share/fonts/truetype/` (Linux) or Segoe UI/Consolas/Georgia then Arial/Courier/Times (Windows).
-- **AndoC:** pinned at [`../vendor/andoc/`](../vendor/andoc/PIN). Override with `-Andoc` or `SLIDEPRETTY_ANDOC` / `PRETTY_ANDOC` / `ANDOC`; Linux target needs `../.sysroot/` or `-Sysroot`.
+- **AndoC:** pinned at [`../vendor/andoc/`](../vendor/andoc/README.md). Override with `-Andoc` or `SLIDEPRETTY_ANDOC` / `PRETTY_ANDOC` / `ANDOC`; Linux target needs `../.sysroot/` or `-Sysroot`.
 
 ## Command line
 

@@ -184,12 +184,22 @@ work is marked done; everything else is backlog.
   export (arrow/space/Home/End navigation, fullscreen, print styles) and
   headless `--html`; see *Recently shipped applications* and
   `slidepretty/README.md`.
-- [x] **Vendored AndoC** — pinned 0.1.0 Windows build at `vendor/andoc/` with
-  `PIN`, `LICENSE` and `SHA256SUMS`; includes BP (Balrog POSIX) and BX (Balrog
-  X). All twenty-two projects build natively on Windows with `build.ps1` (no
-  WSL or external X server; twenty-one GUI apps with BP/BX and `prettybox.exe`
-  as a console BP-only binary) and editpretty's Compile button builds Windows
-  `.exe`s.
+- [x] **Vendored AndoC** — updated to the new AndoC 0.1.0 compiler built from
+  the upstream source repository at commit `fefe362574531b808a81abfd31a05ea9e211bfc1`
+  (2026-12-25): `vendor/andoc/andoc.exe`, redistributable headers/libraries,
+  `README.md` and `LICENSE`; `vendor/andoc/` is a proper clone of upstream,
+  pulled independently, with only the compiler binary and needed redistributable
+  headers/runtime libraries tracked by prettysuite. Includes BP (Balrog POSIX)
+  and BX (Balrog X), plus the new AVX2/SSE optimizations and C23/C++17
+  support. All twenty-two projects were rebuilt natively on Windows with
+  `build.ps1` (no WSL or external X server; twenty-one GUI apps with BP/BX and
+  `prettybox.exe` as a console BP-only binary) and as Linux ELFs; Linux build
+  commands now pass `--target=x86_64-linux-gnu` explicitly. editpretty's
+  Compile button builds Windows `.exe`s. Verification on the rebuilt binaries:
+  all 22 native and ELF executables report version 1.0; 14 native CLI suites
+  pass with 0 failures; prettybox passes 178+135+113+57+52 Linux checks plus
+  165+25+27 native checks. AndoC self-host check: the Windows compiler built
+  itself byte-identically (SHA-256 `b6454e92072cd68ce9fb879260d78838419cdfbe06b88725bcc0af886816a35a`).
 
 ## Settled architecture decisions
 

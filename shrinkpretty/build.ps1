@@ -181,7 +181,7 @@ foreach ($u in $units) {
     $objFile = Join-Path $build "$u.o"
     $from = if ($isShared) { 'shared/prettyui/src' } else { 'src' }
     Write-Host ("[andoc] $from/{0}.c -> build/{0}.o" -f $u)
-    & $Andoc -O2 -std=c11 -I $src -I $sharedSrc -I $sharedThirdParty "--sysroot=$Sysroot" -c $srcFile -o $objFile
+    & $Andoc --target=x86_64-linux-gnu -O2 -std=c11 -I $src -I $sharedSrc -I $sharedThirdParty "--sysroot=$Sysroot" -c $srcFile -o $objFile
     if ($LASTEXITCODE -ne 0) { Write-Host "error: compile failed: $u.c" -ForegroundColor Red; exit 1 }
     $objects += $objFile
 }
@@ -194,7 +194,7 @@ $libm = Join-Path $libdir 'libm.so.6'
 
 Write-Host "[andoc] linking $app (Linux ELF)"
 $linkArgs = @('-nostdlib', '-o', $outLinux, $crt1, $crti) + $objects + @($libc, $libm, $crtn)
-& $Andoc @linkArgs
+& $Andoc --target=x86_64-linux-gnu @linkArgs
 if ($LASTEXITCODE -ne 0) { Write-Host 'error: link failed' -ForegroundColor Red; exit 1 }
 
 $size = (Get-Item -LiteralPath $outLinux).Length

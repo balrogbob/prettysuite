@@ -53,17 +53,17 @@ if command -v "$ANDOC" >/dev/null 2>&1; then
     for f in src/*.c; do
         base="$(basename "$f" .c)"
         echo "[andoc] $f -> build/$base.o"
-        "$ANDOC" -O2 -std=c11 -I src -I "$SEARCH_SRC" -I "$DIFF_SRC" -I "$PC_SRC" "${sysroot_flag[@]}" -c "$f" -o "build/$base.o"
+        "$ANDOC" --target=x86_64-linux-gnu -O2 -std=c11 -I src -I "$SEARCH_SRC" -I "$DIFF_SRC" -I "$PC_SRC" "${sysroot_flag[@]}" -c "$f" -o "build/$base.o"
         objs+=("build/$base.o")
     done
     echo "[andoc] diffpretty/src/diff.c -> build/diff.o"
-    "$ANDOC" -O2 -std=c11 -I src -I "$SEARCH_SRC" -I "$DIFF_SRC" -I "$PC_SRC" "${sysroot_flag[@]}" -c "$DIFF_SRC/diff.c" -o build/diff.o
+    "$ANDOC" --target=x86_64-linux-gnu -O2 -std=c11 -I src -I "$SEARCH_SRC" -I "$DIFF_SRC" -I "$PC_SRC" "${sysroot_flag[@]}" -c "$DIFF_SRC/diff.c" -o build/diff.o
     objs+=(build/diff.o)
     echo "[andoc] searchpretty/src/search.c -> build/search.o"
-    "$ANDOC" -O2 -std=c11 -I src -I "$SEARCH_SRC" -I "$DIFF_SRC" -I "$PC_SRC" "${sysroot_flag[@]}" -c "$SEARCH_SRC/search.c" -o build/search.o
+    "$ANDOC" --target=x86_64-linux-gnu -O2 -std=c11 -I src -I "$SEARCH_SRC" -I "$DIFF_SRC" -I "$PC_SRC" "${sysroot_flag[@]}" -c "$SEARCH_SRC/search.c" -o build/search.o
     objs+=(build/search.o)
     echo "[andoc] shared/prettycore/src/pc.c -> build/pc.o"
-    "$ANDOC" -O2 -std=c11 -I src -I "$SEARCH_SRC" -I "$DIFF_SRC" -I "$PC_SRC" "${sysroot_flag[@]}" -c "$PC_SRC/pc.c" -o build/pc.o
+    "$ANDOC" --target=x86_64-linux-gnu -O2 -std=c11 -I src -I "$SEARCH_SRC" -I "$DIFF_SRC" -I "$PC_SRC" "${sysroot_flag[@]}" -c "$PC_SRC/pc.c" -o build/pc.o
     objs+=(build/pc.o)
     lib="/usr/lib/x86_64-linux-gnu"
     if [ -n "$SYSROOT" ]; then lib="$SYSROOT/usr/lib/x86_64-linux-gnu"; fi
@@ -74,7 +74,7 @@ if command -v "$ANDOC" >/dev/null 2>&1; then
         fi
     done
     echo "[andoc] linking $APP"
-    "$ANDOC" -nostdlib -o "$APP" "$lib/crt1.o" "$lib/crti.o" "${objs[@]}" \
+    "$ANDOC" --target=x86_64-linux-gnu -nostdlib -o "$APP" "$lib/crt1.o" "$lib/crti.o" "${objs[@]}" \
         "$lib/libc.so.6" "$lib/libm.so.6" "$lib/crtn.o"
     echo "[ok] $APP ($(stat -c%s "$APP") bytes)"
 elif command -v powershell.exe >/dev/null 2>&1; then

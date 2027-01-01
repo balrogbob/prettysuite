@@ -31,7 +31,7 @@ The project builds natively on **Windows** with AndoC's `x86_64-windows-posix` t
 ### Requirements
 
 - Windows 10/11 x86_64 for the native build. For the optional Linux ELF, an x86_64 Linux or WSLg environment.
-- **AndoC** — vendored at [`../vendor/andoc/andoc.exe`](../vendor/andoc/PIN) in prettysuite (pinned AndoC 0.1.0 with BP/BX; see [`../vendor/andoc/PIN`](../vendor/andoc/PIN)). `build.ps1` finds it automatically; you can also pass `-Andoc <path-to-andoc.exe>`, set `ANDOC` / `MDPRETTY_ANDOC` / `EDITPRETTY_ANDOC`, or put `andoc-windows-x86_64/` beside `build.ps1`. Keep `andoc.exe`, `include/` and `lib/` together when supplying your own copy.
+- **AndoC** — vendored at [`../vendor/andoc/andoc.exe`](../vendor/andoc/README.md) in prettysuite (pinned AndoC 0.1.0 with BP/BX; see [`../vendor/andoc/README.md`](../vendor/andoc/README.md)). `build.ps1` finds it automatically; you can also pass `-Andoc <path-to-andoc.exe>`, set `ANDOC` / `MDPRETTY_ANDOC` / `EDITPRETTY_ANDOC`, or put `andoc-windows-x86_64/` beside `build.ps1`. Keep `andoc.exe`, `include/` and `lib/` together when supplying your own copy.
 - **Fonts:** on native Windows, Segoe UI, Consolas and Georgia from `%SystemRoot%\Fonts` are used, with Arial/Courier/Times as a last resort. On Linux, Ubuntu and DejaVu families under `/usr/share/fonts/truetype/` are used (DejaVu automatically when Ubuntu is missing). No font files are redistributed.
 - **Only for the optional Linux ELF built from Windows:** a Linux sysroot (`-Target linux`). The default Windows build needs neither WSL nor a sysroot. The build checks `mdpretty/.sysroot/`, then `../.sysroot/` at the prettysuite root, and can create the project `.sysroot/` by running [`scripts/make-sysroot.sh`](scripts/make-sysroot.sh) through WSL. `-Sysroot <dir>` / `-Distro <name>` override this.
 
@@ -52,7 +52,7 @@ The project builds natively on **Windows** with AndoC's `x86_64-windows-posix` t
 
 The native build runs AndoC in one invocation over the app's sources and the shared `font.c`, `gfx.c` and `x11.c` units, producing a self-contained `./mdpretty.exe` that imports only Windows system DLLs. The optional Linux target compiles objects and links `./mdpretty` with AndoC's built-in linker and a sysroot. Inside WSL, `./build.sh` builds the Linux ELF (native `andoc` if present, else `build.ps1 -Target linux` through `powershell.exe`); `./build.sh windows` cross-compiles `mdpretty.exe` when a native `andoc` or PowerShell fallback is available.
 
-`mdpretty.exe`, `mdpretty`, `build/` and `.sysroot/` are build artifacts ignored by git; the pinned AndoC lives in the repository-level [`../vendor/andoc/`](../vendor/andoc/PIN) directory. This folder is the `mdpretty/` project inside [prettysuite](../README.md).
+`mdpretty.exe`, `mdpretty`, `build/` and `.sysroot/` are build artifacts ignored by git; the pinned AndoC lives in the repository-level [`../vendor/andoc/`](../vendor/andoc/README.md) directory. This folder is the `mdpretty/` project inside [prettysuite](../README.md).
 
 ### Run
 
@@ -165,11 +165,11 @@ Known limitations: the renderer supports the local X11 socket only (under native
 ## Third-party
 
 - [`stb_truetype.h`](../shared/prettyui/third_party/stb_truetype.h), [`stb_image.h`](../shared/prettyui/third_party/stb_image.h), [`stb_image_write.h`](../shared/prettyui/third_party/stb_image_write.h) — Sean Barrett / stb contributors, dual public domain / MIT (see [`../shared/prettyui/third_party/LICENSE`](../shared/prettyui/third_party/LICENSE)). They are shared with the other prettysuite apps via `shared/prettyui/third_party/` and are not relicensed under Apache 2.0.
-- **AndoC** is the compiler, assembler and linker used to build this project: [github.com/balrogbob/AndoC](https://github.com/balrogbob/AndoC). prettysuite vendors a pinned, unmodified AndoC 0.1.0 Windows build (including BP/BX) at [`../vendor/andoc/`](../vendor/andoc/PIN). It is required to build mdpretty and is distributed under the AndoC License, version 1.0 (source-available; see `vendor/andoc/LICENSE`), not under mdpretty's Apache-2.0 license. mdpretty is **Compiled with AndoC**, as required by that license's credit condition.
+- **AndoC** is the compiler, assembler and linker used to build this project: [github.com/balrogbob/AndoC](https://github.com/balrogbob/AndoC). prettysuite vendors the unmodified AndoC 0.1.0 Windows compiler, headers and runtime libraries (including BP/BX) at [`../vendor/andoc/`](../vendor/andoc/README.md) (source commit `fefe362574531b808a81abfd31a05ea9e211bfc1`; `vendor/andoc/` is also an upstream Git checkout for pulling updates). It is required to build mdpretty and is distributed under the AndoC License, version 1.0 (source-available; see `vendor/andoc/LICENSE`), not under mdpretty's Apache-2.0 license. mdpretty is **Compiled with AndoC**, as required by that license's credit condition.
 - Fonts are loaded at runtime from the Windows system Fonts folder on native Windows, or from the system's Ubuntu and DejaVu packages on Linux; no font files are redistributed.
 
 ## License
 
 Copyright 2026 balrogbob.
 
-The source code, documentation and bundled assets in this repository are licensed under the **Apache License, Version 2.0** — see [`LICENSE`](LICENSE) and [`NOTICE`](NOTICE). The shared `../shared/prettyui/third_party/stb_*.h` headers remain under their own public-domain / MIT terms (see [`../shared/prettyui/third_party/LICENSE`](../shared/prettyui/third_party/LICENSE)). mdpretty is compiled with AndoC; see `LICENSE`'s *Compiled with AndoC* notice and [`../vendor/andoc/PIN`](../vendor/andoc/PIN).
+The source code, documentation and bundled assets in this repository are licensed under the **Apache License, Version 2.0** — see [`LICENSE`](LICENSE) and [`NOTICE`](NOTICE). The shared `../shared/prettyui/third_party/stb_*.h` headers remain under their own public-domain / MIT terms (see [`../shared/prettyui/third_party/LICENSE`](../shared/prettyui/third_party/LICENSE)). mdpretty is compiled with AndoC; see `LICENSE`'s *Compiled with AndoC* notice and [`../vendor/andoc/README.md`](../vendor/andoc/README.md).

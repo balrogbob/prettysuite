@@ -19,21 +19,36 @@ on the device with AndoC.
 | Android x86_64 | `x86_64-linux-android24` (API 24+) | System V |
 | Linux x86_64 (host) | default when running on x86_64 Linux | System V |
 | Windows x86_64 | `x86_64-windows` (also `x86_64-w64-mingw32`) | Microsoft x64, LLP64 |
+| Windows x86_64, POSIX | `x86_64-windows-posix` | Microsoft x64, LP64 |
 
 AndoC builds 64-bit code only. It produces executables, shared objects (`-shared`,
 position-independent code) and relocatable objects. For Windows it writes PE
 `.exe` and `.dll` files with its own linker and links against the C runtime
 that ships with Windows 10 and 11 (`ucrtbase.dll`); no Windows SDK, import
 libraries or other toolchain are needed, and it cross-compiles from any host.
-A `x86_64-windows-posix` flavour (LP64, with a POSIX compatibility DLL) is in
-progress.
+
+POSIX programs can be built for Windows too, with `--target=x86_64-windows-posix`
+(LP64). This links in **BP** (Balrog POSIX), a static library with a Linux-like C
+library, files, processes, signals, threads, sockets and terminals. BP contains
+**BX** (Balrog X), an X11 server that shows X programs' windows as ordinary
+Windows windows, so X11 programs need no separate X server. Both are tested under
+Wine; on real Windows only a small BP smoke test has run so far. See `docs/POSIX.md` and
+`docs/BX.md`.
 
 **Language**
 
-- C11, plus C23 features: `constexpr`, `typeof`, `nullptr`, `static_assert`
-  without a message, `<stdbit.h>` and `<stdckdint.h>`.
+- C11 by default, C23 with `-std=c23` or `-std=gnu23`: `constexpr`, `nullptr`,
+  `auto`, `typeof`, `[[attributes]]`, typed enumerations, `#embed`,
+  `<stdbit.h>`, `<stdckdint.h>` and the new library functions, also where the
+  C library lacks them. Not there: decimal floating point, `_Float16`.
+  `docs/C23.md` lists every feature, by platform.
+- Complex numbers (`float`, `double` and `long double _Complex`), with the infinities
+  and NaNs of Annex G.
 - Common GNU extensions: `__attribute__`, statement expressions, `__builtin_*`
   (including the overflow builtins), `__int128`, and `asm` labels in declarations.
+- `asm` statements as in GNU C: operands with constraints, names and modifiers,
+  clobbers, flag outputs, `asm goto` and register variables, at every
+  optimization level. No AVX-512 mask registers as operands.
 - `_Atomic`, `_Thread_local` (emulated TLS on Android and Windows) and `_Generic`.
 - `long double`:
   - x87 80-bit on x86_64 Linux;
@@ -43,13 +58,20 @@ progress.
 - On Windows: `__declspec` (`dllimport`, `dllexport`, `align`, `thread`,
   `selectany`, ...), `__stdcall`/`__cdecl` and friends, `__int64`, UTF-16
   `wchar_t`, and `#pragma pack`/`comment`.
-- SSE2 / NEON intrinsics headers (`emmintrin.h`, `arm_neon.h`, ...) cover the
-  subset that common packages use.
+- Assembly for arm64 in the syntax of GNU as: all of A64, floating point,
+  Advanced SIMD and cryptography, with the same bytes as GNU as. No SVE or SME.
+- GNU vector types and the intrinsics of SSE to SSE4.2, AVX, AVX2, FMA, F16C, AES, PCLMUL
+  and SHA (`emmintrin.h`, `immintrin.h`, ...) and of Advanced SIMD (`arm_neon.h`). No AVX-512.
+- `_Float16` and, on arm64, `__fp16`.
 
 **Toolchain**
 
 - A preprocessor compatible with GCC's command line: `-E`, `-D`, `-U`, `-I`,
   `-include`, and the `-M*` dependency options.
+- A built-in assembler with the syntax of GNU as, for `.s` and `.S` files and
+  top-level `asm`. For x86_64 it has both syntaxes and the instructions up to AVX-512,
+  with the same bytes as GNU as. `docs/components/assembler.md` lists what is
+  missing.
 - A built-in ELF linker. It handles static archives, shared libraries, PLT/GOT
   and the Android CRT objects.
 - Options AndoC does not understand are ignored with a warning, so build
@@ -138,7 +160,8 @@ ANDOC_RESOURCE_DIR=out/res-arm64 ./andoc --target=aarch64-linux-android24 \
     -O2 -fPIC -shared -o mod.so mod.c
 ```
 
-To build for Windows, from any host:
+To build for Windows, from any host (on Windows it is the default, so
+`--target` can be left out):
 
 ```sh
 ./andoc --target=x86_64-windows -O2 -o hello hello.c        # hello.exe
@@ -177,7 +200,9 @@ The `ANDOC_IR_*` switches are for bisecting optimizer problems.
 - **Python wheels:** these PyPI packages build, and pass their own test
   suites, with AndoC as `CC`: markupsafe, simplejson, wrapt, bitarray and
   multidict. Cython-generated code compiles and runs too. See
-  `tests/pypi/run.sh`.
+  `tests/pypi/run.sh`. C++ packages build and pass their tests with `andoc++`:
+  kiwisolver, greenlet, ujson, pybind11, nanobind, contourpy, h3, soxr, pyzmq,
+  sentencepiece, numpy (up to AVX2), rapidfuzz, pandas and others. See `tests/pypi/cxx.sh`.
 - **A small, self-contained compiler for embedding:** one static binary with
   no external dependencies, about 1.3 MB of C source.
 
@@ -188,9 +213,11 @@ The `ANDOC_IR_*` switches are for bisecting optimizer problems.
 | `tests/unit/run.sh` | Unit tests for each module. |
 | `tests/run_c_tests.sh` | The C test suite at -O0 through -O3. |
 | `tests/abi/` | Calling-convention tests against GCC. |
+| `tests/asm/` | The assembler against GNU as, and `asm` statements against GCC. |
 | `tests/ir/` | Optimizer checks: inlining, vectorization, optimization levels. |
 | `bash tests/fuzz/run.sh N SEED` | Differential fuzzing against GCC. |
 | `tests/pypi/run.sh` | Real PyPI packages. |
+| `tests/pypi/cxx.sh` | Real C++ packages with their own tests, and extensions of andoc++ and g++ in one process. |
 | `tests/android/` | Android cross builds, run under an emulator when one is available. |
 | `tests/bx/run.sh` | BX, the built-in X server, under Wine against Xvfb. |
 
@@ -199,8 +226,8 @@ The `ANDOC_IR_*` switches are for bisecting optimizer problems.
 - `docs/DESIGN.md`: the architecture, from the front end and the IR pipeline
   to the emitters and the linker.
 - `docs/components/`: specifications for each component.
-- `docs/POSIX.md`: the POSIX layer (`--target=x86_64-windows-posix`).
-- `docs/BX.md`: BX, the X11 server built into the POSIX layer, which shows X
+- `docs/POSIX.md`: BP (Balrog POSIX), the POSIX layer for Windows (`--target=x86_64-windows-posix`).
+- `docs/BX.md`: BX (Balrog X), the X11 server built into BP, which shows X
   programs' windows as Win32 windows.
 
 ## License

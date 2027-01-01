@@ -73,7 +73,7 @@ Use `./searchpretty` on Linux/WSL instead of `.\searchpretty.exe`.
 - **Native Windows:** Windows 10/11 x86_64. `searchpretty.exe` is self-contained apart from Windows system DLLs; BP provides the POSIX layer and BX the in-process X server. No WSL, X server or sysroot is needed. Opening results in editpretty requires an `editpretty.exe` built with `--line` support (the prettysuite version), or `PRETTY_EDITPRETTY` pointing to one.
 - **Linux/WSL:** x86_64 Linux with X11/WSLg for an interactive window. The ELF links `libc.so.6` and `libm.so.6` only; `build.sh` / `-Target linux` uses a prepared sysroot.
 - **Fonts:** Ubuntu and DejaVu under `/usr/share/fonts/truetype/` on Linux, or Segoe UI/Consolas/Georgia (then Arial/Courier/Times) from `%SystemRoot%\Fonts` on Windows.
-- **AndoC:** the pinned Windows package is vendored at [`../vendor/andoc/`](../vendor/andoc/PIN), so no download is needed. `build.ps1` searches `..\vendor\andoc\andoc.exe`, legacy local placements, then `PATH`; override with `-Andoc` or `PRETTY_ANDOC` / `ANDOC` / `SEARCHPRETTY_ANDOC`. `-Target linux` also needs `../.sysroot/` or `-Sysroot <dir>`; `scripts/make-sysroot.sh` (from the suite) can create one.
+- **AndoC:** the pinned Windows package is vendored at [`../vendor/andoc/`](../vendor/andoc/README.md), so no download is needed. `build.ps1` searches `..\vendor\andoc\andoc.exe`, legacy local placements, then `PATH`; override with `-Andoc` or `PRETTY_ANDOC` / `ANDOC` / `SEARCHPRETTY_ANDOC`. `-Target linux` also needs `../.sysroot/` or `-Sysroot <dir>`; `scripts/make-sysroot.sh` (from the suite) can create one.
 
 ## Using searchpretty
 
@@ -256,7 +256,7 @@ The native Windows build compiles 9 sources in one AndoC invocation (`search.c d
 ### Requirements
 
 - Windows 10/11 x86_64 for the native build (no WSL, X server or sysroot needed). For the optional Linux ELF: x86_64 Linux/WSLg.
-- AndoC: the vendored Windows build at [`../vendor/andoc/`](../vendor/andoc/PIN), legacy local placements, or a native `andoc` on `PATH` for `build.sh` / `-Target linux`. Override with `-Andoc` or `PRETTY_ANDOC` / `ANDOC` / `SEARCHPRETTY_ANDOC`.
+- AndoC: the vendored Windows build at [`../vendor/andoc/`](../vendor/andoc/README.md), legacy local placements, or a native `andoc` on `PATH` for `build.sh` / `-Target linux`. Override with `-Andoc` or `PRETTY_ANDOC` / `ANDOC` / `SEARCHPRETTY_ANDOC`.
 - A Linux sysroot only for `-Target linux` / `build.sh` (`.sysroot/` in this folder, `../.sysroot/`, `-Sysroot`, or `PRETTY_SYSROOT` / `ANDOC_SYSROOT` / `SEARCHPRETTY_SYSROOT`).
 - Fonts as described under *Runtime requirements*. No additional libraries are needed.
 
@@ -305,5 +305,5 @@ Copyright 2026 balrogbob. The source, documentation and bundled assets in this p
 - [`stb_truetype.h`](../shared/prettyui/third_party/stb_truetype.h), [`stb_image.h`](../shared/prettyui/third_party/stb_image.h) and [`stb_image_write.h`](../shared/prettyui/third_party/stb_image_write.h) are Sean Barrett / stb contributors' public-domain / MIT dual-licensed headers (see [`../shared/prettyui/third_party/LICENSE`](../shared/prettyui/third_party/LICENSE)). searchpretty itself does not decode images; the shared `prettyui` build links the stb headers.
 - searchpretty's glob/regex/text engine, folder walker, filters, preview loader and UI are original Apache-2.0 code written for prettysuite; no grep, regex, indexing or GUI-toolkit library is linked.
 - The sample project in `examples/project/` was written for this project and is covered by the project's Apache-2.0 license.
-- **AndoC** ([github.com/balrogbob/AndoC](https://github.com/balrogbob/AndoC)) is the compiler, assembler and linker used to build and run-compile projects. prettysuite vendors a pinned AndoC 0.1.0 Windows build with BP/BX at [`../vendor/andoc/`](../vendor/andoc/PIN); it is distributed under the AndoC License, version 1.0 (source-available; see `vendor/andoc/LICENSE`), not under searchpretty's Apache-2.0 license. searchpretty is **Compiled with AndoC**, as required by that license's credit condition.
+- **AndoC** ([github.com/balrogbob/AndoC](https://github.com/balrogbob/AndoC)) is the compiler, assembler and linker used to build and run-compile projects. prettysuite vendors a pinned AndoC 0.1.0 Windows build with BP/BX at [`../vendor/andoc/`](../vendor/andoc/README.md); it is distributed under the AndoC License, version 1.0 (source-available; see `vendor/andoc/LICENSE`), not under searchpretty's Apache-2.0 license. searchpretty is **Compiled with AndoC**, as required by that license's credit condition.
 - Fonts are loaded at runtime from the Windows system Fonts folder on native Windows, or Ubuntu/DejaVu system packages on Linux; no font files are redistributed.

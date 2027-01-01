@@ -66,7 +66,7 @@ On Linux/WSL, use `./editpretty` instead of `.\editpretty.exe`.
 
 ### Getting AndoC and the sysroot
 
-`editpretty` calls the same AndoC compiler as mdpretty. prettysuite **vendors** a pinned AndoC 0.1.0 Windows build under [`../vendor/andoc/`](../vendor/andoc/PIN) (source commit [`3717d7dab922711ebd0a9b70f5953c1bce19a981`](https://github.com/balrogbob/AndoC/commit/3717d7dab922711ebd0a9b70f5953c1bce19a981); includes BP/BX; checksums in `SHA256SUMS`), so no separate download is needed.
+`editpretty` calls the same AndoC compiler as mdpretty. prettysuite **vendors** the AndoC 0.1.0 Windows compiler under [`../vendor/andoc/`](../vendor/andoc/README.md) (source commit [`fefe362574531b808a81abfd31a05ea9e211bfc1`](https://github.com/balrogbob/AndoC/commit/fefe362574531b808a81abfd31a05ea9e211bfc1); includes BP/BX; source checkout under `vendor/andoc/`), so no separate download is needed.
 
 - `build.ps1` defaults to native Windows (`--target=x86_64-windows-posix`), with **no sysroot and no WSL**. It searches, in order: `MDPRETTY_ANDOC` / `EDITPRETTY_ANDOC` / `ANDOC` env vars, `-Andoc <path>`, `..\vendor\andoc\andoc.exe` (and `..\..\vendor\andoc\andoc.exe`), legacy `andoc-windows-x86_64\andoc.exe` / `andoc.exe` placements in the project and parent folder, then `PATH`. `-Target linux` selects the old Linux ELF flow and then searches for a sysroot (`EDITPRETTY_SYSROOT` / `ANDOC_SYSROOT`, `-Sysroot <dir>`, `.sysroot\` in the project, then `..\.sysroot\`); `scripts/make-sysroot.sh` can create one from Ubuntu WSL.
 - A standalone copy of this folder still works: drop an AndoC package into `andoc-windows-x86_64\` next to `build.ps1` (keep `andoc.exe`, `include\` and `lib\` together), or pass `-Andoc` / `EDITPRETTY_ANDOC` pointing to one. Get AndoC from [github.com/balrogbob/AndoC](https://github.com/balrogbob/AndoC).
@@ -188,7 +188,7 @@ Known limitations (by design, for a small pure-C editor): one buffer at a time, 
 ### Requirements
 
 - Windows 10/11 x86_64 for the native build (no WSL or X server needed). For the optional Linux ELF, x86_64 Linux/WSLg.
-- AndoC: the pinned Windows build with BP/BX vendored at [`../vendor/andoc/`](../vendor/andoc/PIN) (searched automatically), legacy placements in `andoc-windows-x86_64\` or on `PATH`, or a native `andoc` on `PATH` for `build.sh`/`-Target linux`. Override with `-Andoc` / `EDITPRETTY_ANDOC`.
+- AndoC: the pinned Windows build with BP/BX vendored at [`../vendor/andoc/`](../vendor/andoc/README.md) (searched automatically), legacy placements in `andoc-windows-x86_64\` or on `PATH`, or a native `andoc` on `PATH` for `build.sh`/`-Target linux`. Override with `-Andoc` / `EDITPRETTY_ANDOC`.
 - The default native Windows build needs **no Linux sysroot**. Only `-Target linux` (or a Linux-hosted build) needs `.sysroot/`, the shared `../.sysroot/`, or `-Sysroot`; `scripts/make-sysroot.sh` can create one from Ubuntu WSL.
 - Fonts: on native Windows, Segoe UI/Consolas/Georgia from the Windows Fonts folder (Arial/Courier/Times fallback). On Linux, Ubuntu and DejaVu under `/usr/share/fonts/truetype/`. No font files are redistributed.
 
@@ -235,6 +235,6 @@ Generated locally and ignored by git: `editpretty`, `editpretty.exe`, `build/`, 
 Copyright 2026 balrogbob. The source, documentation and bundled assets in this project are licensed under the **Apache License, Version 2.0** — see [`LICENSE`](LICENSE) and [`NOTICE`](NOTICE).
 
 - [`stb_truetype.h`](../shared/prettyui/third_party/stb_truetype.h), [`stb_image.h`](../shared/prettyui/third_party/stb_image.h) and [`stb_image_write.h`](../shared/prettyui/third_party/stb_image_write.h) are Sean Barrett / stb contributors' public-domain / MIT dual-licensed headers; they remain under those terms (see [`../shared/prettyui/third_party/LICENSE`](../shared/prettyui/third_party/LICENSE)).
-- **AndoC** ([github.com/balrogbob/AndoC](https://github.com/balrogbob/AndoC)) is the compiler, assembler and linker used to build and run-compile projects. prettysuite vendors a pinned AndoC 0.1.0 Windows build with BP/BX at [`../vendor/andoc/`](../vendor/andoc/PIN); it is required to build editpretty and is distributed under the AndoC License, version 1.0 (source-available; see `vendor/andoc/LICENSE`), not under editpretty's Apache-2.0 license. editpretty is **Compiled with AndoC**, as required by that license's credit condition.
+- **AndoC** ([github.com/balrogbob/AndoC](https://github.com/balrogbob/AndoC)) is the compiler, assembler and linker used to build and run-compile projects. prettysuite vendors a pinned AndoC 0.1.0 Windows build with BP/BX at [`../vendor/andoc/`](../vendor/andoc/README.md); it is required to build editpretty and is distributed under the AndoC License, version 1.0 (source-available; see `vendor/andoc/LICENSE`), not under editpretty's Apache-2.0 license. editpretty is **Compiled with AndoC**, as required by that license's credit condition.
 - Fonts are loaded at runtime from the Windows system Fonts folder on native Windows, or from the system's Ubuntu and DejaVu packages on Linux; no font files are redistributed.
 - editpretty is derived from mdpretty, also by balrogbob and Apache-2.0 licensed.

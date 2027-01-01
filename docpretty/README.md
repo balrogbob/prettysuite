@@ -50,7 +50,7 @@ cd prettysuite/docpretty
 - **Native Windows:** Windows 10/11 x86_64; self-contained apart from Windows system DLLs. BP/BX are linked into `docpretty.exe`; no WSL or X server. `build.ps1` also supports `-Console` for debugging.
 - **Linux/WSL:** x86_64 with X11/WSLg for the GUI; the ELF links `libc.so.6`/`libm.so.6` via the prepared sysroot. Native and Linux builds reuse `../mdpretty/src/md.c` and `layout.c` and need the `mdpretty/src` directory present at build time.
 - **Fonts:** Ubuntu and DejaVu under `/usr/share/fonts/truetype/` (Linux) or Segoe UI/Consolas/Georgia then Arial/Courier/Times (Windows).
-- **AndoC:** pinned at [`../vendor/andoc/`](../vendor/andoc/PIN). Override with `-Andoc` or `DOCPRETTY_ANDOC` / `PRETTY_ANDOC` / `ANDOC`; `-Target linux` needs `../.sysroot/` or `-Sysroot`.
+- **AndoC:** pinned at [`../vendor/andoc/`](../vendor/andoc/README.md). Override with `-Andoc` or `DOCPRETTY_ANDOC` / `PRETTY_ANDOC` / `ANDOC`; `-Target linux` needs `../.sysroot/` or `-Sysroot`.
 
 ## Command line
 

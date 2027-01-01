@@ -150,19 +150,22 @@ following third-party and vendored components:
   in-repository engines used. xargs and env COMMAND spawn the user-requested
   executable as their purpose.
 
-* vendor/andoc/: a pinned, unmodified Windows x86_64 build of AndoC 0.1.0
-  from https://github.com/balrogbob/AndoC at source commit
-  3717d7dab922711ebd0a9b70f5953c1bce19a981, including BP (Balrog POSIX) and
-  BX (Balrog X). AndoC is Copyright 2026 Joshua Richards (GitHub: balrogbob)
-  and is distributed under the AndoC License, version 1.0 (included at
-  vendor/andoc/LICENSE). That is a source-available license, not an OSI
+* vendor/andoc/: the redistributable Windows x86_64 AndoC 0.1.0 compiler
+  binary, headers and runtime libraries from https://github.com/balrogbob/AndoC
+  at source commit fefe362574531b808a81abfd31a05ea9e211bfc1, including BP
+  (Balrog POSIX) and BX (Balrog X). The vendor/andoc directory is also a
+  checkout of upstream AndoC's Git repository; prettysuite tracks only the
+  compiler binary, the required redistributable headers/runtime libraries and
+  upstream README/LICENSE. AndoC is Copyright 2026 Joshua Richards (GitHub:
+  balrogbob) and is distributed under the AndoC License, version 1.0 (included
+  at vendor/andoc/LICENSE). That is a source-available license, not an OSI
   open-source license; it restricts distribution of modified versions and
   permits redistribution of unmodified compiled binaries, runtime components
   and headers with the LICENSE file. The AndoC License requires compiled
   output to carry the credit "Compiled with AndoC". Prettysuite is compiled
   with AndoC. Prettysuite's own code remains under the Apache License, Version
-  2.0, and is not relicensed by AndoC's license. See vendor/andoc/PIN and
-  vendor/andoc/SHA256SUMS for provenance and checksums.
+  2.0, and is not relicensed by AndoC's license. See vendor/andoc/README.md
+  for upstream build and usage documentation.
 
 Fonts loaded at runtime come from the Ubuntu and DejaVu system packages on
 Linux, or from the Windows system Fonts folder on native Windows. No font
