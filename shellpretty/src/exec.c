@@ -634,7 +634,17 @@ static int apply_redirs(Redir *r)
         int isnull = !strcmp(t, "/dev/null");
         if (r->kind == 1) { if (isnull) { int p[2]; if (pipe(p) != 0) { free(t); return -1; } close(p[1]); fd = p[0]; } else fd = open(t, O_RDONLY); }
         else if (r->kind == 2 || r->kind == 4) { if (isnull) fd = null_write_fd(); else fd = open(t, O_WRONLY | O_CREAT | O_TRUNC, 0666); }
-        else if (r->kind == 3 || r->kind == 5) { if (isnull) fd = null_write_fd(); else fd = open(t, O_WRONLY | O_CREAT | O_APPEND, 0666); }
+        else if (r->kind == 3 || r->kind == 5) {
+            if (isnull) fd = null_write_fd();
+            else {
+#ifdef __ANDOC_WINDOWS__
+                fd = open(t, O_WRONLY | O_CREAT, 0666);
+                if (fd >= 0) lseek(fd, 0, SEEK_END);
+#else
+                fd = open(t, O_WRONLY | O_CREAT | O_APPEND, 0666);
+#endif
+            }
+        }
         else if (r->kind == 9) {
             PcBuf hb; memset(&hb, 0, sizeof(hb)); pc_buf_init(&hb); pc_buf_append(&hb, t, strlen(t)); pc_buf_appendc(&hb, '\n');
             int hfd = make_mem_input(hb.s ? hb.s : "", hb.len); pc_buf_free(&hb); free(t); if (hfd < 0) return -1;
@@ -1313,13 +1323,32 @@ static int with_redirs(Cmd *c, int (*fn)(Cmd *), Cmd *arg)
 }
 #ifdef __ANDOC_WINDOWS__
 #define SP_PIPE_MAX 16
-typedef struct { char **argv; int nstrings; char *path; } SpawnStage;
+#define SP_PIPE_MAX_REDIRS 16
+typedef struct { int kind; char *path; } SpawnRedir;
+typedef struct { char **argv; int nstrings; char *path; SpawnRedir redirs[SP_PIPE_MAX_REDIRS]; int nredirs; } SpawnStage;
+
+static void sp_pipe_free(SpawnStage *ss, int ns)
+{
+    for (int i = 0; i < ns; i++) {
+        if (ss[i].argv) { for (int k = 0; k < ss[i].nstrings; k++) free(ss[i].argv[k]); free(ss[i].argv); ss[i].argv = NULL; }
+        free(ss[i].path); ss[i].path = NULL;
+        for (int k = 0; k < ss[i].nredirs; k++) { free(ss[i].redirs[k].path); ss[i].redirs[k].path = NULL; }
+        ss[i].nredirs = 0;
+    }
+}
 
 static int sp_pipe_stage_ok(Cmd *st)
 {
-    if (!st || st->kind != C_SIMPLE || st->redirs || st->nw <= 0) return 0;
+    if (!st || st->kind != C_SIMPLE || st->nw <= 0) return 0;
     const char *w0 = st->words[0].raw;
     if (strchr(w0, '=')) return 0;
+    int nr = 0;
+    for (Redir *r = st->redirs; r; r = r->next) {
+        if (nr >= SP_PIPE_MAX_REDIRS) return 0;
+        if (r->kind == 6 || r->kind == 7) { nr++; continue; }
+        if (r->kind == 1 || r->kind == 2 || r->kind == 3 || r->kind == 4 || r->kind == 5 || r->kind == 8) { if (!r->target) return 0; nr++; continue; }
+        return 0;
+    }
     return 1;
 }
 
@@ -1366,26 +1395,39 @@ static int native_spawn_pipeline(Cmd *c, int *handled)
     for (int i = 0; i < ns; i++) {
         int n = 0; char **av = NULL;
         n = expand_words(stages[i]->words, stages[i]->nw, &av);
-        if (sh.exit_req) { for (int j = 0; j < i; j++) { for (int k = 0; k < ss[j].nstrings; k++) free(ss[j].argv[k]); free(ss[j].argv); free(ss[j].path); } *handled = 1; return sh.exit_code; }
-        if (n <= 0 || !av || !av[0]) { for (int j = 0; j < i; j++) { for (int k = 0; k < ss[j].nstrings; k++) free(ss[j].argv[k]); free(ss[j].argv); free(ss[j].path); } return -1; }
+        if (sh.exit_req) {
+            if (av) { for (int k = 0; k < n; k++) free(av[k]); free(av); }
+            sp_pipe_free(ss, i + 1); *handled = 1; return sh.exit_code;
+        }
+        if (n <= 0 || !av || !av[0]) {
+            if (av) { for (int k = 0; k < n; k++) free(av[k]); free(av); }
+            sp_pipe_free(ss, i + 1); return -1;
+        }
         ss[i].argv = (char **)calloc((size_t)n + 1, sizeof(char *));
         for (int k = 0; k < n; k++) ss[i].argv[k] = av[k];
         free(av); ss[i].nstrings = n;
+        int ri = 0;
+        for (Redir *r = stages[i]->redirs; r; r = r->next) {
+            SpawnRedir *rd = &ss[i].redirs[ri++];
+            rd->kind = r->kind; rd->path = NULL; ss[i].nredirs = ri;
+            if (r->kind == 1 || r->kind == 2 || r->kind == 3 || r->kind == 4 || r->kind == 5 || r->kind == 8) {
+                char *t = expand_one(r->target->raw);
+                if (sh.exit_req) { free(t); sp_pipe_free(ss, i + 1); *handled = 1; return sh.exit_code; }
+                if (!t || !*t || !strcmp(t, "/dev/null")) { free(t); sp_pipe_free(ss, i + 1); return -1; }
+                rd->path = t;
+            }
+        }
     }
     char *pb = prettybox_path();
     int ok = 1;
     for (int i = 0; i < ns && ok; i++) if (!sp_pipe_stage_classify(&ss[i], pb)) ok = 0;
-    if (!ok) {
-        for (int i = 0; i < ns; i++) { if (ss[i].argv) { for (int k = 0; k < ss[i].nstrings; k++) free(ss[i].argv[k]); free(ss[i].argv); } free(ss[i].path); }
-        return -1;
-    }
+    if (!ok) { sp_pipe_free(ss, ns); return -1; }
     var_export_all();
     int pipes[SP_PIPE_MAX - 1][2]; int made = 0; int fail = 0;
     for (int i = 0; i < ns - 1; i++) { if (pipe(pipes[i]) != 0) { fail = 1; break; } made++; }
     if (fail) {
         for (int i = 0; i < made; i++) { close(pipes[i][0]); close(pipes[i][1]); }
-        for (int i = 0; i < ns; i++) { for (int k = 0; k < ss[i].nstrings; k++) free(ss[i].argv[k]); free(ss[i].argv); free(ss[i].path); }
-        return -1;
+        sp_pipe_free(ss, ns); return -1;
     }
     pid_t pids[SP_PIPE_MAX]; int spawned = 0; int spawn_fail = 0;
     for (int i = 0; i < ns; i++) {
@@ -1393,8 +1435,29 @@ static int native_spawn_pipeline(Cmd *c, int *handled)
         if (i > 0) posix_spawn_file_actions_adddup2(&fa, pipes[i - 1][0], 0);
         if (i < ns - 1) posix_spawn_file_actions_adddup2(&fa, pipes[i][1], 1);
         for (int j = 0; j < ns - 1; j++) { posix_spawn_file_actions_addclose(&fa, pipes[j][0]); posix_spawn_file_actions_addclose(&fa, pipes[j][1]); }
+        int sp_appfd[SP_PIPE_MAX_REDIRS]; int sp_napp = 0; int sp_redfail = 0;
+        for (int k = 0; k < ss[i].nredirs; k++) {
+            SpawnRedir *rd = &ss[i].redirs[k];
+            if (rd->kind == 3 || rd->kind == 5) {
+                int afd = open(rd->path, O_WRONLY | O_CREAT, 0666);
+                if (afd < 0) { sp_redfail = 1; break; }
+                lseek(afd, 0, SEEK_END);
+                int tgt = rd->kind == 3 ? 1 : 2;
+                posix_spawn_file_actions_adddup2(&fa, afd, tgt);
+                posix_spawn_file_actions_addclose(&fa, afd);
+                sp_appfd[sp_napp++] = afd;
+            }
+            else if (rd->kind == 1) posix_spawn_file_actions_addopen(&fa, 0, rd->path, O_RDONLY, 0666);
+            else if (rd->kind == 2) posix_spawn_file_actions_addopen(&fa, 1, rd->path, O_WRONLY | O_CREAT | O_TRUNC, 0666);
+            else if (rd->kind == 4) posix_spawn_file_actions_addopen(&fa, 2, rd->path, O_WRONLY | O_CREAT | O_TRUNC, 0666);
+            else if (rd->kind == 6) posix_spawn_file_actions_adddup2(&fa, 1, 2);
+            else if (rd->kind == 7) posix_spawn_file_actions_adddup2(&fa, 2, 1);
+            else if (rd->kind == 8) { posix_spawn_file_actions_addopen(&fa, 1, rd->path, O_WRONLY | O_CREAT | O_TRUNC, 0666); posix_spawn_file_actions_adddup2(&fa, 1, 2); }
+        }
+        if (sp_redfail) { posix_spawn_file_actions_destroy(&fa); for (int k = 0; k < sp_napp; k++) close(sp_appfd[k]); spawn_fail = 1; break; }
         pid_t pid = 0; int sr = posix_spawn(&pid, ss[i].path, &fa, NULL, ss[i].argv, environ);
         posix_spawn_file_actions_destroy(&fa);
+        for (int k = 0; k < sp_napp; k++) close(sp_appfd[k]);
         if (sr != 0) { spawn_fail = 1; break; }
         pids[spawned++] = pid; sp_add_kid(pid);
     }
@@ -1407,7 +1470,7 @@ static int native_spawn_pipeline(Cmd *c, int *handled)
         int st = 0; waitpid(pids[i], &st, 0); sp_del_kid(pids[i]);
         r[i] = WIFEXITED(st) ? WEXITSTATUS(st) : (WIFSIGNALED(st) ? 128 + WTERMSIG(st) : 1);
     }
-    for (int i = 0; i < ns; i++) { for (int k = 0; k < ss[i].nstrings; k++) free(ss[i].argv[k]); free(ss[i].argv); free(ss[i].path); }
+    sp_pipe_free(ss, ns);
     *handled = 1;
     if (spawn_fail) { sp_err(c->line, "pipeline: cannot start process"); return 126; }
     if (sh.pipefail) { for (int i = ns - 1; i >= 0; i--) if (r[i] != 0) return r[i]; return 0; }
