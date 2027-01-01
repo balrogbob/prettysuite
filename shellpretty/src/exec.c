@@ -71,13 +71,27 @@ static char *dupstr(const char *s) { return pc_strdup(s ? s : ""); }
 char *trim_crlf(char *s) { size_t n = strlen(s); while (n > 0 && (s[n - 1] == '\n' || s[n - 1] == '\r')) s[--n] = 0; return s; }
 
 static const char *sp_ro_names[256]; static int sp_ro_count = 0;
+static const char *sp_int_names[256]; static int sp_int_count = 0; static int sp_in_int_assign = 0;
+static long long arith(const char *s, int *bad);
 static int sp_is_readonly(const char *n) { for (int i = 0; i < sp_ro_count; i++) if (!strcmp(sp_ro_names[i], n)) return 1; return 0; }
 static void sp_mark_readonly(const char *n) { if (!sp_is_readonly(n) && sp_ro_count < 256) sp_ro_names[sp_ro_count++] = dupstr(n); }
+static int sp_is_integer(const char *n) { for (int i = 0; i < sp_int_count; i++) if (!strcmp(sp_int_names[i], n)) return 1; return 0; }
+static void sp_mark_integer(const char *n) { if (!sp_is_integer(n) && sp_int_count < 256) sp_int_names[sp_int_count++] = dupstr(n); }
+static void sp_unmark_integer(const char *n) { for (int i = 0; i < sp_int_count; i++) if (!strcmp(sp_int_names[i], n)) { for (int j = i; j + 1 < sp_int_count; j++) sp_int_names[j] = sp_int_names[j + 1]; sp_int_count--; return; } }
 Var *vfind(const char *n) { for (Var *v = sh.vars; v; v = v->next) if (!strcmp(v->name, n)) return v; return NULL; }
 char *var_get(const char *n) { Var *v = vfind(n); return v ? v->val : NULL; }
 void var_set(const char *n, const char *val, int exported)
 {
     if (sp_is_readonly(n)) { sp_err(0, "%s: readonly variable", n); sh.exit_req = 1; sh.exit_code = 1; return; }
+    char numbuf[32];
+    if (sp_is_integer(n) && !sp_in_int_assign) {
+        sp_in_int_assign++;
+        int ibad = 0; long long iv = 0; const char *vt = val ? val : ""; while (*vt == ' ' || *vt == '\t' || *vt == '\n' || *vt == '\r') vt++;
+        if (*vt) iv = arith(vt, &ibad);
+        sp_in_int_assign--;
+        if (ibad) { sp_err(0, "arithmetic syntax error: %s", val ? val : ""); sh.exit_req = 1; sh.exit_code = 2; return; }
+        snprintf(numbuf, sizeof(numbuf), "%lld", iv); val = numbuf;
+    }
     Var *v = vfind(n);
     if (!v) { v = calloc(1, sizeof(Var)); v->name = dupstr(n); v->next = sh.vars; sh.vars = v; }
     free(v->val); v->val = dupstr(val); if (exported) v->exported = 1;
@@ -522,9 +536,8 @@ static char *sp_trans_case(const char *s, int mode)
 static char *sp_trans_A(const char *name, const char *val)
 {
     Var *va = vfind(name); PcBuf b; memset(&b, 0, sizeof(b)); pc_buf_init(&b);
-    int ro = sp_is_readonly(name);
-    if (va && va->exported) { pc_buf_append(&b, "declare -", 9); if (ro) pc_buf_appendc(&b, 'r'); pc_buf_appendc(&b, 'x'); pc_buf_appendc(&b, ' '); }
-    else if (ro) pc_buf_append(&b, "declare -r ", 11);
+    int ro = sp_is_readonly(name), in = sp_is_integer(name);
+    if ((va && va->exported) || ro || in) { pc_buf_append(&b, "declare -", 9); if (ro) pc_buf_appendc(&b, 'r'); if (in) pc_buf_appendc(&b, 'i'); if (va && va->exported) pc_buf_appendc(&b, 'x'); pc_buf_appendc(&b, ' '); }
     pc_buf_append(&b, name, strlen(name)); pc_buf_appendc(&b, '=');
     char *q = sp_quote_Q(val); pc_buf_append(&b, q, strlen(q)); free(q);
     size_t n = b.len; char *r = pc_buf_take(&b, &n); return r ? r : dupstr("");
@@ -532,7 +545,7 @@ static char *sp_trans_A(const char *name, const char *val)
 static char *sp_trans_a(const char *name)
 {
     Var *va = vfind(name); char buf[4]; int k = 0;
-    if (sp_is_readonly(name)) buf[k++] = 'r'; if (va && va->exported) buf[k++] = 'x'; buf[k] = 0; return dupstr(buf);
+    if (sp_is_readonly(name)) buf[k++] = 'r'; if (sp_is_integer(name)) buf[k++] = 'i'; if (va && va->exported) buf[k++] = 'x'; buf[k] = 0; return dupstr(buf);
 }
 static char *sp_quote_Q(const char *s)
 {
@@ -1724,8 +1737,9 @@ static void sp_alias_list(void) {
 static void sp_print_decl_flags(const char *name, char *out, size_t cap)
 {
     Var *va = vfind(name); int fl = 0; out[fl++] = '-';
-    if (va && va->exported) out[fl++] = 'x';
     if (sp_is_readonly(name)) out[fl++] = 'r';
+    if (sp_is_integer(name)) out[fl++] = 'i';
+    if (va && va->exported) out[fl++] = 'x';
     if (fl == 1) out[fl++] = '-';
     out[fl] = 0;
 }
@@ -1776,7 +1790,8 @@ static int sp_do_decl(Cmd *node, char **v, int n, int readonly_mode)
         if (pf && !eq) { if (sp_print_decl(arg, outkw)) rc = 1; continue; }
         size_t nl = eq ? (size_t)(eq - arg) : strlen(arg); if (nl == 0) { sp_err(node->line, "%s: %s: invalid variable name", kw, arg); rc = 1; continue; }
         char name[128]; if (nl >= sizeof(name)) nl = sizeof(name) - 1; memcpy(name, arg, nl); name[nl] = 0;
-        if (!readonly_mode && (xf || rf || iflag) && !eq) { if (!vfind(name)) var_set(name, "", xf ? 1 : 0); if (rf) sp_mark_readonly(name); continue; }
+        if (iflag) sp_mark_integer(name);
+        if (!readonly_mode && (xf || rf || iflag) && !eq) { if (!vfind(name) && !iflag) var_set(name, "", xf ? 1 : 0); if (rf) sp_mark_readonly(name); continue; }
         if (eq) {
             const char *val = eq + 1; char numbuf[32];
             if (iflag) { int bad = 0; long long nv = arith(val, &bad); if (bad) { sp_err(node->line, "%s: %s: invalid arithmetic value", kw, val); rc = 1; continue; } snprintf(numbuf, sizeof(numbuf), "%lld", nv); val = numbuf; }
@@ -2044,7 +2059,7 @@ static int builtin(char **v, int n, Cmd *node)
         }
         return rc;
     }
-    if (!strcmp(c, "unset")) { int funcs = 0, i = 1; while (i < n && v[i][0] == '-' && v[i][1]) { if (!strcmp(v[i], "-f")) funcs = 1; else if (strcmp(v[i], "-v")) { sp_err(node->line, "unset: unsupported option %s", v[i]); return 2; } i++; } int rc = 0; for (; i < n; i++) { if (funcs) { Func **fp = &sh.funcs; while (*fp) { Func *ff = *fp; if (!strcmp(ff->name, v[i])) { *fp = ff->next; free(ff->name); free(ff); } else fp = &ff->next; } } else { if (sp_is_readonly(v[i])) { sp_err(node->line, "unset: %s: cannot unset: readonly variable", v[i]); rc = 1; continue; } var_unset(v[i]); } } return rc; }
+    if (!strcmp(c, "unset")) { int funcs = 0, i = 1; while (i < n && v[i][0] == '-' && v[i][1]) { if (!strcmp(v[i], "-f")) funcs = 1; else if (strcmp(v[i], "-v")) { sp_err(node->line, "unset: unsupported option %s", v[i]); return 2; } i++; } int rc = 0; for (; i < n; i++) { if (funcs) { Func **fp = &sh.funcs; while (*fp) { Func *ff = *fp; if (!strcmp(ff->name, v[i])) { *fp = ff->next; free(ff->name); free(ff); } else fp = &ff->next; } } else { if (sp_is_readonly(v[i])) { sp_err(node->line, "unset: %s: cannot unset: readonly variable", v[i]); rc = 1; continue; } var_unset(v[i]); sp_unmark_integer(v[i]); } } return rc; }
     if (!strcmp(c, "shift")) { int k = n > 1 ? atoi(v[1]) : 1; if (k < 0) k = 0; if (k > sh.nargs) { sp_err(node->line, "shift: shift count out of range"); return 1; } sh.args += k; sh.nargs -= k; return 0; }
     if (!strcmp(c, "exit")) { sh.exit_code = n > 1 ? atoi(v[1]) : sh.status; sh.exit_req = 1; return sh.exit_code; }
     if (!strcmp(c, "set")) {
@@ -2396,7 +2411,8 @@ static int eval_simple(Cmd *c)
     int first_cmd = -1;
     for (int i = 0; i < c->nw; i++) {
         const char *r = c->words[i].raw; const char *eq = strchr(r, '=');
-        if (!eq || eq == r) break; int ok = 1; for (const char *q = r; q < eq; q++) if (!isalnum((unsigned char)*q) && *q != '_') ok = 0;
+        if (!eq || eq == r) break; const char *nameend = (eq > r + 1 && eq[-1] == '+') ? eq - 1 : eq; int ok = nameend > r;
+        for (const char *q = r; q < nameend; q++) if (!isalnum((unsigned char)*q) && *q != '_') ok = 0;
         if (!ok) break; first_cmd = i + 1;
     }
     char *argv0 = NULL;
@@ -2424,9 +2440,21 @@ static int eval_simple(Cmd *c)
     /* variable assignments (and prefix env assignments) */
     char *prefix_names[32]; char *prefix_vals[32]; int np = 0;
     for (int i = 0; i < first_cmd; i++) {
-        const char *eq = strchr(c->words[i].raw, '='); char nm[128]; size_t l = (size_t)(eq - c->words[i].raw); if (l > 127) l = 127; memcpy(nm, c->words[i].raw, l); nm[l] = 0;
+        const char *raw = c->words[i].raw; const char *eq = strchr(raw, '='); int app = eq > raw + 1 && eq[-1] == '+';
+        const char *nameend = app ? eq - 1 : eq; char nm[128]; size_t l = (size_t)(nameend - raw); if (l > 127) l = 127; memcpy(nm, raw, l); nm[l] = 0;
         char *val = expand_one(eq + 1);
         if (sh.exit_req) { free(val); return sh.exit_code; }
+        if (app) {
+            char *oldv = var_get(nm);
+            if (sp_is_integer(nm)) {
+                int abad = 0; long long ov = arith(oldv ? oldv : "0", &abad); long long rv = arith(val ? val : "", &abad);
+                if (abad) { sp_err(c->line, "arithmetic syntax error: %s", val ? val : ""); sh.exit_req = 1; sh.exit_code = 2; free(val); return 2; }
+                char nb[32]; snprintf(nb, sizeof(nb), "%lld", ov + rv); free(val); val = dupstr(nb);
+            } else {
+                const char *ovs = oldv ? oldv : ""; size_t ol = strlen(ovs), vl = strlen(val); char *cat = (char *)malloc(ol + vl + 1);
+                memcpy(cat, ovs, ol); memcpy(cat + ol, val, vl); cat[ol + vl] = 0; free(val); val = cat;
+            }
+        }
         if (nw_exp == 0) var_set(nm, val, 0); else if (np < 32) { prefix_names[np] = dupstr(nm); prefix_vals[np] = dupstr(val); np++; }
         free(val);
     }
