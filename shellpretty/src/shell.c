@@ -22,7 +22,7 @@ void sp_err(int line, const char *fmt, ...)
 }
 static void seterr(const char *m, int line) { if (!gerr[0]) snprintf(gerr, sizeof(gerr), "line %d: %s", line, m); }
 
-enum { TW = 1, TOP = 2, TNL = 3, THD = 4, TEOF = 5 };
+enum { TW = 1, TOP = 2, TNL = 3, THD = 4, TEOF = 5, TARITH = 6 };
 typedef struct { int type; char *s; char *here; int expand; int line; } Tok;
 static Tok *tv; static int tn, tcap, tp;
 static void tok(int type, const char *s, size_t n, int line)
@@ -66,7 +66,23 @@ static int lex_all(const char *src, char *err, size_t ec)
         if (c == '#') { while (i < n && src[i] != '\n') i++; continue; }
         int sl = line;
         if ((c == '<' || c == '>') && src[i + 1] == '(') { snprintf(err, ec, "line %d: process substitution is not supported", sl); return -1; }
-        if (c == '(' && src[i + 1] == '(') { tok(TOP, "((", 2, sl); i += 2; continue; }
+        if (c == '(' && src[i + 1] == '(') {
+            tok(TOP, "((", 2, sl); i += 2; size_t astart = (size_t)i; int adepth = 0; int closed = 0;
+            while (src[i]) {
+                char ac = src[i];
+                if (ac == '(') { adepth++; i++; continue; }
+                if (ac == ')') {
+                    if (adepth > 0) { adepth--; i++; continue; }
+                    if (src[i + 1] == ')') { closed = 1; break; }
+                    break;
+                }
+                if (ac == '\n') line++;
+                i++;
+            }
+            tok(TARITH, src + astart, (size_t)i - astart, sl);
+            if (closed) { tok(TOP, "))", 2, line); i += 2; }
+            continue;
+        }
         /* here-doc introducers consume their delimiter */
         if (!strncmp(src + i, "<<<", 3)) { tok(TOP, "<<<", 3, sl); i += 3; continue; }
         if (!strncmp(src + i, "<<", 2)) {
@@ -238,20 +254,28 @@ static Cmd *parse_cmd(void)
     }
     if (wd("for")) {
         tp++;
-        if (opp("((") || (opp("(") && tp + 1 < tn && tv[tp + 1].type == TOP && !strcmp(tv[tp + 1].s, "("))) {
-            tp += opp("((") ? 1 : 2; PcBuf part[3]; for (int q = 0; q < 3; q++) { memset(&part[q], 0, sizeof(PcBuf)); pc_buf_init(&part[q]); }
-            int which = 0, depth = 0, closed = 0;
-            while (!eofp()) {
-                if (opp(")") && depth == 0 && tp + 1 < tn && tv[tp + 1].type == TOP && !strcmp(tv[tp + 1].s, ")")) { tp += 2; closed = 1; break; }
-                if (opp("(")) { depth++; pc_buf_appendc(&part[which], '('); tp++; continue; }
-                if (opp(")")) { if (depth > 0) { depth--; pc_buf_appendc(&part[which], ')'); tp++; continue; } seterr("for ((...)): unbalanced parentheses", tv[tp].line); return NULL; }
-                if (depth == 0 && opp(";")) { if (which < 2) which++; else { seterr("for ((...)): too many semicolons", tv[tp].line); return NULL; } tp++; continue; }
-                pc_buf_appendc(&part[which], ' '); pc_buf_append(&part[which], tv[tp].s, strlen(tv[tp].s)); tp++;
+        if (opp("((")) {
+            tp++; if (tv[tp].type != TARITH) { seterr("for ((...)): missing arithmetic expression", line); return NULL; }
+            const char *body = tv[tp].s; tp++;
+            if (!opp("))")) { seterr("for ((...)): missing '))'", line); return NULL; } tp++;
+            PcBuf parts[3]; for (int q = 0; q < 3; q++) { memset(&parts[q], 0, sizeof(PcBuf)); pc_buf_init(&parts[q]); }
+            const char *seg = body; int adepth = 0, pi = 0, bad = 0;
+            for (const char *q = body;; q++) {
+                char ch = *q;
+                if (ch == '(') adepth++;
+                else if (ch == ')' && adepth > 0) adepth--;
+                if (ch == ';' && adepth == 0) {
+                    if (pi < 3) pc_buf_append(&parts[pi], seg, (size_t)(q - seg));
+                    pi++; if (pi > 3) { bad = 1; }
+                    seg = q + 1;
+                }
+                if (ch == '\0') break;
             }
-            if (!closed) { seterr("for ((...)): missing '))'", line); return NULL; }
+            if (bad || pi > 3) { seterr("for ((...)): too many semicolons", line); for (int q = 0; q < 3; q++) pc_buf_free(&parts[q]); return NULL; }
+            if (pi < 3) pc_buf_append(&parts[pi], seg, strlen(seg));
             Cmd *n = ncmd(C_FOR_ARITH, line);
-            size_t l1 = part[0].len, l2 = part[1].len, l3 = part[2].len;
-            n->a1 = pc_buf_take(&part[0], &l1); n->a2 = pc_buf_take(&part[1], &l2); n->a3 = pc_buf_take(&part[2], &l3);
+            size_t pl[3] = { parts[0].len, parts[1].len, parts[2].len };
+            n->a1 = pc_buf_take(&parts[0], &pl[0]); n->a2 = pc_buf_take(&parts[1], &pl[1]); n->a3 = pc_buf_take(&parts[2], &pl[2]);
             if (!n->a1) n->a1 = pc_strdup(""); if (!n->a2) n->a2 = pc_strdup(""); if (!n->a3) n->a3 = pc_strdup("");
             while (tv[tp].type == TNL || opp(";")) tp++;
             if (!wd("do")) { seterr("for ((...)): expected 'do'", tv[tp].line); return NULL; } tp++;
@@ -295,16 +319,9 @@ static Cmd *parse_cmd(void)
     }
     if (opp("{")) { tp++; Cmd *n = ncmd(C_GROUP, line); n->left = parse_list(0); if (!opp("}")) { seterr("expected '}'", tv[tp].line); return NULL; } tp++; trailing_redirs(n); return n; }
     if (opp("((")) {
-        tp++; Cmd *n = ncmd(C_ARITH_CMD, line); PcBuf ex; memset(&ex, 0, sizeof(ex)); pc_buf_init(&ex);
-        int depth = 0, closed = 0;
-        while (!eofp()) {
-            if (opp(")") && depth == 0 && tp + 1 < tn && tv[tp + 1].type == TOP && !strcmp(tv[tp + 1].s, ")")) { tp += 2; closed = 1; break; }
-            if (opp("(")) { depth++; pc_buf_appendc(&ex, '('); tp++; continue; }
-            if (opp(")")) { if (depth > 0) { depth--; pc_buf_appendc(&ex, ')'); tp++; continue; } seterr("((...)): unbalanced parentheses", tv[tp].line); pc_buf_free(&ex); return NULL; }
-            pc_buf_appendc(&ex, ' '); pc_buf_append(&ex, tv[tp].s, strlen(tv[tp].s)); tp++;
-        }
-        if (!closed) { seterr("((...)): missing '))'", line); pc_buf_free(&ex); return NULL; }
-        size_t el = ex.len; n->a1 = pc_buf_take(&ex, &el); if (!n->a1) n->a1 = pc_strdup("");
+        tp++; if (tv[tp].type != TARITH) { seterr("((...)): missing arithmetic expression", line); return NULL; }
+        Cmd *n = ncmd(C_ARITH_CMD, line); n->a1 = pc_strdup(tv[tp].s); tp++;
+        if (!opp("))")) { seterr("((...)): missing '))'", line); return NULL; } tp++;
         trailing_redirs(n); return n;
     }
     if (opp("(")) { tp++; Cmd *n = ncmd(C_SUBSHELL, line); n->left = parse_list(0); if (!opp(")")) { seterr("expected ')'", tv[tp].line); return NULL; } tp++; trailing_redirs(n); return n; }

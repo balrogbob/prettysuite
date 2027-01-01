@@ -140,6 +140,16 @@ static long long ar_assign(Ar *a)
         const char *ns = a->p; while (isalnum((unsigned char)*a->p) || *a->p == '_') a->p++;
         char nm[128]; size_t l = (size_t)(a->p - ns); if (l > 127) l = 127; memcpy(nm, ns, l); nm[l] = 0;
         const char *q = a->p; while (isspace((unsigned char)*q)) q++;
+        if ((q[0] == '<' || q[0] == '>') && q[1] == q[0] && q[2] == '=') {
+            char op = q[0]; a->p = q + 3; long long rhs = ar_expr(a);
+            long long old = atoll(var_get(nm) ? var_get(nm) : "0"), nv = op == '<' ? (old << rhs) : (old >> rhs);
+            char b[32]; snprintf(b, sizeof(b), "%lld", nv); var_set(nm, b, 0); return nv;
+        }
+        if ((q[0] == '&' || q[0] == '|' || q[0] == '^') && q[1] == '=') {
+            char op = q[0]; a->p = q + 2; long long rhs = ar_expr(a);
+            long long old = atoll(var_get(nm) ? var_get(nm) : "0"), nv = op == '&' ? (old & rhs) : op == '|' ? (old | rhs) : (old ^ rhs);
+            char b[32]; snprintf(b, sizeof(b), "%lld", nv); var_set(nm, b, 0); return nv;
+        }
         if ((q[0] == '+' || q[0] == '-' || q[0] == '*' || q[0] == '/' || q[0] == '%') && q[1] == '=') {
             char op = q[0]; a->p = q + 2; long long rhs = ar_expr(a);
             long long old = atoll(var_get(nm) ? var_get(nm) : "0"), nv = old;
@@ -1122,11 +1132,13 @@ static int eval_inner(Cmd *c)
     }
     case C_FUNC: { Func *f = calloc(1, sizeof(Func)); f->name = dupstr(c->name); f->body = c->left; f->next = sh.funcs; sh.funcs = f; return 0; }
     case C_TEST2: {
-        char **v = NULL; int n = expand_words(c->words, c->nw, &v); int r = test2_expr(v, n); for (int i = 0; i < n; i++) free(v[i]); free(v); return r;
+        int n = c->nw; char **v = (char **)calloc((size_t)(n > 0 ? n : 1), sizeof(char *));
+        for (int i = 0; i < n; i++) v[i] = expand_one(c->words[i].raw);
+        int r = test2_expr(v, n); for (int i = 0; i < n; i++) free(v[i]); free(v); return r;
     }
     case C_ARITH_CMD: {
         int bad = 0; long long v = arith(c->a1 ? c->a1 : "", &bad);
-        if (bad) { sp_err(c->line, "arithmetic syntax error: %s", c->a1 ? c->a1 : ""); return 2; }
+        if (bad) { sp_err(c->line, "arithmetic syntax error: %s", c->a1 ? c->a1 : ""); sh.exit_req = 1; sh.exit_code = 2; return 2; }
         return v ? 0 : 1;
     }
     }
