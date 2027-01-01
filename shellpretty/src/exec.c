@@ -2711,24 +2711,24 @@ static int builtin(char **v, int n, Cmd *node)
         return 0;
     }
     if (!strcmp(c, "type")) {
-        int tflag = 0, pflag = 0, aflag = 0, i = 1;
+        int tflag = 0, pflag = 0, aflag = 0, pforce = 0, i = 1;
         while (i < n && v[i][0] == '-' && v[i][1]) {
             if (!strcmp(v[i], "--")) { i++; break; }
             if (!strcmp(v[i], "-t")) { tflag = 1; i++; continue; }
             if (!strcmp(v[i], "-p")) { pflag = 1; i++; continue; }
             if (!strcmp(v[i], "-a")) { aflag = 1; i++; continue; }
-            if (!strcmp(v[i], "-P")) { pflag = 1; i++; continue; }
+            if (!strcmp(v[i], "-P")) { pflag = 1; pforce = 1; i++; continue; }
             break;
         }
         for (; i < n; i++) {
             char b[1200]; int found = 0;
-            if (sp_find_func(v[i])) {
+            if (!pforce && sp_find_func(v[i])) {
                 found = 1;
                 if (tflag) printf("function\n");
                 else if (!pflag) printf("%s is a function\n", v[i]);
                 if (!aflag) continue;
             }
-            if (is_builtin(v[i])) {
+            if (!pforce && is_builtin(v[i])) {
                 found = 1;
                 if (tflag) printf("builtin\n");
                 else if (!pflag) printf("%s is a shell builtin\n", v[i]);
