@@ -224,16 +224,6 @@ static long long ar_cond(Ar *a)
 static long long ar_assign(Ar *a)
 {
     ar_ws(a); const char *save = a->p;
-    /* prefix ++/-- */
-    if ((a->p[0] == '+' || a->p[0] == '-') && a->p[1] == a->p[0]) {
-        char op = a->p[0]; const char *q = a->p + 2; while (isspace((unsigned char)*q)) q++;
-        if (isalpha((unsigned char)*q) || *q == '_') {
-            const char *ns = q; while (isalnum((unsigned char)*q) || *q == '_') q++;
-            char nm[128]; size_t l = (size_t)(q - ns); if (l > 127) l = 127; memcpy(nm, ns, l); nm[l] = 0;
-            char *ov = var_get(nm); long long nv = (ov ? atoll(ov) : 0) + (op == '+' ? 1 : -1);
-            ar_store(a, nm, nv); a->p = q; return nv;
-        }
-    }
     if (isalpha((unsigned char)*a->p) || *a->p == '_') {
         const char *ns = a->p; while (isalnum((unsigned char)*a->p) || *a->p == '_') a->p++;
         char nm[128]; size_t l = (size_t)(a->p - ns); if (l > 127) l = 127; memcpy(nm, ns, l); nm[l] = 0;
@@ -255,10 +245,6 @@ static long long ar_assign(Ar *a)
             ar_store(a, nm, nv); return nv;
         }
         if (*q == '=' && q[1] != '=') { a->p = q + 1; long long rhs = ar_assign(a); ar_store(a, nm, rhs); return rhs; }
-        if ((q[0] == '+' || q[0] == '-') && q[1] == q[0]) {
-            long long old = atoll(var_get(nm) ? var_get(nm) : "0"); long long nv = old + (q[0] == '+' ? 1 : -1);
-            ar_store(a, nm, nv); a->p = q + 2; return old;
-        }
     }
     a->p = save; return ar_cond(a);
 }
@@ -881,7 +867,7 @@ static int apply_redirs(Redir *r)
 
 static int is_builtin(const char *n)
 {
-    static const char *b[] = { ":", "true", "false", "echo", "printf", "cd", "pwd", "test", "[", "read", "export", "unset", "set", "shift", "exit", "eval", "source", ".", "command", "type", "trap", "break", "continue", "return", "local", "shopt", "umask", "wait", NULL };
+    static const char *b[] = { ":", "true", "false", "echo", "printf", "cd", "pwd", "test", "[", "read", "export", "unset", "set", "shift", "exit", "eval", "source", ".", "command", "type", "trap", "break", "continue", "return", "local", "shopt", "umask", "wait", "let", NULL };
     for (int i = 0; b[i]; i++) if (!strcmp(b[i], n)) return 1;
     return 0;
 }
@@ -919,7 +905,7 @@ static int do_cd(char **v, int n)
 }
 static int test_is_unary2(const char *op)
 {
-    return !strcmp(op, "-n") || !strcmp(op, "-z") || !strcmp(op, "-f") || !strcmp(op, "-d") || !strcmp(op, "-e") || !strcmp(op, "-s") || !strcmp(op, "-L") || !strcmp(op, "-h") || !strcmp(op, "-r") || !strcmp(op, "-w") || !strcmp(op, "-x") || !strcmp(op, "-a");
+    return !strcmp(op, "-n") || !strcmp(op, "-z") || !strcmp(op, "-f") || !strcmp(op, "-d") || !strcmp(op, "-e") || !strcmp(op, "-s") || !strcmp(op, "-L") || !strcmp(op, "-h") || !strcmp(op, "-r") || !strcmp(op, "-w") || !strcmp(op, "-x") || !strcmp(op, "-a") || !strcmp(op, "-v") || !strcmp(op, "-o");
 }
 static int test_is_binary(const char *op)
 {
@@ -931,6 +917,8 @@ static int test_unary_op(const char *op, const char *x, int *err)
     struct stat st;
     if (!strcmp(op, "-n")) return *x != 0;
     if (!strcmp(op, "-z")) return *x == 0;
+    if (!strcmp(op, "-v")) return var_get(x) != NULL;
+    if (!strcmp(op, "-o")) { if (!strcmp(x, "errexit")) return sh.opt_e; if (!strcmp(x, "nounset")) return sh.opt_u; if (!strcmp(x, "xtrace")) return sh.opt_x; if (!strcmp(x, "noglob")) return sh.opt_f; if (!strcmp(x, "pipefail")) return sh.pipefail; return 0; }
     if (!strcmp(op, "-f")) return stat(x, &st) == 0 && S_ISREG(st.st_mode);
     if (!strcmp(op, "-d")) return stat(x, &st) == 0 && S_ISDIR(st.st_mode);
     if (!strcmp(op, "-e") || !strcmp(op, "-a")) return stat(x, &st) == 0;
@@ -1017,14 +1005,9 @@ static int do_test(char **v, int n)
     return truth ? 0 : 1;
 }
 
-static int test2_expr(char **v, int n)
+static int test2_slice(char **v, int n)
 {
     if (n == 0) return 1;
-    /* strip balanced outer parentheses */
-    if (!strcmp(v[0], "(") && !strcmp(v[n - 1], ")")) v++, n -= 2;
-    for (int i = 0; i < n; i++) if (!strcmp(v[i], "||")) return test2_expr(v, i) == 0 ? 0 : test2_expr(v + i + 1, n - i - 1);
-    for (int i = 0; i < n; i++) if (!strcmp(v[i], "&&")) return test2_expr(v, i) == 0 ? test2_expr(v + i + 1, n - i - 1) : 0;
-    if (!strcmp(v[0], "!")) return test2_expr(v + 1, n - 1) == 0 ? 1 : 0;
     if (n >= 3) {
         const char *op = v[1];
         if (!strcmp(op, "==") || !strcmp(op, "=")) return !glob_match(v[2], v[0]);
@@ -1038,6 +1021,34 @@ static int test2_expr(char **v, int n)
     if (n == 2) return do_test(v, 2);
     return do_test(v, n);
 }
+
+
+static int test2_or(char **v, int *ip, int n);
+static int test2_atom(char **v, int *ip, int n)
+{
+    int start = *ip;
+    while (*ip < n && strcmp(v[*ip], "&&") && strcmp(v[*ip], "||") && strcmp(v[*ip], ")")) (*ip)++;
+    return test2_slice(v + start, *ip - start) == 0;
+}
+static int test2_not(char **v, int *ip, int n)
+{
+    if (*ip < n && !strcmp(v[*ip], "!")) { (*ip)++; return !test2_not(v, ip, n); }
+    if (*ip < n && !strcmp(v[*ip], "(")) { (*ip)++; int r = test2_or(v, ip, n); if (*ip < n && !strcmp(v[*ip], ")")) (*ip)++; return r; }
+    return test2_atom(v, ip, n);
+}
+static int test2_and(char **v, int *ip, int n)
+{
+    int l = test2_not(v, ip, n);
+    while (*ip < n && !strcmp(v[*ip], "&&")) { (*ip)++; int r = test2_not(v, ip, n); l = l && r; }
+    return l;
+}
+static int test2_or(char **v, int *ip, int n)
+{
+    int l = test2_and(v, ip, n);
+    while (*ip < n && !strcmp(v[*ip], "||")) { (*ip)++; int r = test2_and(v, ip, n); l = l || r; }
+    return l;
+}
+static int test2_expr(char **v, int n) { int ip = 0; return test2_or(v, &ip, n) ? 0 : 1; }
 
 static int sp_source_depth = 0;
 static void sp_umask_symbolic(int allowed, char *out, size_t cap)
@@ -1319,7 +1330,7 @@ static int builtin(char **v, int n, Cmd *node)
             else if (is_builtin(v[i])) { if (verbose) printf("%s is a shell builtin\n", v[i]); else printf("%s\n", v[i]); }
             else if (which_file(v[i], b, sizeof(b))) { if (verbose) printf("%s is %s\n", v[i], b); else printf("%s\n", b); }
             else if (is_applet(v[i]) && prettybox_path()) { if (verbose) printf("%s is a prettybox applet\n", v[i]); else printf("%s\n", v[i]); }
-            else { if (verbose) printf("%s: not found\n", v[i]); return 1; }
+            else { if (verbose) sp_err(node->line, "command: %s: not found", v[i]); return 1; }
         }
         return 0;
     }
@@ -1362,6 +1373,11 @@ static int builtin(char **v, int n, Cmd *node)
             if (!found) { if (!tflag && !pflag) printf("%s: not found\n", v[i]); rc = 1; }
         }
         return rc;
+    }
+    if (!strcmp(c, "let")) {
+        if (n < 2) return 1; long long last = 0;
+        for (int i = 1; i < n; i++) { int bad = 0; last = arith(v[i], &bad); if (bad) { sp_err(node->line, "let: %s: arithmetic syntax or division error", v[i]); return 1; } }
+        return last ? 0 : 1;
     }
     if (!strcmp(c, "trap")) {
         if (n == 1) return 0;
@@ -1578,10 +1594,12 @@ static int eval_simple(Cmd *c)
     /* functions */
     if (!skip_func) for (Func *fn = sh.funcs; fn; fn = fn->next) if (!strcmp(fn->name, argv0)) {
         char **oldargs = sh.args; int oldn = sh.nargs; char *old0 = sh.arg0;
+        char *oldfn = var_get("FUNCNAME"); char *oldfnv = oldfn ? dupstr(oldfn) : NULL; var_set("FUNCNAME", fn->name, 0);
         sh.args = words + 1; sh.nargs = nw_exp - 1; sh.arg0 = argv0; sh.func_depth++;
         Local *marker = sh.locals;
         int rc = eval_cmd(fn->body); sh.func_depth--; if (sh.ret_flag) { rc = sh.ret_code; sh.ret_flag = 0; }
         while (sh.locals != marker) { Local *lo = sh.locals; sh.locals = lo->next; if (lo->had) var_set(lo->name, lo->val ? lo->val : "", 0); else var_unset(lo->name); free(lo->name); free(lo->val); free(lo); }
+        if (oldfnv) { var_set("FUNCNAME", oldfnv, 0); free(oldfnv); } else var_unset("FUNCNAME");
         sh.args = oldargs; sh.nargs = oldn; sh.arg0 = old0; free(words); return rc;
     }
     if (sh.opt_x) { fprintf(stderr, "+"); for (int i = 0; i < nw_exp; i++) fprintf(stderr, " %s", words[i]); fputc('\n', stderr); }
