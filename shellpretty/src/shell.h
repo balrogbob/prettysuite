@@ -33,6 +33,8 @@ typedef struct Shell {
     int opt_e, opt_u, opt_x, opt_f, pipefail;
     int no_errexit;
     char *trap_exit;
+    char *trap_err;
+    char *trap_ret;
     int loop_depth, brk, cont, ret_flag, ret_code;
     Local *locals; int func_depth;
     Cmd *root;

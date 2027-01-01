@@ -21,6 +21,10 @@
 #include <unistd.h>
 
 extern char **environ;
+static int sp_in_err_trap = 0;
+static int sp_in_ret_trap = 0;
+static int sp_eval_depth = 0;
+static int sp_err_trap_ran = 0;
 int sp_line;
 static int sp_last_subst_status = -1;
 static int sp_no_split = 0;
@@ -1577,6 +1581,11 @@ static int sp_do_decl(Cmd *node, char **v, int n, int readonly_mode)
     }
     return rc;
 }
+static void sp_trap_print(const char *action, const char *target)
+{
+    if (!action || !action[0]) return;
+    printf("trap -- '"); for (const char *q = action; *q; q++) { if (*q == '\'') printf("'\\''"); else putchar((unsigned char)*q); } printf("' %s\n", target);
+}
 static int builtin(char **v, int n, Cmd *node)
 {
     const char *c = v[0]; int rc = 0;
@@ -1623,7 +1632,7 @@ static int builtin(char **v, int n, Cmd *node)
         if (pi >= n) { sp_err(node->line, "printf: missing format"); return 2; }
         char *capbuf = NULL; size_t caplen = 0; FILE *out = stdout;
         if (vname) { out = open_memstream(&capbuf, &caplen); if (!out) { sp_err(node->line, "printf: cannot capture output"); return 1; } }
-        const char *fmt = v[pi]; int ai = pi + 1; int any = 0; int perr = 0;
+        const char *fmt = v[pi]; int ai = pi + 1; int any = 0; int perr = 0; int used_pos = 0;
         do {
             for (const char *q = fmt; *q; q++) {
                 if (*q == '\\' && q[1]) {
@@ -1640,6 +1649,18 @@ static int builtin(char **v, int n, Cmd *node)
                 if (*q != '%') { fputc(*q, out); continue; }
                 q++; if (!*q) break;
                 if (*q == '%') { fputc('%', out); continue; }
+                int posidx = 0;
+                if (isdigit((unsigned char)*q)) { const char *dq = q; int dv = 0; while (isdigit((unsigned char)*dq)) { dv = dv * 10 + (*dq - '0'); dq++; } if (*dq == '$' && dv > 0) { perr = 1; sp_err(node->line, "printf: `$': invalid format character"); q = dq + 1; break; } }
+                if (*q == '(') {
+                    const char *close = strchr(q, ')');
+                    if (close && close[1] == 'T') {
+                        q++; char dfmt[128]; size_t dl = (size_t)(close - q); if (dl >= sizeof(dfmt)) dl = sizeof(dfmt) - 1; memcpy(dfmt, q, dl); dfmt[dl] = 0;
+                        time_t tt = time(NULL); any = 1;
+                        if (ai < n) { tt = (time_t)strtoll(v[ai++], NULL, 10); if (tt < 0) tt = time(NULL); }
+                        struct tm tmv; memset(&tmv, 0, sizeof(tmv)); if (localtime_r(&tt, &tmv)) { char dbuf[512]; size_t dn = strftime(dbuf, sizeof(dbuf), dfmt, &tmv); if (dn) fwrite(dbuf, 1, dn, out); }
+                        q = close + 1; continue;
+                    }
+                }
                 char flags[32]; int fl = 0; flags[fl++] = '%'; while (*q && strchr("-+ #0", *q) && fl < 24) flags[fl++] = *q++;
                 char width[48]; int wl = 0;
                 while (*q) {
@@ -1665,7 +1686,7 @@ static int builtin(char **v, int n, Cmd *node)
                 }
                 width[wl] = 0; flags[fl] = 0;
                 char spec = *q; if (!spec) break;
-                const char *arg = ai < n ? v[ai++] : ""; any = 1; char fmt2[96];
+                const char *arg; if (posidx > 0) { int avi = pi + posidx; arg = (avi >= 0 && avi < n) ? v[avi] : ""; used_pos = 1; } else arg = ai < n ? v[ai++] : ""; any = 1; char fmt2[96];
                 if (spec == 's') { size_t need = strlen(flags) + strlen(width) + 2; if (need >= sizeof(fmt2)) need = sizeof(fmt2) - 1; snprintf(fmt2, sizeof(fmt2), "%s%ss", flags, width); fprintf(out, fmt2, arg); }
                 else if (spec == 'b') {
                     const char *r = arg;
@@ -1688,7 +1709,7 @@ static int builtin(char **v, int n, Cmd *node)
                 else if (spec == 'q') { char *qv = sp_printf_q(arg); snprintf(fmt2, sizeof(fmt2), "%s%ss", flags, width); fprintf(out, fmt2, qv); free(qv); }
                 else { fputc('%', out); fputc(spec, out); }
             }
-        } while (any && ai < n);
+        } while (any && ai < n && !used_pos);
         goto printf_done;
             printf_done:
         if (vname) { fclose(out); var_set(vname, capbuf ? capbuf : "", 0); free(capbuf); }
@@ -1918,19 +1939,27 @@ static int builtin(char **v, int n, Cmd *node)
             return 0;
         }
         if (!strcmp(v[1], "-p")) {
-            if (n > 2 && strcmp(v[n - 1], "EXIT")) { sp_err(node->line, "trap: only EXIT traps are supported"); return 2; }
-            if (sh.trap_exit && sh.trap_exit[0]) { printf("trap -- '"); for (const char *q = sh.trap_exit; *q; q++) { if (*q == '\'') printf("'\\''"); else putchar(*q); } printf("' EXIT\n"); }
-            return 0;
+            int rc = 0;
+            if (n == 2) { sp_trap_print(sh.trap_exit, "EXIT"); sp_trap_print(sh.trap_err, "ERR"); sp_trap_print(sh.trap_ret, "RETURN"); return 0; }
+            for (int i = 2; i < n; i++) {
+                if (!strcmp(v[i], "EXIT")) sp_trap_print(sh.trap_exit, "EXIT");
+                else if (!strcmp(v[i], "ERR")) sp_trap_print(sh.trap_err, "ERR");
+                else if (!strcmp(v[i], "RETURN")) sp_trap_print(sh.trap_ret, "RETURN");
+                else { sp_err(node->line, "trap: only EXIT traps are supported"); rc = 2; }
+            }
+            return rc;
         }
-        if (!strcmp(v[1], "--")) {
-            if (n == 4 && !strcmp(v[3], "EXIT")) { free(sh.trap_exit); sh.trap_exit = v[2][0] ? dupstr(v[2]) : NULL; return 0; }
-            sp_err(node->line, "trap: only EXIT traps are supported"); return 2;
-        }
-        if (n >= 2 && !strcmp(v[n - 1], "EXIT")) {
-            if (n == 2) { sp_err(node->line, "trap: missing action for EXIT"); return 2; }
-            free(sh.trap_exit); sh.trap_exit = NULL; if (n >= 3 && strcmp(v[1], "-")) sh.trap_exit = dupstr(v[1]); return 0;
-        }
-        sp_err(node->line, "trap: only EXIT traps are supported"); return 2;
+        if (n < 3) { sp_err(node->line, "trap: usage: trap [-lp] [[arg] signal_spec ...]"); return 2; }
+        const char *tgt = v[n - 1];
+        char **slot = NULL;
+        if (!strcmp(tgt, "EXIT")) slot = &sh.trap_exit; else if (!strcmp(tgt, "ERR")) slot = &sh.trap_err; else if (!strcmp(tgt, "RETURN")) slot = &sh.trap_ret;
+        if (!slot) { sp_err(node->line, "trap: only EXIT traps are supported"); return 2; }
+        const char *action = NULL;
+        if (!strcmp(v[1], "--")) { if (n != 4) { sp_err(node->line, "trap: usage: trap -- arg signal_spec"); return 2; } action = v[2]; }
+        else { if (n != 3) { sp_err(node->line, "trap: usage: trap [arg] signal_spec"); return 2; } action = v[1]; }
+        free(*slot); *slot = NULL;
+        if (action && action[0] && strcmp(action, "-")) *slot = dupstr(action);
+        return 0;
     }
     if (!strcmp(c, "break") || !strcmp(c, "continue")) {
         int lvl = n > 1 ? atoi(v[1]) : 1;
@@ -2163,6 +2192,11 @@ static int eval_simple(Cmd *c)
         sh.args = words + 1; sh.nargs = nw_exp - 1; sh.arg0 = argv0; sh.func_depth++;
         Local *marker = sh.locals;
         int rc = eval_cmd(fn->body); sh.func_depth--; if (sh.ret_flag) { rc = sh.ret_code; sh.ret_flag = 0; }
+        if (sh.trap_ret && sh.trap_ret[0] && !sp_in_ret_trap) {
+            char *tc = dupstr(sh.trap_ret); sp_in_ret_trap = 1; char te[256]; Cmd *tr = NULL;
+            if (parse_script(tc, &tr, te, sizeof(te)) == 0) { int sv = sh.status; sh.status = rc; eval_cmd(tr); sh.status = sv; }
+            sp_in_ret_trap = 0; free(tc);
+        }
         while (sh.locals != marker) { Local *lo = sh.locals; sh.locals = lo->next; if (lo->had) var_set(lo->name, lo->val ? lo->val : "", 0); else var_unset(lo->name); free(lo->name); free(lo->val); free(lo); }
         if (oldfnv) { var_set("FUNCNAME", oldfnv, 0); free(oldfnv); } else var_unset("FUNCNAME");
         sh.args = oldargs; sh.nargs = oldn; sh.arg0 = old0; free(words); return rc;
@@ -2697,6 +2731,8 @@ int eval_cmd(Cmd *c)
 {
     if (!c) return 0;
     if (sh.exit_req) return sh.exit_code;
+    if (sp_eval_depth == 0) sp_err_trap_ran = 0;
+    sp_eval_depth++;
     int rc;
     if (c->kind == C_SIMPLE || !c->redirs) rc = eval_inner(c);
     else {
@@ -2706,9 +2742,16 @@ int eval_cmd(Cmd *c)
         for (int k = 0; k < 3; k++) { dup2(save[k], k); close(save[k]); }
     }
     if (c->neg == 1) rc = rc == 0 ? 1 : 0;
-    if (sh.exit_req) return sh.exit_code;
+    if (sh.exit_req) { sp_eval_depth--; if (sp_eval_depth == 0) sp_err_trap_ran = 0; return sh.exit_code; }
     sh.status = rc;
+    if (rc != 0 && sh.trap_err && sh.trap_err[0] && !sp_in_err_trap && !sp_err_trap_ran && !sh.no_errexit && c->neg != 1 && c->kind != C_LIST && c->kind != C_AND && c->kind != C_OR && c->kind != C_IF && c->kind != C_WHILE) {
+        sp_err_trap_ran = 1;
+        char *tc = dupstr(sh.trap_err); sp_in_err_trap = 1; char e2[256]; Cmd *tr = NULL;
+        if (parse_script(tc, &tr, e2, sizeof(e2)) == 0) { int sv = sh.status; sh.status = rc; eval_cmd(tr); sh.status = sv; }
+        sp_in_err_trap = 0; free(tc);
+    }
     if (sh.opt_e && !sh.no_errexit && rc != 0 && c->kind != C_LIST && c->kind != C_AND && c->kind != C_OR && c->kind != C_IF && c->kind != C_WHILE) sh.exit_req = 1, sh.exit_code = rc;
+    sp_eval_depth--; if (sp_eval_depth == 0) sp_err_trap_ran = 0;
     return rc;
 }
 
