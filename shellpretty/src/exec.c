@@ -80,18 +80,24 @@ static unsigned long long sp_rand_next(void)
     unsigned long long x = sp_rand_state; x ^= x << 13; x ^= x >> 7; x ^= x << 17; sp_rand_state = x; return x;
 }
 static time_t sp_seconds_start = 0; static long long sp_seconds_base = 0;
+static const char *sp_set_names[] = { "allexport", "braceexpand", "emacs", "errexit", "errtrace", "functrace", "hashall", "histexpand", "history", "ignoreeof", "interactive-comments", "keyword", "monitor", "noclobber", "noexec", "noglob", "nolog", "notify", "nounset", "onecmd", "physical", "pipefail", "posix", "privileged", "verbose", "vi", "xtrace", NULL };
+/* extra state bits: braceexpand=1, hashall=6, interactive-comments=10 default on; other non-modeled names keep state only */
+static int sp_set_is_enabled(int i)
+{
+    switch (i) { case 0: return sh.opt_a; case 3: return sh.opt_e; case 13: return sh.opt_C; case 15: return sh.opt_f; case 18: return sh.opt_u; case 21: return sh.pipefail; case 26: return sh.opt_x; default: return (int)((sh.opt_extra >> i) & 1u); }
+}
+static void sp_set_enable(int i, int on)
+{
+    switch (i) { case 0: sh.opt_a = on; break; case 3: sh.opt_e = on; break; case 13: sh.opt_C = on; break; case 15: sh.opt_f = on; break; case 18: sh.opt_u = on; break; case 21: sh.pipefail = on; break; case 26: sh.opt_x = on; break; default: if (on) sh.opt_extra |= (1u << i); else sh.opt_extra &= ~(1u << i); break; }
+}
+static int sp_set_flag_index(char c)
+{
+    switch (c) { case 'a': return 0; case 'B': return 1; case 'e': return 3; case 'E': return 4; case 'T': return 5; case 'h': return 6; case 'H': return 7; case 'k': return 11; case 'm': return 12; case 'C': return 13; case 'n': return 14; case 'f': return 15; case 'b': return 17; case 'u': return 18; case 't': return 19; case 'P': return 20; case 'p': return 23; case 'v': return 24; case 'x': return 26; default: return -1; }
+}
 static char *sp_dyn_shellopts(void)
 {
-    PcBuf b; memset(&b, 0, sizeof(b)); pc_buf_init(&b);
-    if (sh.opt_a) pc_buf_append(&b, "allexport:", 10);
-    pc_buf_append(&b, "braceexpand:", 12);
-    if (sh.opt_e) pc_buf_append(&b, "errexit:", 8);
-    pc_buf_append(&b, "hashall:interactive-comments", 28);
-    if (sh.opt_C) pc_buf_append(&b, ":noclobber", 10);
-    if (sh.opt_f) pc_buf_append(&b, ":noglob", 7);
-    if (sh.opt_u) pc_buf_append(&b, ":nounset", 8);
-    if (sh.pipefail) pc_buf_append(&b, ":pipefail", 9);
-    if (sh.opt_x) pc_buf_append(&b, ":xtrace", 7);
+    PcBuf b; memset(&b, 0, sizeof(b)); pc_buf_init(&b); int first = 1;
+    for (int i = 0; sp_set_names[i]; i++) if (sp_set_is_enabled(i)) { if (!first) pc_buf_appendc(&b, ':'); first = 0; pc_buf_append(&b, sp_set_names[i], strlen(sp_set_names[i])); }
     size_t n = b.len; char *r = pc_buf_take(&b, &n); char *res = sp_dyn_store(r ? r : ""); free(r); return res;
 }
 
@@ -2421,26 +2427,27 @@ static int builtin(char **v, int n, Cmd *node)
     if (!strcmp(c, "shift")) { int k = n > 1 ? atoi(v[1]) : 1; if (k < 0) k = 0; if (k > sh.nargs) { sp_err(node->line, "shift: shift count out of range"); return 1; } sh.args += k; sh.nargs -= k; return 0; }
     if (!strcmp(c, "exit")) { sh.exit_code = n > 1 ? atoi(v[1]) : sh.status; sh.exit_req = 1; return sh.exit_code; }
     if (!strcmp(c, "set")) {
-        int sawdd = 0; int i = 1; while (i < n) { const char *o = v[i]; if (o[0] != '-' && o[0] != '+') break; int on = o[0] == '-'; if (!strcmp(o, "--")) { i++; sawdd = 1; break; }
+        int sawdd = 0, i = 1;
+        while (i < n) {
+            const char *o = v[i]; if (o[0] != '-' && o[0] != '+') break; int on = o[0] == '-';
+            if (!strcmp(o, "--")) { i++; sawdd = 1; break; }
             for (const char *q = o + 1; *q; q++) {
-                if (*q == 'e') sh.opt_e = on; else if (*q == 'u') sh.opt_u = on; else if (*q == 'x') sh.opt_x = on; else if (*q == 'f') sh.opt_f = on; else if (*q == 'a') sh.opt_a = on; else if (*q == 'C') sh.opt_C = on; else if (*q == 'o') {
+                if (*q == 'o') {
                     const char *name = NULL;
                     if (q[1]) name = q + 1; else if (i + 1 < n) name = v[++i];
                     if (!name) {
-                        static const char *onames[] = { "allexport", "braceexpand", "emacs", "errexit", "errtrace", "functrace", "hashall", "histexpand", "history", "ignoreeof", "interactive-comments", "keyword", "monitor", "noclobber", "noexec", "noglob", "nolog", "notify", "nounset", "onecmd", "physical", "pipefail", "posix", "privileged", "verbose", "vi", "xtrace", NULL };
-                        static const int odef[] = { 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 };
-                        for (int oi = 0; onames[oi]; oi++) {
-                            int oval;
-                            if (!strcmp(onames[oi], "allexport")) oval = sh.opt_a; else if (!strcmp(onames[oi], "noclobber")) oval = sh.opt_C; else if (!strcmp(onames[oi], "errexit")) oval = sh.opt_e; else if (!strcmp(onames[oi], "nounset")) oval = sh.opt_u; else if (!strcmp(onames[oi], "xtrace")) oval = sh.opt_x; else if (!strcmp(onames[oi], "noglob")) oval = sh.opt_f; else if (!strcmp(onames[oi], "pipefail")) oval = sh.pipefail; else oval = odef[oi];
-                            if (on) printf("%-15s\t%s\n", onames[oi], oval ? "on" : "off"); else printf("set %co %s\n", oval ? '-' : '+', onames[oi]);
-                        }
+                        for (int oi = 0; sp_set_names[oi]; oi++) { int oval = sp_set_is_enabled(oi); if (on) printf("%-15s\t%s\n", sp_set_names[oi], oval ? "on" : "off"); else printf("set %co %s\n", oval ? '-' : '+', sp_set_names[oi]); }
                         q += strlen(q) - 1; continue;
                     }
-                    if (!strcmp(name, "pipefail")) sh.pipefail = on; else if (!strcmp(name, "allexport")) sh.opt_a = on; else if (!strcmp(name, "noclobber")) sh.opt_C = on; else if (!strcmp(name, "errexit")) sh.opt_e = on; else if (!strcmp(name, "nounset")) sh.opt_u = on; else if (!strcmp(name, "xtrace")) sh.opt_x = on; else if (!strcmp(name, "noglob")) sh.opt_f = on; else { sp_err(node->line, "set: unsupported option %s", name); return 2; }
-                    q += strlen(q) - 1;
+                    int oi = -1; for (int k = 0; sp_set_names[k]; k++) if (!strcmp(sp_set_names[k], name)) { oi = k; break; }
+                    if (oi < 0) { sp_err(node->line, "set: %s: invalid option name", name); return 2; }
+                    sp_set_enable(oi, on); q += strlen(q) - 1; continue;
                 }
-                else { sp_err(node->line, "set: unsupported option -%c", *q); return 2; }
-            } i++;
+                int si = sp_set_flag_index(*q);
+                if (si < 0) { sp_err(node->line, "set: unsupported option -%c", *q); return 2; }
+                sp_set_enable(si, on);
+            }
+            i++;
         }
         if (i < n) { int m = n - i; char **na = malloc(sizeof(char *) * (size_t)(m > 0 ? m : 1)); for (int k = 0; k < m; k++) na[k] = dupstr(v[i + k]); sh.args = na; sh.nargs = m; }
         else if (sawdd) { sh.args = NULL; sh.nargs = 0; }
@@ -3564,6 +3571,7 @@ int main(int argc, char **argv)
     g_self_path = argc > 0 && argv[0] ? dupstr(argv[0]) : NULL;
     sp_install_handlers();
     memset(&sh, 0, sizeof(sh)); sh.args = NULL; sh.arg0 = dupstr("shellpretty");
+    sh.opt_extra = (1u << 1) | (1u << 6) | (1u << 10);
     for (char **e = environ; e && *e; e++) {
         const char *eq = strchr(*e, '='); if (!eq) continue;
         size_t l = (size_t)(eq - *e); if (l >= 256) continue; char nm[256]; memcpy(nm, *e, l); nm[l] = 0;
