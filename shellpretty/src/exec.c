@@ -1025,6 +1025,43 @@ static int test2_expr(char **v, int n)
 }
 
 static int sp_source_depth = 0;
+static unsigned int sp_shopt_opts = 0;
+static void sp_umask_symbolic(int allowed, char *out, size_t cap)
+{
+    static const char classes[3] = { 'u', 'g', 'o' }; static const int shifts[3] = { 6, 3, 0 }; size_t o = 0;
+    for (int i = 0; i < 3 && o + 6 < cap; i++) {
+        if (i) out[o++] = ',';
+        out[o++] = classes[i]; out[o++] = '=';
+        int b = (allowed >> shifts[i]) & 7;
+        if (b & 4) out[o++] = 'r'; if (b & 2) out[o++] = 'w'; if (b & 1) out[o++] = 'x';
+    }
+    out[o] = 0;
+}
+static int sp_do_umask(Cmd *node, char **v, int n)
+{
+    if (n == 1) { mode_t m = umask(0); umask(m); printf("%04o\n", (unsigned)(m & 0777)); return 0; }
+    if (n == 2 && !strcmp(v[1], "-S")) { mode_t m = umask(0); umask(m); char buf[64]; sp_umask_symbolic((int)((~m) & 0777), buf, sizeof(buf)); printf("%s\n", buf); return 0; }
+    if (n == 2 && !strcmp(v[1], "-p")) { mode_t m = umask(0); umask(m); char buf[64]; sp_umask_symbolic((int)((~m) & 0777), buf, sizeof(buf)); printf("umask -S %s\n", buf); return 0; }
+    if (n != 2) { sp_err(node->line, "umask: too many arguments"); return 1; }
+    const char *arg = v[1]; int octal = *arg != 0; for (const char *q = arg; *q; q++) if (*q < '0' || *q > '7') { octal = 0; break; }
+    if (octal) { unsigned long val = strtoul(arg, NULL, 8); if (val > 0777) { sp_err(node->line, "umask: %s: octal number out of range", arg); return 1; } umask((mode_t)val); return 0; }
+    mode_t cur = umask(0); umask(cur); int allowed = (int)((~cur) & 0777);
+    char *dup = dupstr(arg); char *save = NULL; char *tok = strtok_r(dup, ",", &save); int bad = 0, anytok = 0;
+    while (tok && !bad) {
+        anytok = 1; char *q = tok; int who = 0;
+        while (*q && strchr("ugoa", *q)) { if (*q == 'u') who |= 0700; else if (*q == 'g') who |= 0070; else if (*q == 'o') who |= 0007; else who |= 0777; q++; }
+        if (!who) who = 0777;
+        char op = *q++; if (op != '+' && op != '-' && op != '=') { bad = 1; break; }
+        int perms = 0; for (; *q; q++) { if (*q == 'r') perms |= 0444; else if (*q == 'w') perms |= 0222; else if (*q == 'x' || *q == 'X') perms |= 0111; else { bad = 1; break; } }
+        if (bad) break;
+        int add = perms & who; int wm = who & 0777;
+        if (op == '+') allowed |= add; else if (op == '-') allowed &= ~add; else allowed = (allowed & ~wm) | add;
+        tok = strtok_r(NULL, ",", &save);
+    }
+    free(dup);
+    if (bad || !anytok) { sp_err(node->line, "umask: %s: invalid symbolic mode", arg); return 1; }
+    umask((mode_t)((~allowed) & 0777)); return 0;
+}
 static int builtin(char **v, int n, Cmd *node)
 {
     const char *c = v[0]; int rc = 0;
@@ -1301,7 +1338,23 @@ static int builtin(char **v, int n, Cmd *node)
         }
         return rc;
     }
-    if (!strcmp(c, "trap")) { if (n >= 2 && !strcmp(v[n - 1], "EXIT")) { free(sh.trap_exit); sh.trap_exit = NULL; if (n >= 3 && strcmp(v[1], "-")) sh.trap_exit = dupstr(v[1]); return 0; } if (n >= 2) { sp_err(node->line, "trap: only EXIT traps are supported"); return 2; } return 0; }
+    if (!strcmp(c, "trap")) {
+        if (n == 1) return 0;
+        if (!strcmp(v[1], "-p")) {
+            if (n > 2 && strcmp(v[n - 1], "EXIT")) { sp_err(node->line, "trap: only EXIT traps are supported"); return 2; }
+            if (sh.trap_exit && sh.trap_exit[0]) { printf("trap -- '"); for (const char *q = sh.trap_exit; *q; q++) { if (*q == '\'') printf("'\\''"); else putchar(*q); } printf("' EXIT\n"); }
+            return 0;
+        }
+        if (!strcmp(v[1], "--")) {
+            if (n == 4 && !strcmp(v[3], "EXIT")) { free(sh.trap_exit); sh.trap_exit = v[2][0] ? dupstr(v[2]) : NULL; return 0; }
+            sp_err(node->line, "trap: only EXIT traps are supported"); return 2;
+        }
+        if (n >= 2 && !strcmp(v[n - 1], "EXIT")) {
+            if (n == 2) { sp_err(node->line, "trap: missing action for EXIT"); return 2; }
+            free(sh.trap_exit); sh.trap_exit = NULL; if (n >= 3 && strcmp(v[1], "-")) sh.trap_exit = dupstr(v[1]); return 0;
+        }
+        sp_err(node->line, "trap: only EXIT traps are supported"); return 2;
+    }
     if (!strcmp(c, "break") || !strcmp(c, "continue")) {
         int lvl = n > 1 ? atoi(v[1]) : 1;
         if (n > 1) { char *endp; long lv = strtol(v[1], &endp, 10); if (!v[1][0] || *endp || lv < 1) { sp_err(node->line, "%s: %s: invalid loop level", c, v[1]); return 1; } lvl = (int)lv; }
@@ -1312,9 +1365,33 @@ static int builtin(char **v, int n, Cmd *node)
     }
     if (!strcmp(c, "return")) { if (sh.func_depth <= 0 && sp_source_depth <= 0) { sp_err(node->line, "return: can only `return' from a function or sourced script"); return 2; } sh.ret_code = n > 1 ? atoi(v[1]) : sh.status; sh.ret_flag = 1; return sh.ret_code; }
     if (!strcmp(c, "local")) { if (sh.func_depth <= 0) { sp_err(node->line, "local: can only be used in a function"); return 1; } for (int i = 1; i < n; i++) { char *eq = strchr(v[i], '='); char nm[128]; size_t l = eq ? (size_t)(eq - v[i]) : strlen(v[i]); if (l >= sizeof(nm)) l = sizeof(nm) - 1; memcpy(nm, v[i], l); nm[l] = 0; Local *lo = calloc(1, sizeof(Local)); lo->name = dupstr(nm); char *ov = var_get(nm); lo->had = ov != NULL; lo->val = ov ? dupstr(ov) : NULL; lo->next = sh.locals; sh.locals = lo; var_set(nm, eq ? eq + 1 : "", 0); } return 0; }
-    if (!strcmp(c, "shopt")) return 0;
-    if (!strcmp(c, "umask")) return 0;
-    if (!strcmp(c, "wait")) return 0;
+    if (!strcmp(c, "shopt")) {
+        int quiet = 0, setf = 0, unsetf = 0, pf = 0, i = 1;
+        while (i < n && v[i][0] == '-' && v[i][1]) {
+            if (!strcmp(v[i], "--")) { i++; break; }
+            for (const char *q = v[i] + 1; *q; q++) {
+                if (*q == 'q') quiet = 1; else if (*q == 's') setf = 1; else if (*q == 'u') unsetf = 1; else if (*q == 'p') pf = 1;
+                else { sp_err(node->line, "shopt: invalid option -%c", *q); return 2; }
+            }
+            i++;
+        }
+        static const char *known[] = { "extglob", "nullglob", "dotglob", "globstar", "failglob", "nocaseglob", "expand_aliases", "lastpipe", "checkwinsize", "cmdhist", "histappend", "sourcepath", "xpg_echo", "alias_expand", "progcomp", NULL };
+        if (i >= n) {
+            int rc = 0;
+            for (int k = 0; known[k]; k++) { int on = (sp_shopt_opts >> k) & 1; if (!on) rc = 1; if (!quiet) { if (pf) printf("shopt -%c %s\n", on ? 's' : 'u', known[k]); else printf("%s\t%s\n", known[k], on ? "on" : "off"); } }
+            return quiet ? rc : 0;
+        }
+        int rc = 0;
+        for (; i < n; i++) {
+            int idx = -1; for (int k = 0; known[k]; k++) if (!strcmp(known[k], v[i])) { idx = k; break; }
+            if (idx < 0) { sp_err(node->line, "shopt: %s: invalid shell option name", v[i]); return 1; }
+            if (setf) sp_shopt_opts |= (1u << idx); else if (unsetf) sp_shopt_opts &= ~(1u << idx);
+            else { int on = (sp_shopt_opts >> idx) & 1; if (pf) printf("shopt -%c %s\n", on ? 's' : 'u', v[i]); else if (quiet) { if (!on) rc = 1; } else printf("%s\t%s\n", v[i], on ? "on" : "off"); }
+        }
+        return rc;
+    }
+    if (!strcmp(c, "umask")) return sp_do_umask(node, v, n);
+    if (!strcmp(c, "wait")) { if (n == 1) return 0; if (strlen(v[1]) == 2 && v[1][0] == '-') { sp_err(node->line, "wait: unsupported option %s", v[1]); return 2; } sp_err(node->line, "wait: pid %s is not a child of this shell", v[1]); return 127; }
     return 127;
 }
 
