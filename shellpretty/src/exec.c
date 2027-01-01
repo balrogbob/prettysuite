@@ -1131,7 +1131,7 @@ static int apply_redirs(Redir *r)
 
 static int is_builtin(const char *n)
 {
-    static const char *b[] = { ":", "true", "false", "echo", "printf", "cd", "pwd", "test", "[", "read", "export", "unset", "set", "shift", "exit", "eval", "source", ".", "command", "type", "trap", "break", "continue", "return", "local", "shopt", "umask", "wait", "let", "getopts", NULL };
+    static const char *b[] = { ":", "true", "false", "echo", "printf", "cd", "pwd", "test", "[", "read", "export", "unset", "set", "shift", "exit", "eval", "source", ".", "command", "type", "trap", "break", "continue", "return", "local", "shopt", "umask", "wait", "let", "getopts", "alias", "unalias", NULL };
     for (int i = 0; b[i]; i++) if (!strcmp(b[i], n)) return 1;
     return 0;
 }
@@ -1489,6 +1489,19 @@ static int sp_getopts_pos = 1;
 static int sp_getopts_last = -1;
 static void sp_getopts_set(int optind) { char b[32]; snprintf(b, sizeof(b), "%d", optind); var_set("OPTIND", b, 0); sp_getopts_last = optind; }
 
+typedef struct SpAlias { char *name, *val; struct SpAlias *next; } SpAlias;
+static SpAlias *sp_aliases = NULL;
+static int sp_alias_depth = 0;
+static SpAlias *sp_alias_find(const char *name) { for (SpAlias *a = sp_aliases; a; a = a->next) if (!strcmp(a->name, name)) return a; return NULL; }
+static void sp_alias_set(const char *name, const char *val) { SpAlias *a = sp_alias_find(name); if (a) { free(a->val); a->val = dupstr(val); return; } a = (SpAlias *)calloc(1, sizeof(SpAlias)); a->name = dupstr(name); a->val = dupstr(val); a->next = sp_aliases; sp_aliases = a; }
+static int sp_alias_unset(const char *name) { SpAlias **pp = &sp_aliases; for (; *pp; pp = &(*pp)->next) if (!strcmp((*pp)->name, name)) { SpAlias *a = *pp; *pp = a->next; free(a->name); free(a->val); free(a); return 1; } return 0; }
+static void sp_alias_print(const SpAlias *a) { printf("alias %s='", a->name); for (const char *q = a->val; *q; q++) { if (*q == '\'') printf("'\\''"); else putchar((unsigned char)*q); } printf("'\n"); }
+static int sp_alias_cmp(const void *x, const void *y) { return strcmp(*(const char *const *)x, *(const char *const *)y); }
+static void sp_alias_list(void) {
+    const char *names[512]; int n = 0; for (SpAlias *a = sp_aliases; a && n < 512; a = a->next) names[n++] = a->name;
+    qsort(names, (size_t)n, sizeof(names[0]), sp_alias_cmp);
+    for (int i = 0; i < n; i++) sp_alias_print(sp_alias_find(names[i]));
+}
 static int builtin(char **v, int n, Cmd *node)
 {
     const char *c = v[0]; int rc = 0;
@@ -1697,6 +1710,33 @@ static int builtin(char **v, int n, Cmd *node)
                 if (!aflag) continue;
             }
             if (!found) { if (!tflag && !pflag) printf("%s: not found\n", v[i]); rc = 1; }
+        }
+        return rc;
+    }
+    if (!strcmp(c, "alias")) {
+        int rc = 0;
+        if (n == 1) { sp_alias_list(); return 0; }
+        for (int i = 1; i < n; i++) {
+            if (!strcmp(v[i], "-p")) { sp_alias_list(); continue; }
+            char *eq = strchr(v[i], '=');
+            if (eq) {
+                if (eq == v[i]) { sp_err(node->line, "alias: %s: invalid alias name", v[i]); rc = 1; continue; }
+                size_t nl = (size_t)(eq - v[i]); char *nm = (char *)malloc(nl + 1); memcpy(nm, v[i], nl); nm[nl] = 0;
+                sp_alias_set(nm, eq + 1); free(nm);
+            } else {
+                SpAlias *a = sp_alias_find(v[i]);
+                if (!a) { sp_err(node->line, "alias: %s: not found", v[i]); rc = 1; }
+                else sp_alias_print(a);
+            }
+        }
+        return rc;
+    }
+    if (!strcmp(c, "unalias")) {
+        if (n < 2) { sp_err(node->line, "unalias: usage: unalias [-a] name [name ...]"); return 2; }
+        int rc = 0;
+        for (int i = 1; i < n; i++) {
+            if (!strcmp(v[i], "-a")) { while (sp_aliases) sp_alias_unset(sp_aliases->name); continue; }
+            if (!sp_alias_unset(v[i])) { sp_err(node->line, "unalias: %s: not found", v[i]); rc = 1; }
         }
         return rc;
     }
@@ -1960,6 +2000,34 @@ static int eval_simple(Cmd *c)
             for (int k = 0; k < ci; k++) free(words[k]);
             for (int k = ci; k < nw_exp; k++) words[k - ci] = words[k];
             nw_exp -= ci; argv0 = words[0]; skip_func = 1;
+        }
+    }
+    /* aliases (runtime expansion of the command word; arguments quoted) */
+    if (!skip_func) {
+        SpAlias *al = sp_alias_find(argv0);
+        if (al && sp_alias_depth < 16) {
+            int save[3] = { -1, -1, -1 };
+            if (c->redirs) { fflush(stdout); fflush(stderr); for (int k = 0; k < 3; k++) save[k] = dup(k); if (apply_redirs(c->redirs) != 0) { sp_err(c->line, "redirection failed: %s", strerror(errno)); for (int k = 0; k < 3; k++) if (save[k] >= 0) { dup2(save[k], k); close(save[k]); } for (int i = 0; i < nw_exp; i++) free(words[i]); free(words); return 1; } }
+            PcBuf ac; memset(&ac, 0, sizeof(ac)); pc_buf_init(&ac);
+            for (int k = 0; k < np; k++) {
+                pc_buf_append(&ac, prefix_names[k], strlen(prefix_names[k])); pc_buf_appendc(&ac, '='); pc_buf_appendc(&ac, '\'');
+                for (const char *q = prefix_vals[k]; *q; q++) { if (*q == '\'') pc_buf_append(&ac, "'\\''", 4); else pc_buf_appendc(&ac, *q); }
+                pc_buf_appendc(&ac, '\''); pc_buf_appendc(&ac, ' ');
+            }
+            pc_buf_append(&ac, al->val, strlen(al->val));
+            for (int i = 1; i < nw_exp; i++) {
+                pc_buf_appendc(&ac, ' '); pc_buf_appendc(&ac, '\'');
+                for (const char *q = words[i]; *q; q++) { if (*q == '\'') pc_buf_append(&ac, "'\\''", 4); else pc_buf_appendc(&ac, *q); }
+                pc_buf_appendc(&ac, '\'');
+            }
+            char *acmd = ac.s ? ac.s : dupstr(""); Cmd *aroot = NULL; char aerr[400];
+            int rc = 0;
+            if (parse_script(acmd, &aroot, aerr, sizeof(aerr)) != 0) { sp_err(c->line, "%s", aerr); rc = 2; }
+            else { sp_alias_depth++; rc = eval_cmd(aroot); sp_alias_depth--; }
+            pc_buf_free(&ac);
+            if (c->redirs) { fflush(stdout); for (int k = 0; k < 3; k++) if (save[k] >= 0) { dup2(save[k], k); close(save[k]); } }
+            for (int i = 0; i < nw_exp; i++) free(words[i]); free(words);
+            return rc;
         }
     }
     /* functions */
