@@ -235,11 +235,20 @@ static int load_file(DocApp *a, PuiApp *ui, const char *path)
 {
     char full[DOC_PATH_MAX], err[200] = "";
     resolve_path(path, full, sizeof(full));
+    int is_docx = pc_ci_ends_with(full, ".docx");
     size_t len = 0;
-    char *text = pc_read_text(full, DOC_MAX_FILE, &len, err, sizeof(err));
-    if (!text) {
-        app_error(a, ui, "Cannot open %s: %s", pc_basename(full), err[0] ? err : "read failed");
-        return -1;
+    char *text = NULL;
+    if (is_docx) {
+        if (doc_import_docx(full, &text, &len, err, sizeof(err)) != 0) {
+            app_error(a, ui, "Cannot import %s: %s", pc_basename(full), err[0] ? err : "DOCX import failed");
+            return -1;
+        }
+    } else {
+        text = pc_read_text(full, DOC_MAX_FILE, &len, err, sizeof(err));
+        if (!text) {
+            app_error(a, ui, "Cannot open %s: %s", pc_basename(full), err[0] ? err : "read failed");
+            return -1;
+        }
     }
     for (size_t i = 0; i < len; i++) if (text[i] == '\0') text[i] = ' ';
     if (doc_set_text(&a->doc, text, len, 1) != 0) {
@@ -248,7 +257,15 @@ static int load_file(DocApp *a, PuiApp *ui, const char *path)
         return -1;
     }
     free(text);
-    snprintf(a->path, sizeof(a->path), "%s", full);
+    if (is_docx) {
+        /* Imported Word content is converted into an unsaved Markdown buffer. */
+        free(a->doc.saved);
+        a->doc.saved = NULL;
+        a->doc.saved_len = len + 1;
+        a->path[0] = '\0';
+    } else {
+        snprintf(a->path, sizeof(a->path), "%s", full);
+    }
     a->ed_top_line = 0;
     a->ed_hscroll = 0.0f;
     a->preview_scroll = 0;
@@ -261,7 +278,8 @@ static int load_file(DocApp *a, PuiApp *ui, const char *path)
     doc_app_update_labels(a, ui);
     doc_app_update_status_right(a, ui);
     int lines = doc_line_count(&a->doc);
-    doc_status(ui, 3.0, "Opened %s \xC2\xB7 %d lines", pc_basename(a->path), lines);
+    if (is_docx) doc_status(ui, 3.0, "Imported %s as Markdown \xC2\xB7 %d lines (unsaved)", pc_basename(full), lines);
+    else doc_status(ui, 3.0, "Opened %s \xC2\xB7 %d lines", pc_basename(a->path), lines);
     pui_mark_dirty(ui);
     return 0;
 }
@@ -430,7 +448,7 @@ static void open_dialog(DocApp *a, PuiApp *ui)
     char dir[DOC_PATH_MAX];
     if (a->path[0]) dirname_of(a->path, dir, sizeof(dir));
     else snprintf(dir, sizeof(dir), ".");
-    pui_picker_open(ui, "Open Markdown document", dir, PUI_PICK_OPEN, "md;markdown;txt", open_file_cb);
+    pui_picker_open(ui, "Open Markdown or DOCX document", dir, PUI_PICK_OPEN, "md;markdown;txt;docx", open_file_cb);
 }
 
 static void request_new(DocApp *a, PuiApp *ui)
@@ -833,12 +851,13 @@ static void cb_draw(PuiApp *ui)
 
 static void print_help(void)
 {
-    puts("docpretty 1.0 - split Markdown document editor/preview and HTML export");
+    puts("docpretty 1.0 - split Markdown document editor/preview with HTML/DOCX export and DOCX import");
     puts("");
     puts("Usage:");
     puts("  docpretty [options] [FILE]        open the GUI (FILE optional Markdown document)");
     puts("  docpretty --html FILE             write a complete HTML document to stdout");
     puts("  docpretty --docx FILE             write a .docx WordprocessingML package to stdout (binary)");
+    puts("  docpretty --import-docx FILE      convert a .docx package to Markdown on stdout");
     puts("  docpretty --version | --help");
     puts("");
     puts("Options:");
@@ -847,6 +866,7 @@ static void print_help(void)
     puts("  --render OUT.png       render the current state offscreen to a PNG and exit");
     puts("  --html FILE            headless: read FILE (max 2 MiB) and print exported HTML");
     puts("  --docx FILE            headless: read FILE (max 2 MiB) and print a .docx ZIP package");
+    puts("  --import-docx FILE     headless: convert FILE (.docx) to Markdown and print it");
     puts("  --version              print version");
     puts("  --help                 print this help");
     puts("");
@@ -856,8 +876,9 @@ static void print_help(void)
     puts("  mdpretty engine. Arrow/Home/End/Page keys move; Shift+movement and mouse");
     puts("  drag select; Ctrl+A selects all; Ctrl+C/X/V copy/cut/paste; Tab inserts");
     puts("  two spaces; Ctrl+Z undo, Ctrl+Y or Ctrl+Shift+Z redo.");
-    puts("  Ctrl+O open; Ctrl+S save; Ctrl+Shift+S save as; Ctrl+E export HTML or DOCX;");
-    puts("  Ctrl+N new; Ctrl+Q quit. Unsaved documents prompt before close/open/new.");
+    puts("  Ctrl+O open (.md or .docx import); Ctrl+S save; Ctrl+Shift+S save as;");
+    puts("  Ctrl+E export HTML or DOCX; Ctrl+N new; Ctrl+Q quit. Unsaved documents");
+    puts("  prompt before close/open/new. Mouse wheel scrolls the source or preview.");
     puts("  Mouse wheel scrolls the source or preview. Files are saved atomically.");
     puts("");
     puts("Markdown subset: # headings, paragraphs, **bold**, *italic*, `code`,");
@@ -866,8 +887,9 @@ static void print_help(void)
     puts("  directory; HTML export keeps image URLs relative to the export location.");
     puts("");
     puts("Exit codes: 0 success; 1 headless read/export error or missing FILE; 2 usage error.");
-    puts("Limits: 2 MiB document, 200 undo snapshots / 16 MiB undo history, no .docx");
-    puts("import or WYSIWYG rich-text editing yet (DOCX export is supported; roadmap).");
+    puts("Limits: 2 MiB document, 200 undo snapshots / 16 MiB undo history. DOCX");
+    puts("export/import cover headings, emphasis, code, links, lists, quotes, rules,");
+    puts("tables and text (images become alt-text placeholders); no WYSIWYG editing.");
 }
 
 static int parse_dim(const char *s, int lo, int hi, int *out)
@@ -883,6 +905,7 @@ int main(int argc, char **argv)
 {
     const char *html_in = NULL;
     const char *docx_in = NULL;
+    const char *import_docx = NULL;
     const char *input = NULL;
     const char *render_out = NULL;
     const char *theme = "light";
@@ -905,6 +928,9 @@ int main(int argc, char **argv)
         } else if (!strcmp(arg, "--docx")) {
             if (!val) { if (++i >= argc) { fprintf(stderr, "prettydoc: --docx needs a file\n"); return 2; } val = argv[i]; }
             docx_in = val;
+        } else if (!strcmp(arg, "--import-docx")) {
+            if (!val) { if (++i >= argc) { fprintf(stderr, "prettydoc: --import-docx needs a file\n"); return 2; } val = argv[i]; }
+            import_docx = val;
         } else if (!strcmp(arg, "--theme")) {
             if (!val) { if (++i >= argc) { fprintf(stderr, "prettydoc: --theme needs a value\n"); return 2; } val = argv[i]; }
             theme = val;
@@ -929,9 +955,26 @@ int main(int argc, char **argv)
         fprintf(stderr, "prettydoc: theme must be light or dark\n");
         return 2;
     }
-    if ((html_in || docx_in) && (input || render_out || (html_in && docx_in))) {
-        fprintf(stderr, "prettydoc: --html/--docx cannot be combined with each other, an input file or --render\n");
+    int headless_count = (html_in != NULL) + (docx_in != NULL) + (import_docx != NULL);
+    if (headless_count && (input || render_out || headless_count > 1)) {
+        fprintf(stderr, "prettydoc: --html/--docx/--import-docx cannot be combined with each other, an input file or --render\n");
         return 2;
+    }
+    if (import_docx) {
+        char err[256] = "";
+        char *md = NULL;
+        size_t mdlen = 0;
+        if (doc_import_docx(import_docx, &md, &mdlen, err, sizeof(err)) != 0) {
+            fprintf(stderr, "prettydoc: import failed: %s\n", err[0] ? err : "cannot read DOCX");
+            return 1;
+        }
+        size_t wrote = mdlen ? fwrite(md, 1, mdlen, stdout) : 0;
+        free(md);
+        if (wrote != mdlen) {
+            fprintf(stderr, "prettydoc: write error on standard output\n");
+            return 1;
+        }
+        return 0;
     }
     if (html_in || docx_in) {
         const char *export_in = html_in ? html_in : docx_in;

@@ -10,11 +10,12 @@ licensed under the Apache License, Version 2.0.
 
 docpretty reuses mdpretty's original Markdown parser (../mdpretty/src/md.c)
 and layout/display-list engine (../mdpretty/src/layout.c) under the Apache
-License, Version 2.0, and shrinkpretty's original ZIP writer and DEFLATE
-implementation (../shrinkpretty/src/archive.c, ../shrinkpretty/src/deflate.c)
-under the Apache License, Version 2.0 for packaging exported .docx files.
-docpretty's editable UTF-8 document buffer, selection and cursor movement,
+License, Version 2.0, and shrinkpretty's original archive reader, ZIP writer and
+DEFLATE implementation (../shrinkpretty/src/archive.c, ../shrinkpretty/src/deflate.c)
+under the Apache License, Version 2.0 for reading and packaging exported .docx
+files. docpretty's editable UTF-8 document buffer, selection and cursor movement,
 snapshot undo/redo, saved-state tracking, file load/atomic save, HTML export,
-DOCX/WordprocessingML export and split editor/preview UI are original code
-under the Apache License, Version 2.0. No office suite, GUI toolkit, Markdown
-library, HTML library or ZIP/DEFLATE library is linked.
+DOCX/WordprocessingML export and import (including the bounded XML DOM parser),
+and split editor/preview UI are original code under the Apache License, Version
+2.0. No office suite, GUI toolkit, Markdown library, HTML library or ZIP/DEFLATE
+library is linked.

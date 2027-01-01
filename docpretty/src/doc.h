@@ -82,6 +82,11 @@ int doc_export_html(const char *markdown, size_t len, const char *title_hint,
 int doc_export_docx(const char *markdown, size_t len, const char *title_hint,
                     unsigned char **out, size_t *out_len, char *err, size_t errcap);
 
+/* Headless .docx import: convert word/document.xml in a .docx package to
+ * Markdown. Caller frees *out_markdown. */
+int doc_import_docx(const char *path, char **out_markdown, size_t *out_len,
+                    char *err, size_t errcap);
+
 /* Reusable inner HTML fragment (blocks only, no wrapper/CSS), used by
  * slidepretty's presentation export. Caller frees *out. */
 int doc_markdown_to_html_fragment(const char *markdown, size_t len, char **out,
