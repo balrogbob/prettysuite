@@ -468,6 +468,20 @@ int expand_words(Word *w, int nw, char ***outv)
 char *expand_one(const char *raw) { SV s; memset(&s, 0, sizeof(s)); int saved_ns = sp_no_split; sp_no_split = 1; expand_add(raw, &s, 0); sp_no_split = saved_ns; PcBuf b; memset(&b, 0, sizeof(b)); pc_buf_init(&b); for (int i = 0; i < s.n; i++) pc_buf_append(&b, s.v[i], strlen(s.v[i])); size_t n = b.len; char *r = pc_buf_take(&b, &n); svfree(&s); return r ? r : dupstr(""); }
 static char *expand_heredoc(const char *raw) { SV s; memset(&s, 0, sizeof(s)); expand_add(raw, &s, 1); PcBuf b; memset(&b, 0, sizeof(b)); pc_buf_init(&b); for (int i = 0; i < s.n; i++) pc_buf_append(&b, s.v[i], strlen(s.v[i])); size_t n = b.len; char *r = pc_buf_take(&b, &n); svfree(&s); return r ? r : dupstr(""); }
 
+#ifdef __ANDOC_WINDOWS__
+static void sp_prepare_redirs(Redir *r)
+{
+    for (; r; r = r->next) {
+        free(r->ready); r->ready = NULL; free(r->here_ready); r->here_ready = NULL;
+        if (r->kind == 10 || r->kind == 11) r->here_ready = r->here_expand ? expand_heredoc(r->here ? r->here : "") : dupstr(r->here ? r->here : "");
+        else if (r->target) r->ready = expand_one(r->target->raw);
+    }
+}
+static void sp_clear_redirs(Redir *r)
+{
+    for (; r; r = r->next) { free(r->ready); r->ready = NULL; free(r->here_ready); r->here_ready = NULL; }
+}
+#endif
 static int sp_temp_path(const char *tag, unsigned long seq, char *out, size_t cap)
 {
     const char *explicit_tmp = getenv("TMPDIR"); int strict = explicit_tmp && *explicit_tmp;
@@ -562,17 +576,28 @@ static int apply_redirs(Redir *r)
         if (r->kind == 6) { if (dup2(1, 2) < 0) return -1; continue; }
         if (r->kind == 7) { if (dup2(2, 1) < 0) return -1; continue; }
         if (r->kind == 8) {
-            char *t = r->target ? expand_one(r->target->raw) : NULL; int both = !t || !strcmp(t, "/dev/null");
+            char *t = r->target ? expand_one(r->target->raw) : NULL;
+#ifdef __ANDOC_WINDOWS__
+            if (r->ready) { free(t); t = dupstr(r->ready); }
+#endif
+            int both = !t || !strcmp(t, "/dev/null");
             if (both) fd = null_write_fd(); else fd = open(t, O_WRONLY | O_CREAT | O_TRUNC, 0666); free(t);
             if (fd < 0) return -1; dup2(fd, 1); dup2(fd, 2); if (fd > 2) close(fd); continue;
         }
         if (r->kind == 10 || r->kind == 11) {
-            char *body = r->here_expand ? expand_heredoc(r->here ? r->here : "") : dupstr(r->here ? r->here : "");
+            char *body;
+#ifdef __ANDOC_WINDOWS__
+            if (r->here_ready) body = dupstr(r->here_ready); else
+#endif
+            body = r->here_expand ? expand_heredoc(r->here ? r->here : "") : dupstr(r->here ? r->here : "");
             int hfd = make_mem_input(body, strlen(body));
             free(body); if (hfd < 0) return -1;
             dup2(hfd, 0); if (hfd > 0) close(hfd); continue;
         }
         char *t = r->target ? expand_one(r->target->raw) : NULL;
+#ifdef __ANDOC_WINDOWS__
+        if (r->ready) { free(t); t = dupstr(r->ready); }
+#endif
         if (!t) return -1;
         int isnull = !strcmp(t, "/dev/null");
         if (r->kind == 1) { if (isnull) { int p[2]; if (pipe(p) != 0) { free(t); return -1; } close(p[1]); fd = p[0]; } else fd = open(t, O_RDONLY); }
@@ -1044,8 +1069,36 @@ static int eval_simple(Cmd *c)
         if (c->redirs) { fflush(stdout); for (int k = 0; k < 3; k++) if (save[k] >= 0) { dup2(save[k], k); close(save[k]); } }
         for (int i = 0; i < nw_exp; i++) free(words[i]); free(words); return rc;
     }
+#ifdef __ANDOC_WINDOWS__
+    if (!strcmp(argv0, "sh") || !strcmp(argv0, "bash") || !strcmp(argv0, "shellpretty")) {
+        NativeSnap ish_ns = sp_ns_begin();
+        char **ish_rt_args = sh.args; char *ish_rt_arg0 = sh.arg0; int ish_rt_nargs = sh.nargs;
+        for (int k = 0; k < np; k++) var_set(prefix_names[k], prefix_vals[k], 1);
+        sp_prepare_redirs(c->redirs);
+        int sfd[3]; for (int k = 0; k < 3; k++) sfd[k] = dup(k);
+        int ish_r = 0, ish_redfail = 0;
+        if (c->redirs) { fflush(stdout); fflush(stderr); if (apply_redirs(c->redirs) != 0) { sp_err(c->line, "redirection failed: %s", strerror(errno)); ish_r = 1; ish_redfail = 1; } }
+        if (!ish_redfail) {
+            if (nw_exp >= 3 && !strcmp(words[1], "-c")) {
+                sh.arg0 = nw_exp >= 4 ? words[3] : dupstr("shellpretty"); sh.args = nw_exp > 4 ? words + 4 : NULL; sh.nargs = nw_exp > 4 ? nw_exp - 4 : 0;
+                char ish_err[400]; Cmd *ish_root = NULL;
+                if (parse_script(words[2], &ish_root, ish_err, sizeof(ish_err)) != 0) { fprintf(stderr, "shellpretty: %s\n", ish_err); ish_r = 2; }
+                else { ish_r = eval_cmd(ish_root); if (sh.exit_req) ish_r = sh.exit_code; }
+            } else if (nw_exp >= 2) ish_r = run_script_child(words[1], words + 2, nw_exp - 2);
+            else ish_r = 0;
+        }
+        fflush(stdout); fflush(stderr);
+        for (int k = 0; k < 3; k++) { if (sfd[k] >= 0) { dup2(sfd[k], k); close(sfd[k]); } }
+        sh.args = ish_rt_args; sh.arg0 = ish_rt_arg0; sh.nargs = ish_rt_nargs;
+        int ish_code = sp_ns_end(&ish_ns, ish_r);
+        sp_clear_redirs(c->redirs);
+        for (int i = 0; i < nw_exp; i++) free(words[i]); free(words);
+        return ish_code;
+    }
+#endif
     int line = c->line; fflush(stdout); fflush(stderr);
 #ifdef __ANDOC_WINDOWS__
+    sp_prepare_redirs(c->redirs);
     NativeSnap exns = sp_ns_begin();
     char **ex_pre_args = sh.args; char *ex_pre_arg0 = sh.arg0; int ex_pre_nargs = sh.nargs;
 #endif
@@ -1085,7 +1138,9 @@ static int eval_simple(Cmd *c)
     for (int i = 0; i < nw_exp; i++) free(words[i]); free(words);
     int erc = 1; if (WIFEXITED(st)) erc = WEXITSTATUS(st); else if (WIFSIGNALED(st)) erc = 128 + WTERMSIG(st);
 #ifdef __ANDOC_WINDOWS__
-    return sp_ns_end(&exns, erc);
+    int nrc = sp_ns_end(&exns, erc);
+    sp_clear_redirs(c->redirs);
+    return nrc;
 #else
     return erc;
 #endif
