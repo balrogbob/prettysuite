@@ -16,6 +16,9 @@ under the Apache License, Version 2.0 for reading and packaging exported .docx
 files. docpretty's editable UTF-8 document buffer, selection and cursor movement,
 snapshot undo/redo, saved-state tracking, file load/atomic save, HTML export,
 DOCX/WordprocessingML export and import (including the bounded XML DOM parser),
-and split editor/preview UI are original code under the Apache License, Version
-2.0. No office suite, GUI toolkit, Markdown library, HTML library or ZIP/DEFLATE
+the `--export-md` converter with its layout/resources report and PNG image
+extraction, and the split editor/preview UI are original code under the Apache
+License, Version 2.0. Embedded-image and image-input normalization uses the
+vendored stb_image/stb_image_write headers (dual public-domain/MIT; see above).
+No office suite, GUI toolkit, Markdown library, HTML library or ZIP/DEFLATE
 library is linked.

@@ -357,6 +357,7 @@ static int x_int_child(const XNode *n, const char *tag, const char *attr, int de
 typedef struct {
     char *id;
     char *target;
+    int is_image;
 } DxRel;
 
 typedef struct {
@@ -372,11 +373,36 @@ typedef struct {
 } DxAbstract;
 
 typedef struct {
+    char *rel_id;
+    char *media;
+    char *file;
+    int width, height, channels;
+    int ok;
+} DxImageRec;
+
+typedef struct {
     DxRel *rels;
     int nrels, crels;
     DxNum *nums;
     int nnums, cnums;
     char err[256];
+    /* Extended Markdown-export context (all optional). */
+    const Archive *arc;
+    const char *asset_dir;
+    const char *asset_prefix;
+    int extract_images;
+    DxImageRec *imgs;
+    int nimgs, cimgs;
+    char **fonts;
+    int nfonts, cfonts;
+    char **styles;
+    int nstyles, cstyles;
+    int heading_counts[7];
+    int para_count, list_count, task_count, table_count, code_count, quote_count, hr_count, link_count;
+    int table_rows[64], table_cols[64], ntable_dims;
+    int sections, has_pg;
+    int pg_w, pg_h, mar_top, mar_right, mar_bottom, mar_left, mar_header, mar_footer, mar_gutter;
+    int header_refs, footer_refs;
 } Dxi;
 
 static void dx_clear_err(Dxi *I) { I->err[0] = '\0'; }
@@ -416,6 +442,8 @@ static void dx_parse_rels(Dxi *I, XNode *root)
         }
         I->rels[I->nrels].id = pc_strdup(id);
         I->rels[I->nrels].target = pc_strdup(tgt);
+        const char *typ = x_attr(r, "Type");
+        I->rels[I->nrels].is_image = (typ && strstr(typ, "/image")) || strstr(tgt, "media/") != NULL;
         I->nrels++;
     }
 }
@@ -425,6 +453,73 @@ static const char *dx_rel_target(Dxi *I, const char *id)
     if (!id) return NULL;
     for (int i = 0; i < I->nrels; i++) if (!strcmp(I->rels[i].id, id)) return I->rels[i].target;
     return NULL;
+}
+
+static void dx_add_unique(char ***arr, int *n, int *cap, const char *val)
+{
+    if (!val || !val[0] || val[0] == '+') return;
+    for (int i = 0; i < *n; i++) if (!strcmp((*arr)[i], val)) return;
+    if (*n == *cap) {
+        int nc = *cap ? *cap * 2 : 12;
+        char **na = (char **)realloc(*arr, sizeof(char *) * (size_t)nc);
+        if (!na) return;
+        *arr = na; *cap = nc;
+    }
+    (*arr)[*n] = pc_strdup(val);
+    if ((*arr)[*n]) (*n)++;
+}
+
+static void dx_scan_fonts_node(Dxi *I, const XNode *n)
+{
+    if (!n) return;
+    if (!n->is_text && n->tag) {
+        if (!strcmp(n->tag, "rFonts")) {
+            static const char *attrs[] = { "ascii", "hAnsi", "eastAsia", "cs" };
+            for (int k = 0; k < 4; k++) {
+                const char *v = x_attr(n, attrs[k]);
+                if (v) dx_add_unique(&I->fonts, &I->nfonts, &I->cfonts, v);
+            }
+        } else if (!strcmp(n->tag, "latin") || !strcmp(n->tag, "ea") || !strcmp(n->tag, "cs")) {
+            const char *v = x_attr(n, "typeface");
+            if (v) dx_add_unique(&I->fonts, &I->nfonts, &I->cfonts, v);
+        } else if (!strcmp(n->tag, "font")) {
+            const char *v = x_attr(n, "name");
+            if (v) dx_add_unique(&I->fonts, &I->nfonts, &I->cfonts, v);
+        }
+    }
+    for (const XNode *c = n->children; c; c = c->next) dx_scan_fonts_node(I, c);
+}
+
+static void dx_scan_layout_node(Dxi *I, const XNode *n)
+{
+    if (!n) return;
+    if (!n->is_text && n->tag && !strcmp(n->tag, "sectPr")) {
+        I->sections++;
+        XNode *pg = x_child(n, "pgSz");
+        if (pg) {
+            I->has_pg = 1;
+            const char *w = x_attr(pg, "w"), *h = x_attr(pg, "h");
+            if (w) I->pg_w = atoi(w);
+            if (h) I->pg_h = atoi(h);
+        }
+        XNode *pm = x_child(n, "pgMar");
+        if (pm) {
+            const char *a;
+            if ((a = x_attr(pm, "top"))) I->mar_top = atoi(a);
+            if ((a = x_attr(pm, "right"))) I->mar_right = atoi(a);
+            if ((a = x_attr(pm, "bottom"))) I->mar_bottom = atoi(a);
+            if ((a = x_attr(pm, "left"))) I->mar_left = atoi(a);
+            if ((a = x_attr(pm, "header"))) I->mar_header = atoi(a);
+            if ((a = x_attr(pm, "footer"))) I->mar_footer = atoi(a);
+            if ((a = x_attr(pm, "gutter"))) I->mar_gutter = atoi(a);
+        }
+        for (XNode *c = n->children; c; c = c->next) {
+            if (c->is_text || !c->tag) continue;
+            if (!strcmp(c->tag, "headerReference")) I->header_refs++;
+            else if (!strcmp(c->tag, "footerReference")) I->footer_refs++;
+        }
+    }
+    for (const XNode *c = n->children; c; c = c->next) dx_scan_layout_node(I, c);
 }
 
 static DxAbstract *dx_find_abs(DxAbstract *abs, int n, int id)
@@ -665,9 +760,125 @@ static int seg_append(SegVec *dst, const SegVec *src)
     return 0;
 }
 
+static int dx_read_part(const Archive *arc, const char *name, uint8_t **data, size_t *len,
+                        int *found, char *err, size_t errcap);
+
+static XNode *dx_find_desc(XNode *n, const char *tag)
+{
+    if (!n) return NULL;
+    for (XNode *c = n->children; c; c = c->next) {
+        if (c->is_text || !c->tag) continue;
+        if (!strcmp(c->tag, tag)) return c;
+        XNode *r = dx_find_desc(c, tag);
+        if (r) return r;
+    }
+    return NULL;
+}
+
+static void dx_md_alt(char *dst, size_t cap, const char *src)
+{
+    size_t j = 0;
+    if (!src || !src[0]) src = "image";
+    for (size_t i = 0; src[i] && j + 1 < cap; i++) {
+        unsigned char ch = (unsigned char)src[i];
+        if (ch == '[' || ch == ']' || ch == '\n' || ch == '\r') ch = ' ';
+        dst[j++] = (char)ch;
+    }
+    dst[j] = '\0';
+    if (!j) snprintf(dst, cap, "image");
+}
+
+static int dx_collect_image(Dxi *I, XNode *node, SegVec *segs, int in_del)
+{
+    XNode *blip = dx_find_desc(node, "blip");
+    const char *rid = blip ? x_attr(blip, "embed") : NULL;
+    if (!rid && blip) rid = x_attr(blip, "link");
+    if (!rid) {
+        XNode *imd = dx_find_desc(node, "imagedata");
+        if (imd) rid = x_attr(imd, "id");
+    }
+    if (!rid) return 0;
+    const char *alt = NULL;
+    XNode *dp = dx_find_desc(node, "docPr");
+    if (dp) {
+        alt = x_attr(dp, "descr");
+        if (!alt || !alt[0]) alt = x_attr(dp, "name");
+    }
+    char alts[256];
+    dx_md_alt(alts, sizeof(alts), alt);
+    DxImageRec *rec = NULL;
+    int ridx = -1;
+    for (int i = 0; i < I->nimgs; i++) {
+        if (I->imgs[i].rel_id && !strcmp(I->imgs[i].rel_id, rid)) { rec = &I->imgs[i]; ridx = i; break; }
+    }
+    if (!rec) {
+        if (I->nimgs == I->cimgs) {
+            int nc = I->cimgs ? I->cimgs * 2 : 8;
+            DxImageRec *ni = (DxImageRec *)realloc(I->imgs, sizeof(DxImageRec) * (size_t)nc);
+            if (!ni) return dx_seterr(I, "out of memory collecting DOCX images");
+            I->imgs = ni; I->cimgs = nc;
+        }
+        rec = &I->imgs[I->nimgs];
+        memset(rec, 0, sizeof(*rec));
+        rec->rel_id = pc_strdup(rid ? rid : "");
+        ridx = I->nimgs;
+        I->nimgs++;
+        const char *tgt = dx_rel_target(I, rid);
+        if (tgt) {
+            char media[1024];
+            if (tgt[0] == '/') tgt++;
+            if (!strncmp(tgt, "word/", 5)) snprintf(media, sizeof(media), "%s", tgt);
+            else if (!strncmp(tgt, "media/", 6)) snprintf(media, sizeof(media), "word/%s", tgt);
+            else snprintf(media, sizeof(media), "word/%s", tgt);
+            rec->media = pc_strdup(media);
+            if (I->extract_images && I->asset_dir && I->asset_dir[0] && I->arc) {
+                const char *prefix = (I->asset_prefix && I->asset_prefix[0]) ? I->asset_prefix : "image";
+                char fname[256], outpath[2048];
+                snprintf(fname, sizeof(fname), "%s%d.png", prefix, ridx + 1);
+                char pjoinerr[128] = "";
+                if (pc_path_join(outpath, sizeof(outpath), I->asset_dir, fname) == 0) {
+                    uint8_t *data = NULL; size_t dlen = 0; int found = 0;
+                    char derr[160] = "";
+                    if (dx_read_part(I->arc, media, &data, &dlen, &found, derr, sizeof(derr)) == 0 && found && data) {
+                        int w = 0, h = 0, ch = 0;
+                        char werr[160] = "";
+                        if (doc_write_image_png(data, dlen, outpath, &w, &h, &ch, werr, sizeof(werr)) == 0) {
+                            rec->ok = 1;
+                            rec->width = w; rec->height = h; rec->channels = ch;
+                            rec->file = pc_strdup(fname);
+                        }
+                    }
+                    free(data);
+                }
+                (void)pjoinerr;
+            }
+        }
+    }
+    if (rec && rec->ok && rec->file && !in_del) {
+        PcBuf link;
+        memset(&link, 0, sizeof(link)); pc_buf_init(&link);
+        pc_buf_append(&link, "![", 2);
+        pc_buf_append(&link, alts, strlen(alts));
+        pc_buf_append(&link, "](", 2);
+        pc_buf_append(&link, rec->file, strlen(rec->file));
+        pc_buf_appendc(&link, ')');
+        int rc = 0;
+        if (seg_add(segs, link.s ? link.s : "", link.len, 0, 0, 0, 0, 1) != 0) rc = -1;
+        pc_buf_free(&link);
+        return rc;
+    }
+    PcBuf ph;
+    memset(&ph, 0, sizeof(ph)); pc_buf_init(&ph);
+    pc_buf_append(&ph, "[image: ", 8);
+    pc_buf_append(&ph, alts, strlen(alts));
+    pc_buf_appendc(&ph, ']');
+    int rc = seg_add(segs, ph.s ? ph.s : "", ph.len, 0, 1, 0, 0, 0);
+    pc_buf_free(&ph);
+    return rc;
+}
+
 static int dx_collect_run(Dxi *I, XNode *run, SegVec *segs)
 {
-    (void)I;
     int bold = 0, italic = 0, strike = 0, code = 0;
     XNode *rPr = x_child(run, "rPr");
     if (rPr) {
@@ -678,6 +889,7 @@ static int dx_collect_run(Dxi *I, XNode *run, SegVec *segs)
         XNode *st = x_child(rPr, "strike");
         if (st && !(x_attr(st, "val") && (!strcmp(x_attr(st, "val"), "0") || x_ci_equal(x_attr(st, "val"), "false")))) strike = 1;
         const char *rs = x_child_val(rPr, "rStyle", "val");
+        if (rs) dx_add_unique(&I->styles, &I->nstyles, &I->cstyles, rs);
         if (rs && x_ci_equal(rs, "CodeChar")) code = 1;
         XNode *rf = x_child(rPr, "rFonts");
         if (rf) {
@@ -704,6 +916,17 @@ static int dx_collect_run(Dxi *I, XNode *run, SegVec *segs)
             pc_buf_append(&text, "  \n", 3);
         } else if (!strcmp(c->tag, "noBreakHyphen")) {
             pc_buf_appendc(&text, '-');
+        } else if (!strcmp(c->tag, "drawing") || !strcmp(c->tag, "pict") || !strcmp(c->tag, "object")) {
+            if (text.len > 0) {
+                if (seg_add(segs, text.s ? text.s : "", text.len, bold, italic, strike, code, 0) != 0) {
+                    pc_buf_free(&text);
+                    return -1;
+                }
+                pc_buf_free(&text);
+                memset(&text, 0, sizeof(text));
+                pc_buf_init(&text);
+            }
+            if (dx_collect_image(I, c, segs, 0) != 0) { pc_buf_free(&text); return -1; }
         }
     }
     int rc = 0;
@@ -771,6 +994,7 @@ static int dx_collect_node(Dxi *I, XNode *c, SegVec *segs, int in_del)
         if (dx_collect_children(I, c, &sub, in_del) != 0) { seg_free(&sub); return -1; }
         int rc = 0;
         if (url && url[0] && !in_del) {
+            I->link_count++;
             PcBuf rendered;
             memset(&rendered, 0, sizeof(rendered)); pc_buf_init(&rendered);
             if (dx_emit_segments(&rendered, sub.v, sub.n) != 0) rc = -1;
@@ -881,7 +1105,8 @@ static int dx_emit_paragraph(Dxi *I, DxOut *O, XNode *p)
 {
     if (!p || !p->tag || strcmp(p->tag, "p")) return 0;
     const char *style = dx_style(p);
-    if (dx_is_hr_style(style)) return dx_add_block(I, O, MDB_HR, "---", 3);
+    if (style) dx_add_unique(&I->styles, &I->nstyles, &I->cstyles, style);
+    if (dx_is_hr_style(style)) { I->hr_count++; return dx_add_block(I, O, MDB_HR, "---", 3); }
     if (dx_is_code_style(style)) return 0; /* handled with consecutive code paragraphs */
 
     XNode *pPr = dx_ppr(p);
@@ -919,6 +1144,8 @@ static int dx_emit_paragraph(Dxi *I, DxOut *O, XNode *p)
 
     int heading = dx_heading_level(style);
     if (heading > 0) {
+        if (heading > 6) heading = 6;
+        I->heading_counts[heading]++;
         PcBuf line;
         memset(&line, 0, sizeof(line)); pc_buf_init(&line);
         for (int k = 0; k < heading; k++) pc_buf_appendc(&line, '#');
@@ -929,6 +1156,7 @@ static int dx_emit_paragraph(Dxi *I, DxOut *O, XNode *p)
         return rc;
     }
     if (dx_is_quote_style(style)) {
+        I->quote_count++;
         PcBuf line;
         memset(&line, 0, sizeof(line)); pc_buf_init(&line);
         size_t pos = 0;
@@ -946,6 +1174,9 @@ static int dx_emit_paragraph(Dxi *I, DxOut *O, XNode *p)
         return rc;
     }
     if (fmt == 1 || fmt == 2) {
+        I->list_count++;
+        if (fmt == 1 && content.len >= 4 && content.s[0] == '[' && content.s[2] == ']' && content.s[3] == ' ' &&
+            (content.s[1] == 'x' || content.s[1] == 'X' || content.s[1] == ' ')) I->task_count++;
         if (level < 0) level = 0;
         if (level > 8) level = 8;
         for (int d = level + 1; d < 9; d++) O->list_init[d] = 0;
@@ -983,6 +1214,7 @@ static int dx_emit_paragraph(Dxi *I, DxOut *O, XNode *p)
         pc_buf_free(&line); pc_buf_free(&content);
         return rc;
     }
+    I->para_count++;
     int rc = dx_add_block(I, O, MDB_PARA, content.s ? content.s : "", content.len);
     pc_buf_free(&content);
     return rc;
@@ -1093,6 +1325,12 @@ static void dx_emit_table(Dxi *I, DxOut *O, XNode *tbl)
         nrows++;
     }
     if (nrows == 0 || maxcols == 0) goto done;
+    I->table_count++;
+    if (I->ntable_dims < 64) {
+        I->table_rows[I->ntable_dims] = nrows;
+        I->table_cols[I->ntable_dims] = maxcols;
+        I->ntable_dims++;
+    }
     PcBuf out;
     memset(&out, 0, sizeof(out)); pc_buf_init(&out);
     for (int ri = 0; ri < nrows; ri++) {
@@ -1173,6 +1411,7 @@ static int dx_blocks(Dxi *I, DxOut *O, XNode *container)
                 if (code.len) pc_buf_appendc(&wrapped, '\n');
                 pc_buf_append(&wrapped, fs, fence);
                 pc_buf_cstr(&wrapped);
+                I->code_count++;
                 dx_add_block(I, O, MDB_CODE, wrapped.s ? wrapped.s : "", wrapped.len);
                 pc_buf_free(&wrapped);
                 pc_buf_free(&code);
@@ -1245,11 +1484,100 @@ static int dx_read_part(const Archive *arc, const char *name, uint8_t **data, si
     return 0;
 }
 
-int doc_import_docx(const char *path, char **out_markdown, size_t *out_len,
-                    char *err, size_t errcap)
+static void dx_free_extended(Dxi *I)
+{
+    for (int i = 0; i < I->nimgs; i++) {
+        free(I->imgs[i].rel_id);
+        free(I->imgs[i].media);
+        free(I->imgs[i].file);
+    }
+    free(I->imgs);
+    I->imgs = NULL; I->nimgs = I->cimgs = 0;
+    for (int i = 0; i < I->nfonts; i++) free(I->fonts[i]);
+    free(I->fonts); I->fonts = NULL; I->nfonts = I->cfonts = 0;
+    for (int i = 0; i < I->nstyles; i++) free(I->styles[i]);
+    free(I->styles); I->styles = NULL; I->nstyles = I->cstyles = 0;
+}
+
+static int dx_build_report(Dxi *I, char **out_report)
+{
+    PcBuf r;
+    memset(&r, 0, sizeof(r)); pc_buf_init(&r);
+    const char *nl = "\n";
+    pc_buf_append(&r, "## Original document layout and resources\n\n", strlen("## Original document layout and resources\n\n"));
+    pc_buf_append(&r, "- **Source format:** Microsoft Word `.docx` (Office Open XML WordprocessingML)", strlen("- **Source format:** Microsoft Word `.docx` (Office Open XML WordprocessingML)")); pc_buf_append(&r, nl, 1);
+    int headings = 0;
+    for (int k = 1; k <= 6; k++) headings += I->heading_counts[k];
+    pc_buf_append(&r, "- **Page layout:** ", strlen("- **Page layout:** "));
+    if (I->sections > 0) {
+        pc_buf_appendf(&r, "%d section(s); page %d×%d twips", I->sections, I->pg_w, I->pg_h);
+        if (I->pg_w == 12240 && I->pg_h == 15840) pc_buf_append(&r, " (US Letter, 8.5×11 in)", strlen(" (US Letter, 8.5×11 in)"));
+        else if (I->pg_w == 11906 && I->pg_h == 16838) pc_buf_append(&r, " (A4, 210×297 mm)", strlen(" (A4, 210×297 mm)"));
+        pc_buf_appendf(&r, "; margins top/right/bottom/left %d/%d/%d/%d twips; header/footer %d/%d twips; gutter %d; header/footer references %d/%d.",
+                       I->mar_top, I->mar_right, I->mar_bottom, I->mar_left, I->mar_header, I->mar_footer,
+                       I->mar_gutter, I->header_refs, I->footer_refs);
+    } else {
+        pc_buf_append(&r, "no page/section properties recorded in the document XML.", strlen("no page/section properties recorded in the document XML."));
+    }
+    pc_buf_append(&r, nl, 1);
+    pc_buf_appendf(&r, "- **Content structure:** %d heading(s)", headings);
+    for (int k = 1; k <= 6; k++) {
+        if (I->heading_counts[k]) pc_buf_appendf(&r, ", H%d×%d", k, I->heading_counts[k]);
+    }
+    pc_buf_appendf(&r, "; %d paragraph(s); %d list item(s)", I->para_count, I->list_count);
+    if (I->task_count) pc_buf_appendf(&r, " (%d task item(s))", I->task_count);
+    pc_buf_appendf(&r, "; %d table(s)", I->table_count);
+    for (int k = 0; k < I->ntable_dims && k < 8; k++) {
+        pc_buf_appendf(&r, "%s%d×%d", k ? ", " : " (", I->table_rows[k], I->table_cols[k]);
+    }
+    if (I->ntable_dims > 0) pc_buf_append(&r, ")", strlen(")"));
+    else if (I->table_count > I->ntable_dims) pc_buf_append(&r, " (dimensions unavailable)", strlen(" (dimensions unavailable)"));
+    pc_buf_appendf(&r, "; %d code block(s); %d blockquote paragraph(s); %d horizontal rule(s); %d hyperlink(s).",
+                   I->code_count, I->quote_count, I->hr_count, I->link_count);
+    pc_buf_append(&r, nl, 1);
+    pc_buf_append(&r, "- **Styles used:** ", strlen("- **Styles used:** "));
+    if (I->nstyles == 0) pc_buf_append(&r, "none (default Normal paragraphs only)", strlen("none (default Normal paragraphs only)"));
+    else for (int i = 0; i < I->nstyles; i++) pc_buf_appendf(&r, "%s%s", i ? ", " : "", I->styles[i]);
+    pc_buf_append(&r, nl, 1);
+    pc_buf_append(&r, "- **Fonts declared/referenced in package:** ", strlen("- **Fonts declared/referenced in package:** "));
+    if (I->nfonts == 0) pc_buf_append(&r, "none explicitly referenced (application default)", strlen("none explicitly referenced (application default)"));
+    else for (int i = 0; i < I->nfonts; i++) pc_buf_appendf(&r, "%s%s", i ? ", " : "", I->fonts[i]);
+    pc_buf_append(&r, nl, 1);
+    pc_buf_append(&r, "- **Embedded images:** ", strlen("- **Embedded images:** "));
+    if (I->nimgs == 0) {
+        pc_buf_append(&r, "none detected", strlen("none detected"));
+    } else {
+        pc_buf_appendc(&r, '\n');
+        for (int i = 0; i < I->nimgs; i++) {
+            DxImageRec *im = &I->imgs[i];
+            if (im->ok && im->file) {
+                pc_buf_appendf(&r, "  - `%s` — %d×%d px PNG extracted from `%s` (decoded from %d-channel source, linked in the Markdown above).\n",
+                               im->file, im->width, im->height, im->media ? im->media : "embedded media", im->channels);
+            } else {
+                pc_buf_appendf(&r, "  - `%s` — embedded image could not be decoded to PNG (kept as a text placeholder).\n",
+                               im->media ? im->media : "embedded media");
+            }
+        }
+        /* Remove the final newline so the report joins consistently. */
+        if (r.len > 0 && r.s[r.len - 1] == '\n') r.len--;
+        if (r.s) r.s[r.len] = '\0';
+    }
+    pc_buf_append(&r, "\n\n*Layout and resource summary generated by docpretty Markdown export.*\n", strlen("\n\n*Layout and resource summary generated by docpretty Markdown export.*\n"));
+    pc_buf_cstr(&r);
+    size_t len = 0;
+    char *result = pc_buf_take(&r, &len);
+    if (!result) return -1;
+    *out_report = result;
+    return 0;
+}
+
+int doc_import_docx_opts(const char *path, const DocxImportOptions *opts,
+                         char **out_markdown, size_t *out_len,
+                         char **out_report, char *err, size_t errcap)
 {
     if (out_markdown) *out_markdown = NULL;
     if (out_len) *out_len = 0;
+    if (out_report) *out_report = NULL;
     if (err && errcap) err[0] = '\0';
     if (!out_markdown || !out_len) return -1;
     Archive arc;
@@ -1265,7 +1593,8 @@ int doc_import_docx(const char *path, char **out_markdown, size_t *out_len,
         return -1;
     }
     uint8_t *docxml = NULL, *relsxml = NULL, *numxml = NULL;
-    size_t doclen = 0, relslen = 0, numlen = 0;
+    uint8_t *stylesxml = NULL, *fontxml = NULL, *themexml = NULL;
+    size_t doclen = 0, relslen = 0, numlen = 0, styleslen = 0, fontlen = 0, themelen = 0;
     int found = 0, rc = -1;
     char aerr[256] = "";
     if (dx_read_part(&arc, "word/document.xml", &docxml, &doclen, &found, aerr, sizeof(aerr)) != 0) {
@@ -1276,7 +1605,7 @@ int doc_import_docx(const char *path, char **out_markdown, size_t *out_len,
         if (err && errcap) snprintf(err, errcap, "not a Word document: missing word/document.xml");
         goto done_arc;
     }
-    int rfound = 0, nfound = 0;
+    int rfound = 0, nfound = 0, sfound = 0, ffound = 0, tfound = 0;
     if (dx_read_part(&arc, "word/_rels/document.xml.rels", &relsxml, &relslen, &rfound, aerr, sizeof(aerr)) != 0) {
         if (err && errcap) snprintf(err, errcap, "%s", aerr[0] ? aerr : "cannot read document relationships");
         goto done_arc;
@@ -1285,9 +1614,18 @@ int doc_import_docx(const char *path, char **out_markdown, size_t *out_len,
         if (err && errcap) snprintf(err, errcap, "%s", aerr[0] ? aerr : "cannot read numbering definitions");
         goto done_arc;
     }
+    if (dx_read_part(&arc, "word/styles.xml", &stylesxml, &styleslen, &sfound, aerr, sizeof(aerr)) != 0) stylesxml = NULL;
+    if (dx_read_part(&arc, "word/fontTable.xml", &fontxml, &fontlen, &ffound, aerr, sizeof(aerr)) != 0) fontxml = NULL;
+    if (dx_read_part(&arc, "word/theme/theme1.xml", &themexml, &themelen, &tfound, aerr, sizeof(aerr)) != 0) themexml = NULL;
     Dxi I;
     memset(&I, 0, sizeof(I));
-    XNode *rels = NULL, *nums = NULL, *doc = NULL;
+    I.arc = &arc;
+    if (opts) {
+        I.extract_images = opts->extract_images;
+        I.asset_dir = opts->asset_dir;
+        I.asset_prefix = opts->asset_prefix;
+    }
+    XNode *rels = NULL, *nums = NULL, *doc = NULL, *stylesdoc = NULL, *fontdoc = NULL, *themedoc = NULL;
     if (relsxml && relslen) {
         rels = xml_parse((const char *)relsxml, relslen, I.err, sizeof(I.err));
         if (!rels) { if (err && errcap) snprintf(err, errcap, "invalid DOCX relationships XML: %s", I.err[0] ? I.err : "parse error"); goto done_parse; }
@@ -1300,10 +1638,20 @@ int doc_import_docx(const char *path, char **out_markdown, size_t *out_len,
         dx_parse_numbering(&I, nums);
         if (I.err[0]) { if (err && errcap) snprintf(err, errcap, "%s", I.err); goto done_parse; }
     }
+    char oerr[256];
+    if (stylesxml && styleslen) { oerr[0] = '\0'; stylesdoc = xml_parse((const char *)stylesxml, styleslen, oerr, sizeof(oerr)); }
+    if (fontxml && fontlen) { oerr[0] = '\0'; fontdoc = xml_parse((const char *)fontxml, fontlen, oerr, sizeof(oerr)); }
+    if (themexml && themelen) { oerr[0] = '\0'; themedoc = xml_parse((const char *)themexml, themelen, oerr, sizeof(oerr)); }
     doc = xml_parse((const char *)docxml, doclen, I.err, sizeof(I.err));
     if (!doc) { if (err && errcap) snprintf(err, errcap, "invalid DOCX document XML: %s", I.err[0] ? I.err : "parse error"); goto done_parse; }
     XNode *body = x_child(doc, "body");
     if (!body) { if (err && errcap) snprintf(err, errcap, "Word document has no body"); goto done_parse; }
+    dx_scan_fonts_node(&I, doc);
+    dx_scan_fonts_node(&I, stylesdoc);
+    dx_scan_fonts_node(&I, nums);
+    dx_scan_fonts_node(&I, fontdoc);
+    dx_scan_fonts_node(&I, themedoc);
+    dx_scan_layout_node(&I, doc);
     DxOut O;
     memset(&O, 0, sizeof(O));
     if (dx_blocks(&I, &O, body) != 0 || I.err[0]) {
@@ -1329,6 +1677,16 @@ int doc_import_docx(const char *path, char **out_markdown, size_t *out_len,
         dx_out_free(&O);
         goto done_parse;
     }
+    if (out_report) {
+        char *report = NULL;
+        if (dx_build_report(&I, &report) != 0) {
+            free(result);
+            if (err && errcap) snprintf(err, errcap, "out of memory building layout report");
+            dx_out_free(&O);
+            goto done_parse;
+        }
+        *out_report = report;
+    }
     *out_markdown = result;
     *out_len = result_len;
     rc = 0;
@@ -1338,10 +1696,21 @@ done_parse:
     x_free_node(doc);
     x_free_node(rels);
     x_free_node(nums);
+    x_free_node(stylesdoc);
+    x_free_node(fontdoc);
+    x_free_node(themedoc);
     free(docxml); free(relsxml); free(numxml);
+    free(stylesxml); free(fontxml); free(themexml);
     dx_free_rels(&I);
     dx_free_nums(&I);
+    dx_free_extended(&I);
 done_arc:
     archive_close(&arc);
     return rc;
+}
+
+int doc_import_docx(const char *path, char **out_markdown, size_t *out_len,
+                    char *err, size_t errcap)
+{
+    return doc_import_docx_opts(path, NULL, out_markdown, out_len, NULL, err, errcap);
 }

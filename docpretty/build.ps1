@@ -167,6 +167,7 @@ $units = @(
     @{ Name = 'doc'; File = (Join-Path $src 'doc.c'); From = 'src' },
     @{ Name = 'docx'; File = (Join-Path $src 'docx.c'); From = 'src' },
     @{ Name = 'docx_import'; File = (Join-Path $src 'docx_import.c'); From = 'src' },
+    @{ Name = 'md_export'; File = (Join-Path $src 'md_export.c'); From = 'src' },
     @{ Name = 'app'; File = (Join-Path $src 'app.c'); From = 'src' },
     @{ Name = 'draw'; File = (Join-Path $src 'draw.c'); From = 'src' },
     @{ Name = 'archive'; File = (Join-Path $shrinkSrc 'archive.c'); From = 'shrinkpretty/src' },

@@ -858,6 +858,7 @@ static void print_help(void)
     puts("  docpretty --html FILE             write a complete HTML document to stdout");
     puts("  docpretty --docx FILE             write a .docx WordprocessingML package to stdout (binary)");
     puts("  docpretty --import-docx FILE      convert a .docx package to Markdown on stdout");
+    puts("  docpretty --export-md FILE [OUT]  export supported file to Markdown + layout report");
     puts("  docpretty --version | --help");
     puts("");
     puts("Options:");
@@ -867,6 +868,9 @@ static void print_help(void)
     puts("  --html FILE            headless: read FILE (max 2 MiB) and print exported HTML");
     puts("  --docx FILE            headless: read FILE (max 2 MiB) and print a .docx ZIP package");
     puts("  --import-docx FILE     headless: convert FILE (.docx) to Markdown and print it");
+    puts("  --export-md FILE [OUT] export .docx/raster-image/Markdown/text to a Markdown file at");
+    puts("                         OUT (default: FILE with .md suffix); embedded images are");
+    puts("                         saved as PNG beside OUT and linked; appends a layout/resources report");
     puts("  --version              print version");
     puts("  --help                 print this help");
     puts("");
@@ -887,6 +891,8 @@ static void print_help(void)
     puts("  directory; HTML export keeps image URLs relative to the export location.");
     puts("");
     puts("Exit codes: 0 success; 1 headless read/export error or missing FILE; 2 usage error.");
+    puts("  --export-md additionally: 3 unsupported format, 4 damaged/corrupt input,");
+    puts("  5 password-protected/encrypted input.");
     puts("Limits: 2 MiB document, 200 undo snapshots / 16 MiB undo history. DOCX");
     puts("export/import cover headings, emphasis, code, links, lists, quotes, rules,");
     puts("tables and text (images become alt-text placeholders); no WYSIWYG editing.");
@@ -906,6 +912,8 @@ int main(int argc, char **argv)
     const char *html_in = NULL;
     const char *docx_in = NULL;
     const char *import_docx = NULL;
+    const char *export_md_in = NULL;
+    const char *export_md_out = NULL;
     const char *input = NULL;
     const char *render_out = NULL;
     const char *theme = "light";
@@ -931,6 +939,10 @@ int main(int argc, char **argv)
         } else if (!strcmp(arg, "--import-docx")) {
             if (!val) { if (++i >= argc) { fprintf(stderr, "prettydoc: --import-docx needs a file\n"); return 2; } val = argv[i]; }
             import_docx = val;
+        } else if (!strcmp(arg, "--export-md") || !strcmp(arg, "--to-md")) {
+            if (!val) { if (++i >= argc) { fprintf(stderr, "prettydoc: --export-md needs an input file\n"); return 2; } val = argv[i]; }
+            export_md_in = val;
+            if (i + 1 < argc && argv[i + 1][0] != '-') export_md_out = argv[++i];
         } else if (!strcmp(arg, "--theme")) {
             if (!val) { if (++i >= argc) { fprintf(stderr, "prettydoc: --theme needs a value\n"); return 2; } val = argv[i]; }
             theme = val;
@@ -956,6 +968,46 @@ int main(int argc, char **argv)
         return 2;
     }
     int headless_count = (html_in != NULL) + (docx_in != NULL) + (import_docx != NULL);
+    if (export_md_in) {
+        if (headless_count || input || render_out) {
+            fprintf(stderr, "prettydoc: --export-md cannot be combined with an input file, --render, --html, --docx or --import-docx\n");
+            return 2;
+        }
+        char derived[DOC_PATH_MAX];
+        const char *outp = export_md_out;
+        if (!outp) {
+            snprintf(derived, sizeof(derived), "%s", export_md_in);
+            size_t dl = strlen(derived);
+            const char *base = pc_basename(derived);
+            char *slash = NULL;
+            for (char *p = derived; *p; p++) if (*p == '/' || *p == '\\') slash = p;
+            char *dot = strrchr(derived, '.');
+            if (pc_ci_ends_with(derived, ".md") || pc_ci_ends_with(derived, ".markdown")) {
+                char *ext = strrchr(derived, '.');
+                if (ext && (!slash || ext > slash)) { *ext = '\0'; dl = strlen(derived); }
+                if (dl + 12 < sizeof(derived)) {
+                    snprintf(derived + dl, sizeof(derived) - dl, ".export.md");
+                }
+            } else if (dot && (!slash || dot > slash)) {
+                size_t keep = (size_t)(dot - derived);
+                if (keep + 4 < sizeof(derived)) {
+                    memcpy(derived + keep, ".md", 4);
+                }
+            } else if (dl + 4 < sizeof(derived)) {
+                snprintf(derived + dl, sizeof(derived) - dl, ".md");
+            }
+            (void)base;
+            outp = derived;
+        }
+        char eerr[256] = "";
+        int erc = doc_export_markdown_file(export_md_in, outp, eerr, sizeof(eerr));
+        if (erc != 0) {
+            fprintf(stderr, "prettydoc: Markdown export failed (exit %d): %s\n", erc, eerr[0] ? eerr : "unknown error");
+            return erc;
+        }
+        printf("wrote %s\n", outp);
+        return 0;
+    }
     if (headless_count && (input || render_out || headless_count > 1)) {
         fprintf(stderr, "prettydoc: --html/--docx/--import-docx cannot be combined with each other, an input file or --render\n");
         return 2;

@@ -87,6 +87,38 @@ int doc_export_docx(const char *markdown, size_t len, const char *title_hint,
 int doc_import_docx(const char *path, char **out_markdown, size_t *out_len,
                     char *err, size_t errcap);
 
+/* Extended .docx import used by Markdown export: optionally extracts embedded
+ * images as PNG files into asset_dir (linked as <asset_prefix><N>.png) and
+ * returns a Markdown fragment describing the original page layout, styles,
+ * referenced fonts and embedded-image resources. */
+typedef struct {
+    const char *asset_dir;
+    const char *asset_prefix;   /* default "image" */
+    int extract_images;
+} DocxImportOptions;
+int doc_import_docx_opts(const char *path, const DocxImportOptions *opts,
+                         char **out_markdown, size_t *out_len,
+                         char **out_report, char *err, size_t errcap);
+
+/* Decode an image (PNG/JPEG/BMP/GIF/etc via stb_image) and write it as a
+ * normalized RGBA PNG. Returns 0 on success; reports pixel dimensions and the
+ * source channel count. */
+int doc_write_image_png(const unsigned char *data, size_t len, const char *out_path,
+                        int *width, int *height, int *channels, char *err, size_t errcap);
+/* Return codes for doc_export_markdown_file / CLI --export-md. */
+#define DOC_EXPORT_OK 0
+#define DOC_EXPORT_ERR_IO 1          /* missing/unreadable input or write failure */
+#define DOC_EXPORT_ERR_USAGE 2       /* CLI usage error (reported by app.c) */
+#define DOC_EXPORT_ERR_UNSUPPORTED 3 /* format not supported for Markdown export */
+#define DOC_EXPORT_ERR_DAMAGED 4     /* malformed/corrupt document, image or text */
+#define DOC_EXPORT_ERR_ENCRYPTED 5   /* password-protected/encrypted input */
+/* Convert a source document/image/plain-text file to Markdown at output_path,
+ * writing any extracted images as PNG files beside it and appending a brief
+ * layout and resources report. Returns DOC_EXPORT_OK or one of the clear
+ * error codes above; err receives a human-readable explanation. */
+int doc_export_markdown_file(const char *input_path, const char *output_path,
+                             char *err, size_t errcap);
+
 /* Reusable inner HTML fragment (blocks only, no wrapper/CSS), used by
  * slidepretty's presentation export. Caller frees *out. */
 int doc_markdown_to_html_fragment(const char *markdown, size_t len, char **out,

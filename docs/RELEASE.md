@@ -94,7 +94,9 @@ Get-FileHash * -Algorithm SHA256         # PowerShell (compare with SHA256SUMS)
   the public-domain/MIT `stb` headers in `shared/prettyui/third_party/`, and
   original in-repository engines reused by prettybox (searchpretty regex/glob,
   diffpretty line diff, shrinkpretty archive/DEFLATE) and docpretty's DOCX
-  export/import (mdpretty AST plus shrinkpretty ZIP/DEFLATE reader-writer). No GPL utilities,
+  export/import plus `--export-md` image/PNG extraction (mdpretty AST,
+  shrinkpretty ZIP/DEFLATE reader-writer, public-domain/MIT stb_image and
+  stb_image_write). No GPL utilities,
   zlib/libarchive/OpenSSL or third-party GUI toolkits are linked for applet
   behaviour.
 - **Safe extraction/overwrite behaviour:** archive importers skip absolute and

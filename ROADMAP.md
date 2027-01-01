@@ -1176,10 +1176,12 @@ Split Markdown document editor/preview, standalone HTML export and Word
   Inspector (path, saved/unsaved, counts, cursor, outline, Markdown
   cheatsheet, shortcut reference); Open/Save/Save As/New/Export prompts;
   atomic writes and dirty guards on close/quit/open/new; themes.
-- [x] CLI: headless `--html FILE`, `--docx FILE` and `--import-docx FILE`
-  (stdout export/import, missing/read errors exit 1); GUI `--theme`,
-  `--width`/`--height`, `--render`, optional positional FILE (Markdown or
-  imported `.docx`), `--version`, `--help` with usage conflicts and exit codes.
+- [x] CLI: headless `--html FILE`, `--docx FILE`, `--import-docx FILE` and
+  `--export-md INPUT [OUTPUT]` (alias `--to-md`; stdout export/import or file
+  export with PNG asset extraction and layout/resources report), missing/read
+  errors exit 1; GUI `--theme`, `--width`/`--height`, `--render`, optional
+  positional FILE (Markdown or imported `.docx`), `--version`, `--help` with
+  usage conflicts and exit codes.
 - [x] v2 DOCX export (`src/docx.c`, `doc_export_docx`): Markdown AST to Office
   Open XML WordprocessingML package via shrinkpretty's reusable
   `archive_zip_pack`: `[Content_Types].xml`, root/document rels, `document.xml`,
@@ -1224,6 +1226,47 @@ Split Markdown document editor/preview, standalone HTML export and Word
   overwritten; Ctrl+S prompts a Markdown path); headless `--import-docx FILE`
   writes Markdown to stdout with missing-value/conflict exit 2, corrupt/missing
   part/XML errors exit 1 with part-specific messages, and updated `--help`.
+- [x] v2 Markdown export (`src/md_export.c`, `--export-md INPUT [OUT]` /
+  `--to-md`): converts supported files into a Markdown file and appends a
+  brief original-layout/resources report:
+  - DOCX path reuses the XML importer with extended options: resolves
+    `word/media/*` via document relationships, decodes embedded images with
+    stb_image (PNG/JPEG/GIF/BMP/etc) and atomically writes normalized RGBA PNG
+    assets beside the output as `<output-stem>-imageN.png` (deduplicated on
+    relationship id, linked in original order with alt text from `docPr`);
+    unsupported image data stays an alt-text placeholder with a skip note.
+    Report includes source format; section count, page size twips with
+    Letter/A4 note, margins top/right/bottom/left, header/footer/gutter,
+    header/footer reference counts; heading counts H1–H6, paragraphs, list/
+    task items, table count and dimensions, code blocks, blockquotes, rules,
+    hyperlinks; paragraph/character styles used; fonts declared/referenced in
+    document/styles/numbering/fontTable/theme XML; and each embedded image's
+    file name, pixel dimensions, source media path and decoded channel count.
+  - Raster image input (stb_image-decodable, extension or magic sniffed):
+    re-encodes to RGBA PNG `<stem>-image1.png` beside the Markdown and creates
+    title/alt heading + image link + report (original format/bytes, W×H px,
+    source channels, exported PNG resource, no fonts).
+  - Markdown/plain-text input (`.md`/`.markdown`/`.txt` or any NUL-free
+    text-like file): original text preserved as Markdown, appended report gives
+    source bytes/lines, word count, heading/list/table/code-block/blockquote/
+    rule counts, linked-image/hyperlink counts, and notes that fonts/styles are
+    not embedded; plain text reports lines with no embedded resources.
+  - Output naming: `.docx`/`.txt`/image extension replaced with `.md`;
+    `.md`/`.markdown` exports to `<stem>.export.md` (never overwrite source);
+    explicit OUT supported, output/asset directory created. Atomic writes,
+    stdout `wrote OUTPUT`. Distinct clear failure exit codes with specific
+    stderr messages and no output written: **exit 1** I/O (missing input,
+    write failure); **exit 2** usage/conflicts/extra positional/missing value;
+    **exit 3** unsupported format (PDF/HTML/RTF/ODT/ODS/ODP/legacy Office/
+    PPTX/XLSX/archives/unsupported image variants WebP/TIFF/SVG/EMF/WMF/ICO/
+    AVIF/HEIC/JXL/unrecognized binary), naming the file/format and listing
+    supported formats; **exit 4** damaged/corrupt input (bad/missing-part/
+    malformed-XML DOCX, undecodable supported raster image, Markdown/text with
+    binary/NUL data), with DOCX/image/text-specific explanations; **exit 5**
+    password-protected/encrypted input (encrypted DOCX ZIP entries, PDF with
+    `/Encrypt`, legacy/encrypted OLE compound Office files), advising to
+    decrypt first. `--help` documents these codes. Existing `--import-docx`
+    pure-stdout output stays unchanged (placeholders, no report).
 - [x] Tests and builds: 78-check engine suite passing under gcc `-Wall -Wextra`
   and ASan/UBSan + LeakSanitizer; 78-check native AndoC engine harness; 11-check
   synthetic-WSLg GUI flow (selection + real clipboard copy, type/undo/redo +
@@ -1254,15 +1297,38 @@ Split Markdown document editor/preview, standalone HTML export and Word
   suite (byte-identical to ELF for sample and python-docx fixture, feature/
   error/conflict/usage/help checks), native GUI `--render` of imported DOCX
   producing a 194,594-byte preview PNG; existing export suites 58 Linux + 18
-  native and native CLI/render suite 20/20 still pass. Native `docpretty.exe`
-  1,632,768 bytes (~1.63 MB), Linux ELF 815,624 bytes (~816 KB), now 15
-  sources (adds docx_import.c; shrinkpretty archive.c/deflate.c already linked
-  for ZIP/DEFLATE read/write).
+  native and native CLI/render suite 20/20 still pass. Round 38 Markdown export
+  adds: 51-check Linux ELF suite (DOCX with embedded PNG+JPEG+reused image
+  extracting deduplicated RGBA PNGs, links/report page/sections/margins/styles/
+  fonts/content counts/table dims/image sources+channels; no-image DOCX;
+  standalone PNG/JPEG to Markdown+PNG+report; Markdown passthrough/stats/
+  links/images/fonts; plain text; default `.export.md` naming for `.md`,
+  `.md` replacement for `.txt`/`.docx`; `--to-md=` alias; nested output dirs;
+  full error-code matrix: missing input exit 1; unsupported binary/PDF/PPTX/
+  WebP exit 3; damaged DOCX missing-body-part/corrupt ZIP, damaged PNG,
+  binary-in-text exit 4; encrypted DOCX, encrypted PDF and OLE compound input
+  exit 5; specific messages and no output written; missing-value/extra-
+  positional/conflicts exit 2; help; `--import-docx` regression), 4-run gcc
+  ASan/UBSan export/image check clean and byte-identical report, 23-check
+  native Windows suite (copied executable: DOCX/JPEG export, PNG dimensions,
+  links/report, Markdown+PNG assets byte-identical to ELF, `.export.md`
+  default, plain text, exit 1 missing input, exit 3 unsupported binary/PDF,
+  exit 4 damaged DOCX/PNG, exit 5 encrypted DOCX/PDF, no failed outputs,
+  missing-value/extra-positional/help). Re-ran existing 58-check Linux DOCX
+  export, 48-check Linux import, 18-check native export, 24-check native
+  import, 78-check engine and 20-check native CLI suites — all pass. Native
+  `docpretty.exe` 1,668,096 bytes (~1.67 MB), Linux ELF 860,320 bytes (~860 KB),
+  now 16 sources (adds md_export.c with mdpretty/gcc stb_image decode + shared
+  stb_image_write PNG encoder and shrinkpretty ZIP/DEFLATE reuse).
 - [ ] v2 backlog: WYSIWYG rich-text formatting and direct block editing,
   print/PDF, find/replace, spell-check, footnotes/comments editing, soft-wrap
   source, multiple tabs, embedded images in HTML/DOCX export and image
-  extraction on DOCX import, DOCX macro/VBA or encrypted package support, table
-  cell editing UI.
+  extraction during interactive import, DOCX macro/VBA or encrypted package
+  support, table cell editing UI; Markdown export further converters (ODT,
+  HTML, PPTX/XLSX, PDF-text/OCR) and embedded-font binary extraction remain
+  backlog (current `--export-md` covers DOCX, raster images, Markdown/plain
+  text with clear exit 3/4/5 errors for unsupported, damaged and encrypted
+  inputs, and reports referenced fonts/embedded images).
 
 ### slidepretty (shipped v1)
 
