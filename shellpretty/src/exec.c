@@ -1528,28 +1528,53 @@ static char *sp_printf_q(const char *s)
 }
 static int sp_do_read(Cmd *node, char **v, int n)
 {
-    int raw = 0, i = 1, delim = '\n', nchars = -1;
+    int raw = 0, i = 1, delim = '\n', nchars = -1, exact_n = 0, rfd = 0;
+    const char *prompt = NULL;
     while (i < n && v[i][0] == '-' && v[i][1]) {
         if (!strcmp(v[i], "--")) { i++; break; }
         if (!strcmp(v[i], "-r")) { raw = 1; i++; continue; }
+        if (!strcmp(v[i], "-s") || !strcmp(v[i], "-e")) { i++; continue; }
+        if (!strcmp(v[i], "-p")) { if (i + 1 >= n) { sp_err(node->line, "read: -p: option requires an argument"); return 2; } prompt = v[i + 1]; i += 2; continue; }
+        if (!strcmp(v[i], "-u")) { if (i + 1 >= n) { sp_err(node->line, "read: -u: option requires an argument"); return 2; } rfd = atoi(v[i + 1]); i += 2; continue; }
         if (!strcmp(v[i], "-d")) { if (i + 1 >= n) { sp_err(node->line, "read: -d: option requires an argument"); return 2; } i++; delim = v[i][0] ? (unsigned char)v[i][0] : '\0'; i++; continue; }
-        if (!strcmp(v[i], "-n")) { if (i + 1 >= n) { sp_err(node->line, "read: -n: option requires an argument"); return 2; } i++; nchars = atoi(v[i]); if (nchars < 0) nchars = 0; i++; continue; }
+        if (!strcmp(v[i], "-n")) { if (i + 1 >= n) { sp_err(node->line, "read: -n: option requires an argument"); return 2; } i++; nchars = atoi(v[i]); if (nchars < 0) nchars = 0; exact_n = 0; i++; continue; }
+        if (!strcmp(v[i], "-N")) { if (i + 1 >= n) { sp_err(node->line, "read: -N: option requires an argument"); return 2; } i++; nchars = atoi(v[i]); if (nchars < 0) nchars = 0; exact_n = 1; i++; continue; }
         if (!strcmp(v[i], "-")) break;
         sp_err(node->line, "read: unsupported option %s", v[i]); return 2;
     }
+    if (rfd < 0 || fcntl(rfd, F_GETFD) < 0) { sp_err(node->line, "read: %d: invalid file descriptor: %s", rfd, strerror(errno)); return 1; }
+    if (prompt && isatty(rfd)) { fputs(prompt, stderr); fflush(stderr); }
     PcBuf line; memset(&line, 0, sizeof(line)); pc_buf_init(&line); char ch = 0; int gotany = 0; int more = 0; int nread = 0; int complete = 0;
     do {
         more = 0; int saw_nl = 0; int saw_delim = 0;
-        for (;;) { if (nchars >= 0 && nread >= nchars) break; ssize_t rr = read(0, &ch, 1); if (rr != 1) break; gotany = 1; if (ch == delim) { if (delim == '\n') saw_nl = 1; saw_delim = 1; break; } pc_buf_appendc(&line, ch); nread++; }
+        for (;;) {
+            if (nchars >= 0 && nread >= nchars) break;
+            ssize_t rr = read(rfd, &ch, 1); if (rr != 1) break; gotany = 1;
+            if (!raw && exact_n && ch == '\\') {
+                char ch2 = 0; ssize_t r2 = read(rfd, &ch2, 1);
+                if (r2 == 1) { pc_buf_appendc(&line, ch2); nread++; continue; }
+                pc_buf_appendc(&line, ch); nread++; break;
+            }
+            if (ch == delim && !exact_n) { if (delim == '\n') saw_nl = 1; saw_delim = 1; break; }
+            pc_buf_appendc(&line, ch); nread++;
+        }
         complete = saw_delim || (nchars >= 0 && nread >= nchars);
-        if (delim == '\n' && line.len && line.s[line.len - 1] == '\r') line.len--;
-        if (!raw && saw_nl && line.len && line.s[line.len - 1] == '\\') { line.len--; more = 1; }
+        if (!exact_n && delim == '\n' && line.len && line.s[line.len - 1] == '\r') line.len--;
+        if (!raw && !exact_n && saw_nl && line.len && line.s[line.len - 1] == '\\') { line.len--; more = 1; }
     } while (more);
     if (!gotany) { pc_buf_free(&line); return 1; }
     int read_rc = complete ? 0 : 1;
     if (line.s) line.s[line.len] = 0;
     const char *lp = line.s ? line.s : "";
     int nvars = n - i;
+    if (exact_n) {
+        PcBuf f; memset(&f, 0, sizeof(f)); pc_buf_init(&f);
+        for (const char *q = lp; *q; q++) { if (!raw && *q == '\\' && q[1]) q++; pc_buf_appendc(&f, *q); }
+        const char *val = f.s ? f.s : "";
+        if (nvars <= 0) var_set("REPLY", val, 0);
+        else { var_set(v[i], val, 0); for (int k = 1; k < nvars; k++) var_set(v[i + k], "", 0); }
+        pc_buf_free(&f); pc_buf_free(&line); return read_rc;
+    }
     if (nvars <= 0) {
         PcBuf f; memset(&f, 0, sizeof(f)); pc_buf_init(&f);
         for (const char *q = lp; *q; q++) { if (!raw && *q == '\\' && q[1]) q++; pc_buf_appendc(&f, *q); }
