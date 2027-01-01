@@ -680,14 +680,31 @@ static int sp_isdigit_num(const char *s) { if (!s || !*s) return 0; if (*s == '-
 static int test_expr(char **a, int n);
 static int do_cd(char **v, int n)
 {
-    const char *d = n > 1 ? v[1] : var_get("HOME");
-    if (!d) d = "/";
+    int i = 1;
+    while (i < n && v[i][0] == '-' && v[i][1]) {
+        if (!strcmp(v[i], "--")) { i++; break; }
+        if (!strcmp(v[i], "-P") || !strcmp(v[i], "-L") || !strcmp(v[i], "-e") || !strcmp(v[i], "-@")) { i++; continue; }
+        if (!strcmp(v[i], "-")) break;
+        sp_err(0, "cd: invalid option: %s", v[i]); return 2;
+    }
+    int print_new = 0;
+    const char *d = NULL;
+    if (i >= n) {
+        d = var_get("HOME");
+        if (!d || !*d) { sp_err(0, "cd: HOME not set"); return 1; }
+    } else if (!strcmp(v[i], "-")) {
+        if (i + 1 < n) { sp_err(0, "cd: too many arguments"); return 1; }
+        d = var_get("OLDPWD");
+        if (!d || !*d) { sp_err(0, "cd: OLDPWD not set"); return 1; }
+        print_new = 1;
+    } else {
+        if (i + 1 < n) { sp_err(0, "cd: too many arguments"); return 1; }
+        d = v[i];
+    }
     char *old = var_get("PWD") ? dupstr(var_get("PWD")) : NULL;
-    if (n > 1 && !strcmp(v[1], "-")) { char *op = var_get("OLDPWD"); d = op ? op : old; }
-    char abs[1200];
-    if (getcwd(abs, sizeof(abs))) {} else abs[0] = 0;
     if (chdir(d) != 0) { sp_err(0, "cd: %s: %s", d, strerror(errno)); free(old); return 1; }
-    char nb[1200]; if (getcwd(nb, sizeof(nb))) { if (old) var_set("OLDPWD", old, 0); var_set("PWD", nb, 0); }
+    char nb[1200]; int got = getcwd(nb, sizeof(nb)) != NULL;
+    if (got) { if (old) var_set("OLDPWD", old, 0); var_set("PWD", nb, 0); if (print_new) printf("%s\n", nb); }
     free(old); return 0;
 }
 static int test_is_unary2(const char *op)
@@ -1801,6 +1818,7 @@ int main(int argc, char **argv)
         size_t l = (size_t)(eq - *e); if (l >= 256) continue; char nm[256]; memcpy(nm, *e, l); nm[l] = 0;
         var_set(nm, eq + 1, 1);
     }
+    { char pcwd[1200]; if (getcwd(pcwd, sizeof(pcwd))) var_set("PWD", pcwd, 1); }
     if (argc < 2) { help(); return 2; }
     if (!strcmp(argv[1], "--help") || !strcmp(argv[1], "-h")) { help(); return 0; }
     if (!strcmp(argv[1], "--version")) { printf("shellpretty 1.0\n"); return 0; }
