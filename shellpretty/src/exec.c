@@ -2711,18 +2711,22 @@ static int builtin(char **v, int n, Cmd *node)
         return 0;
     }
     if (!strcmp(c, "type")) {
-        int tflag = 0, pflag = 0, aflag = 0, pforce = 0, i = 1;
+        int tflag = 0, pflag = 0, aflag = 0, pforce = 0, fflag = 0, i = 1;
         while (i < n && v[i][0] == '-' && v[i][1]) {
             if (!strcmp(v[i], "--")) { i++; break; }
-            if (!strcmp(v[i], "-t")) { tflag = 1; i++; continue; }
-            if (!strcmp(v[i], "-p")) { pflag = 1; i++; continue; }
-            if (!strcmp(v[i], "-a")) { aflag = 1; i++; continue; }
-            if (!strcmp(v[i], "-P")) { pflag = 1; pforce = 1; i++; continue; }
-            break;
+            for (const char *q = v[i] + 1; *q; q++) {
+                if (*q == 't') tflag = 1;
+                else if (*q == 'p') pflag = 1;
+                else if (*q == 'a') aflag = 1;
+                else if (*q == 'P') { pflag = 1; pforce = 1; }
+                else if (*q == 'f') fflag = 1;
+                else { sp_err(node->line, "type: -%c: invalid option", *q); return 2; }
+            }
+            i++;
         }
         for (; i < n; i++) {
             char b[1200]; int found = 0;
-            if (!pforce && sp_find_func(v[i])) {
+            if (!pforce && !fflag && sp_find_func(v[i])) {
                 found = 1;
                 if (tflag) printf("function\n");
                 else if (!pflag) printf("%s is a function\n", v[i]);
