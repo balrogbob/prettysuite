@@ -673,13 +673,15 @@ done:
 
 typedef enum {
     FN_AND, FN_OR, FN_NOT, FN_TRUE, FN_NAME, FN_INAME, FN_PATH, FN_TYPE,
-    FN_SIZE, FN_MTIME, FN_PRINT, FN_PRINT0
+    FN_SIZE, FN_MTIME, FN_PRINT, FN_PRINT0, FN_DELETE, FN_EXEC
 } FindKind;
 
 typedef struct {
     FindKind kind;
     int left, right;
     char *arg;
+    char **exec_argv;
+    int exec_argc;
     char type;
     long long value;
     int sign;
@@ -690,6 +692,7 @@ typedef struct {
     FindNode *nodes;
     int n, cap;
     int has_action;
+    int has_delete;
     int maxdepth; /* -1 unlimited */
     int mindepth;
     int parse_error;
@@ -728,10 +731,24 @@ static int find_operand_start(const char *a)
     if (!strcmp(a, "-print") || !strcmp(a, "-print0") || !strcmp(a, "-name") ||
         !strcmp(a, "-iname") || !strcmp(a, "-path") || !strcmp(a, "-type") ||
         !strcmp(a, "-size") || !strcmp(a, "-mtime") || !strcmp(a, "-maxdepth") ||
-        !strcmp(a, "-mindepth") || !strcmp(a, "!") || !strcmp(a, "-not") ||
-        !strcmp(a, "(") || !strcmp(a, "\\("))
+        !strcmp(a, "-mindepth") || !strcmp(a, "-delete") || !strcmp(a, "-exec") ||
+        !strcmp(a, "!") || !strcmp(a, "-not") || !strcmp(a, "(") || !strcmp(a, "\\("))
         return 1;
     return 0;
+}
+
+static void find_free_state(FindState *st)
+{
+    for (int k = 0; k < st->n; k++) {
+        free(st->nodes[k].arg);
+        if (st->nodes[k].exec_argv) {
+            for (int j = 0; j < st->nodes[k].exec_argc; j++) free(st->nodes[k].exec_argv[j]);
+            free(st->nodes[k].exec_argv);
+        }
+    }
+    free(st->nodes);
+    st->nodes = NULL;
+    st->n = st->cap = 0;
 }
 
 static int find_parse_primary(FindParser *p)
@@ -844,6 +861,44 @@ static int find_parse_primary(FindParser *p)
         p->st->has_action = 1;
         return idx;
     }
+    if (!strcmp(a, "-delete")) {
+        p->pos++;
+        int idx = find_new_node(p->st, FN_DELETE);
+        if (idx < 0) return -1;
+        p->st->has_action = 1;
+        p->st->has_delete = 1;
+        return idx;
+    }
+    if (!strcmp(a, "-exec")) {
+        p->pos++;
+        int start = p->pos;
+        while (p->pos < p->argc && strcmp(p->argv[p->pos], ";") && strcmp(p->argv[p->pos], "+")) p->pos++;
+        if (p->pos >= p->argc) {
+            p->st->err = "missing ';' after -exec command";
+            p->st->parse_error = 1;
+            return -1;
+        }
+        if (!strcmp(p->argv[p->pos], "+")) {
+            p->st->err = "-exec ... + is not supported (use ';')";
+            p->st->parse_error = 1;
+            return -1;
+        }
+        if (p->pos == start) {
+            p->st->err = "missing command after -exec";
+            p->st->parse_error = 1;
+            return -1;
+        }
+        int idx = find_new_node(p->st, FN_EXEC);
+        if (idx < 0) return -1;
+        FindNode *n = &p->st->nodes[idx];
+        n->exec_argc = p->pos - start;
+        n->exec_argv = (char **)calloc((size_t)n->exec_argc + 1, sizeof(char *));
+        if (!n->exec_argv) { p->st->err = "out of memory"; p->st->parse_error = 1; return -1; }
+        for (int j = 0; j < n->exec_argc; j++) n->exec_argv[j] = pb_xstrdup(p->argv[start + j]);
+        p->pos++; /* consume ';' */
+        p->st->has_action = 1;
+        return idx;
+    }
     p->st->err = "unsupported expression";
     p->st->parse_error = 1;
     return -1;
@@ -906,6 +961,23 @@ static int find_parse_or(FindParser *p)
     return left;
 }
 
+static char *find_replace_braces(const char *arg, const char *path)
+{
+    PcBuf b;
+    pc_buf_init(&b);
+    const char *p = arg;
+    while (*p) {
+        const char *hit = strstr(p, "{}");
+        if (!hit) { pc_buf_append(&b, p, strlen(p)); break; }
+        pc_buf_append(&b, p, (size_t)(hit - p));
+        pc_buf_append(&b, path, strlen(path));
+        p = hit + 2;
+    }
+    size_t n = 0;
+    char *out = pc_buf_take(&b, &n);
+    return out ? out : pb_xstrdup("");
+}
+
 static int find_eval(FindState *st, int ni, const char *path, const struct stat *sb, time_t now,
                      int depth)
 {
@@ -956,6 +1028,43 @@ static int find_eval(FindState *st, int ni, const char *path, const struct stat 
     case FN_PRINT0:
         fputs(path, stdout); fputc('\0', stdout);
         return 1;
+    case FN_DELETE: {
+        int rc = S_ISDIR(sb->st_mode) ? rmdir(path) : unlink(path);
+        if (rc != 0) {
+            pb_err("%s: %s", path, strerror(errno));
+            st->had_error = 1;
+            return 0;
+        }
+        return 1;
+    }
+    case FN_EXEC: {
+        char **av = (char **)calloc((size_t)n->exec_argc + 1, sizeof(char *));
+        if (!av) { pb_err("out of memory"); st->had_error = 1; return 0; }
+        for (int j = 0; j < n->exec_argc; j++) av[j] = find_replace_braces(n->exec_argv[j], path);
+        pid_t pid = 0;
+        int rc = posix_spawnp(&pid, av[0], NULL, NULL, av, environ);
+        int status = 0;
+        int wait_rc = 0;
+        if (rc == 0) {
+            while (waitpid(pid, &status, 0) < 0) {
+                if (errno != EINTR) { wait_rc = errno; break; }
+            }
+        }
+        for (int j = 0; j < n->exec_argc; j++) free(av[j]);
+        free(av);
+        if (rc != 0) {
+            pb_err("%s: %s", n->exec_argv[0], strerror(rc));
+            st->had_error = 1;
+            return 0;
+        }
+        if (wait_rc != 0) {
+            pb_err("%s: %s", n->exec_argv[0], strerror(wait_rc));
+            st->had_error = 1;
+            return 0;
+        }
+        if (WIFEXITED(status)) return WEXITSTATUS(status) == 0;
+        return 0;
+    }
     }
     return 0;
 }
@@ -963,6 +1072,17 @@ static int find_eval(FindState *st, int ni, const char *path, const struct stat 
 static int find_cmp_names(const void *a, const void *b)
 {
     return strcmp(*(const char *const *)a, *(const char *const *)b);
+}
+
+static void find_eval_node(FindState *st, int root, const char *path, const struct stat *sb, int depth)
+{
+    if (depth < st->mindepth) return;
+    int matched = 0;
+    if (root < 0 || find_eval(st, root, path, sb, time(NULL), depth)) matched = 1;
+    if (matched && !st->has_action) {
+        fputs(path, stdout);
+        fputc('\n', stdout);
+    }
 }
 
 static void find_walk(FindState *st, int root, const char *path, int depth)
@@ -973,13 +1093,10 @@ static void find_walk(FindState *st, int root, const char *path, int depth)
         st->had_error = 1;
         return;
     }
-    int eval_ok = depth >= st->mindepth;
-    int matched = 0;
-    if (eval_ok && (root < 0 || find_eval(st, root, path, &sb, time(NULL), depth))) matched = 1;
-    if (eval_ok && matched && !st->has_action) {
-        fputs(path, stdout);
-        fputc('\n', stdout);
-    }
+    /* -delete implies depth-first traversal so directories can be removed
+     * after their (possibly deleted) contents. */
+    int defer = st->has_delete && S_ISDIR(sb.st_mode);
+    if (!defer) find_eval_node(st, root, path, &sb, depth);
     if (S_ISDIR(sb.st_mode) && (st->maxdepth < 0 || depth < st->maxdepth)) {
         DIR *d = opendir(path);
         if (!d) {
@@ -1014,6 +1131,7 @@ static void find_walk(FindState *st, int root, const char *path, int depth)
         for (int i = 0; i < nn; i++) free(names[i]);
         free(names);
     }
+    if (defer) find_eval_node(st, root, path, &sb, depth);
 }
 
 static void find_usage(void)
@@ -1023,8 +1141,10 @@ static void find_usage(void)
            "Predicates: -name GLOB, -iname GLOB, -path GLOB, -type f|d|l,\n"
            "  -size [+-]N[cwbkMG], -mtime [+-]N, -maxdepth N, -mindepth N\n"
            "Operators: ! / -not, -a / -and (implicit), -o / -or, parentheses.\n"
-           "Actions: -print (default), -print0.\n"
-           "Symlinks are not followed. Subset: no -exec/-execdir/-delete/-printf/\n"
+           "Actions: -print (default), -print0, -delete, -exec COMMAND ARGS... ';'.\n"
+           "  In -exec arguments every {} is replaced by the matched path; a\n"
+           "  nonzero/signal command status or spawn failure makes find exit 1.\n"
+           "Symlinks are not followed. Subset: no -exec ... +, -execdir/-ok/-printf/\n"
            "  -newer/-user/-perm/-empty/-depth; paths are listed before the expression.\n");
 }
 
@@ -1056,21 +1176,19 @@ int pb_find(int argc, char **argv, const char *name)
         root = find_parse_or(&p);
         if (root < 0 || st.parse_error) {
             pb_err("%s", st.err ? st.err : "invalid expression");
-            for (int k = 0; k < st.n; k++) free(st.nodes[k].arg);
-            free(st.nodes);
+            find_free_state(&st);
             return 1;
         }
         if (p.pos < argc) {
             pb_err("unexpected '%s' in expression", argv[p.pos]);
-            for (int k = 0; k < st.n; k++) free(st.nodes[k].arg);
-            free(st.nodes);
+            find_free_state(&st);
             return 1;
         }
     }
     for (int k = 0; k < st.npaths; k++) find_walk(&st, root, st.paths[k], 0);
-    for (int k = 0; k < st.n; k++) free(st.nodes[k].arg);
-    free(st.nodes);
-    return st.had_error ? 1 : 0;
+    int find_rc = st.had_error ? 1 : 0;
+    find_free_state(&st);
+    return find_rc;
 }
 
 /* ================================================================== */
@@ -1178,7 +1296,86 @@ static int xargs_split_lines(const char *data, size_t len, StrVec *items)
     return 0;
 }
 
-static int xargs_spawn(char *const argv[], int trace)
+static int xargs_split_line_groups(const char *data, size_t len, int max_lines, StrVec *items,
+                                   int **group_ends_out, int *ngroups_out)
+{
+    int *ends = NULL;
+    int nends = 0, cap = 0;
+    size_t pos = 0;
+    *group_ends_out = NULL;
+    *ngroups_out = 0;
+    while (pos < len) {
+        size_t gstart = pos;
+        int nonblank = 0;
+        while (pos < len && nonblank < max_lines) {
+            size_t ls = pos;
+            while (pos < len && data[pos] != '\n') pos++;
+            size_t le = pos;
+            if (pos < len) pos++;
+            if (le > ls && data[le - 1] == '\r') le--;
+            int blank = 1;
+            for (size_t k = ls; k < le; k++) {
+                if (!isspace((unsigned char)data[k])) { blank = 0; break; }
+            }
+            if (blank) continue;
+            nonblank++;
+        }
+        size_t glen = pos - gstart;
+        StrVec tmp;
+        memset(&tmp, 0, sizeof(tmp));
+        if (xargs_split_ws(data + gstart, glen, &tmp) != 0) {
+            free(ends);
+            return -1;
+        }
+        if (tmp.n > 0) {
+            for (int i = 0; i < tmp.n; i++) sv_push(items, tmp.v[i]);
+            if (nends == cap) {
+                int nc = cap ? cap * 2 : 8;
+                int *ne = (int *)realloc(ends, sizeof(int) * (size_t)nc);
+                if (!ne) { free(tmp.v); free(ends); pb_err("out of memory"); return -1; }
+                ends = ne;
+                cap = nc;
+            }
+            ends[nends++] = items->n;
+        }
+        free(tmp.v);
+        if (pos <= gstart) break;
+    }
+    *group_ends_out = ends;
+    *ngroups_out = nends;
+    return 0;
+}
+
+static int xargs_split_delim(const char *data, size_t len, char delim, StrVec *items)
+{
+    size_t pos = 0;
+    while (pos < len) {
+        size_t start = pos;
+        while (pos < len && data[pos] != delim) pos++;
+        size_t n = pos - start;
+        char *item = (char *)malloc(n + 1);
+        if (!item) { pb_err("out of memory"); return -1; }
+        if (n) memcpy(item, data + start, n);
+        item[n] = '\0';
+        sv_push(items, item);
+        if (pos < len) pos++;
+    }
+    return 0;
+}
+
+static int xargs_parse_delim(const char *v, char *out)
+{
+    if (!v || !v[0]) return -1;
+    if (!strcmp(v, "\\n")) { *out = '\n'; return 0; }
+    if (!strcmp(v, "\\t")) { *out = '\t'; return 0; }
+    if (!strcmp(v, "\\r")) { *out = '\r'; return 0; }
+    if (!strcmp(v, "\\0")) { *out = '\0'; return 0; }
+    if (!strcmp(v, "\\\\")) { *out = '\\'; return 0; }
+    if (v[1] == '\0') { *out = v[0]; return 0; }
+    return -1;
+}
+
+static int xargs_launch(char *const argv[], int trace, pid_t *pid_out)
 {
     if (trace) {
         for (int i = 0; argv[i]; i++) {
@@ -1193,6 +1390,12 @@ static int xargs_spawn(char *const argv[], int trace)
         pb_err("%s: %s", argv[0], strerror(rc));
         return rc == ENOENT ? 127 : 126;
     }
+    *pid_out = pid;
+    return 0;
+}
+
+static int xargs_wait_pid(pid_t pid)
+{
     int status = 0;
     while (waitpid(pid, &status, 0) < 0) {
         if (errno != EINTR) { pb_err("waitpid: %s", strerror(errno)); return 126; }
@@ -1205,6 +1408,23 @@ static int xargs_spawn(char *const argv[], int trace)
     }
     if (WIFSIGNALED(status)) return 125;
     return 123;
+}
+
+static int xargs_merge_status(int final, int rc)
+{
+    if (rc == 0) return final;
+    if (rc == 126 || rc == 127) return rc;
+    if (rc == 125) return 125;
+    if (final == 0) return rc;
+    return final;
+}
+
+static int xargs_spawn(char *const argv[], int trace)
+{
+    pid_t pid = 0;
+    int rc = xargs_launch(argv, trace, &pid);
+    if (rc != 0) return rc;
+    return xargs_wait_pid(pid);
 }
 
 static char *xargs_replace_all(const char *arg, const char *rep, const char *item)
@@ -1232,20 +1452,24 @@ static void xargs_usage(void)
            "Usage: xargs [OPTION...] [COMMAND [ARG...]]\n"
            "  -0, --null              input items are NUL-separated\n"
            "  -n N                    pass at most N items per invocation\n"
+           "  -L N                    use at most N nonblank input lines per invocation\n"
+           "  -d DELIM                input items are separated by DELIM (single char or \\n/\\t/\\r/\\0/\\\\)\n"
            "  -I REPL                 replace REPL in arguments, one input line per run\n"
+           "  -P N                    run up to N commands in parallel (1-256)\n"
            "  -r, --no-run-if-empty   do not run COMMAND without input\n"
            "  -t, --verbose           print commands before running them\n"
            "Default COMMAND is echo; items are split on whitespace with quotes and\n"
-           "backslash escapes (or read as lines with -I). Exit 123 if a command exits\n"
-           "1-125, 124 for 255, 125 for a signal, 126/127 for spawn failure.\n"
-           "Subset: no -L/-d/-P/-a/-E/-s/-x or -p confirmation.\n");
+           "backslash escapes (or read as lines with -I/-L, raw delimiters with -d).\n"
+           "Exit 123 if a command exits 1-125, 124 for 255, 125 for a signal, 126/127\n"
+           "for spawn failure. Subset: no -a/-E/-s/-x or -p confirmation.\n");
 }
 
 int pb_xargs(int argc, char **argv, const char *name)
 {
     (void)name;
     int null_input = 0, no_run_empty = 0, trace = 0;
-    int batch_n = 0;
+    int batch_n = 0, line_mode = 0, delim_set = 0, max_procs = 1;
+    char delim = '\0';
     char *replace = NULL;
     int i = 1;
     for (; i < argc; i++) {
@@ -1255,14 +1479,26 @@ int pb_xargs(int argc, char **argv, const char *name)
         if (!strcmp(a, "-0") || !strcmp(a, "--null")) { null_input = 1; continue; }
         if (!strcmp(a, "-r") || !strcmp(a, "--no-run-if-empty")) { no_run_empty = 1; continue; }
         if (!strcmp(a, "-t") || !strcmp(a, "--verbose")) { trace = 1; continue; }
-        if (!strcmp(a, "-n") || !strcmp(a, "-I")) {
+        if (!strcmp(a, "-n") || !strcmp(a, "-I") || !strcmp(a, "-L") || !strcmp(a, "-d") || !strcmp(a, "-P")) {
             const char *opt = a;
-            if (i + 1 >= argc) { pb_err("%s needs an argument", opt); return 2; }
+            if (i + 1 >= argc) { pb_err("%s needs an argument", opt); free(replace); return 2; }
             const char *v = argv[++i];
             if (!strcmp(opt, "-n")) {
                 long long n = 0;
-                if (pb_parse_ll(v, &n) != 0 || n < 1) { pb_err("invalid -n value"); return 2; }
+                if (pb_parse_ll(v, &n) != 0 || n < 1) { pb_err("invalid -n value"); free(replace); return 2; }
                 batch_n = (int)n;
+            } else if (!strcmp(opt, "-L")) {
+                long long n = 0;
+                if (pb_parse_ll(v, &n) != 0 || n < 1) { pb_err("invalid -L value"); free(replace); return 2; }
+                line_mode = 1;
+                batch_n = (int)n;
+            } else if (!strcmp(opt, "-d")) {
+                if (xargs_parse_delim(v, &delim) != 0) { pb_err("invalid -d delimiter (use one char or \\n/\\t/\\r/\\0/\\\\)"); free(replace); return 2; }
+                delim_set = 1;
+            } else if (!strcmp(opt, "-P")) {
+                long long n = 0;
+                if (pb_parse_ll(v, &n) != 0 || n < 1 || n > 256) { pb_err("invalid -P value (1-256)"); free(replace); return 2; }
+                max_procs = (int)n;
             } else {
                 free(replace); replace = pb_xstrdup(v);
             }
@@ -1272,6 +1508,24 @@ int pb_xargs(int argc, char **argv, const char *name)
             long long n = 0;
             if (pb_parse_ll(a + 2, &n) != 0 || n < 1) { pb_err("invalid -n value"); return 2; }
             batch_n = (int)n;
+            continue;
+        }
+        if (!strncmp(a, "-L", 2) && a[2]) {
+            long long n = 0;
+            if (pb_parse_ll(a + 2, &n) != 0 || n < 1) { pb_err("invalid -L value"); return 2; }
+            line_mode = 1;
+            batch_n = (int)n;
+            continue;
+        }
+        if (!strncmp(a, "-d", 2) && a[2]) {
+            if (xargs_parse_delim(a + 2, &delim) != 0) { pb_err("invalid -d delimiter"); free(replace); return 2; }
+            delim_set = 1;
+            continue;
+        }
+        if (!strncmp(a, "-P", 2) && a[2]) {
+            long long n = 0;
+            if (pb_parse_ll(a + 2, &n) != 0 || n < 1 || n > 256) { pb_err("invalid -P value (1-256)"); free(replace); return 2; }
+            max_procs = (int)n;
             continue;
         }
         if (!strncmp(a, "-I", 2) && a[2]) {
@@ -1286,7 +1540,12 @@ int pb_xargs(int argc, char **argv, const char *name)
         break;
     }
     if (replace && batch_n) {
-        pb_err("-n and -I cannot be combined in this version");
+        pb_err("-n/-L cannot be combined with -I in this version");
+        free(replace);
+        return 2;
+    }
+    if (null_input && delim_set) {
+        pb_err("-0 and -d cannot be combined");
         free(replace);
         return 2;
     }
@@ -1298,14 +1557,20 @@ int pb_xargs(int argc, char **argv, const char *name)
     if (!data) { pb_err("read error on stdin"); free(replace); return 1; }
     StrVec items;
     memset(&items, 0, sizeof(items));
+    int *group_ends = NULL, ngroups = 0, line_groups = 0;
     int split_rc;
     if (replace) split_rc = xargs_split_lines(data, inlen, &items);
     else if (null_input) split_rc = xargs_split_null(data, inlen, &items);
-    else split_rc = xargs_split_ws(data, inlen, &items);
+    else if (delim_set) split_rc = xargs_split_delim(data, inlen, delim, &items);
+    else if (line_mode) {
+        split_rc = xargs_split_line_groups(data, inlen, batch_n > 0 ? batch_n : 1, &items, &group_ends, &ngroups);
+        line_groups = 1;
+    } else split_rc = xargs_split_ws(data, inlen, &items);
     free(data);
-    if (split_rc != 0) { sv_free(&items); free(replace); return 1; }
+    if (split_rc != 0) { free(group_ends); sv_free(&items); free(replace); return 1; }
     int final = 0;
     if (items.n == 0) {
+        free(group_ends);
         if (no_run_empty) { sv_free(&items); free(replace); return 0; }
         if (default_used) {
             if (trace) fputs("echo\n", stderr);
@@ -1325,8 +1590,10 @@ int pb_xargs(int argc, char **argv, const char *name)
         return final;
     }
     if (replace) {
-        for (int idx = 0; idx < items.n; idx++) {
-            int rc = 0;
+        pid_t *jobs = NULL;
+        int njobs = 0, stop = 0;
+        if (max_procs > 1 && !default_used) jobs = (pid_t *)calloc((size_t)max_procs, sizeof(pid_t));
+        for (int idx = 0; idx < items.n && !stop; idx++) {
             if (default_used) {
                 if (trace) {
                     fputs("echo ", stderr);
@@ -1335,32 +1602,57 @@ int pb_xargs(int argc, char **argv, const char *name)
                 }
                 fputs(items.v[idx], stdout);
                 fputc('\n', stdout);
-            } else {
-                StrVec av;
-                memset(&av, 0, sizeof(av));
-                for (int k = 0; k < ncmd; k++) sv_push(&av, xargs_replace_all(cmd[k], replace, items.v[idx]));
-                sv_push(&av, NULL);
-                rc = xargs_spawn(av.v, trace);
-                sv_free(&av);
+                continue;
             }
-            if (rc == 126 || rc == 127) final = rc;
-            else if (rc == 125) { final = (final == 0) ? 125 : final; }
-            else if (rc != 0) { if (final == 0) final = rc; }
-            if (rc == 126 || rc == 127 || rc == 125) break;
+            StrVec av;
+            memset(&av, 0, sizeof(av));
+            for (int k = 0; k < ncmd; k++) sv_push(&av, xargs_replace_all(cmd[k], replace, items.v[idx]));
+            sv_push(&av, NULL);
+            if (max_procs <= 1) {
+                int rc = xargs_spawn(av.v, trace);
+                sv_free(&av);
+                final = xargs_merge_status(final, rc);
+                if (rc == 126 || rc == 127 || rc == 125) stop = 1;
+            } else {
+                pid_t pid = 0;
+                int lr = xargs_launch(av.v, trace, &pid);
+                sv_free(&av);
+                if (lr != 0) { final = xargs_merge_status(final, lr); stop = 1; break; }
+                jobs[njobs++] = pid;
+                if (njobs == max_procs) {
+                    int wc = xargs_wait_pid(jobs[0]);
+                    memmove(&jobs[0], &jobs[1], sizeof(pid_t) * (size_t)(njobs - 1));
+                    njobs--;
+                    final = xargs_merge_status(final, wc);
+                    if (wc == 126 || wc == 127 || wc == 125) stop = 1;
+                }
+            }
+        }
+        if (jobs) {
+            for (int j = 0; j < njobs; j++) final = xargs_merge_status(final, xargs_wait_pid(jobs[j]));
+            free(jobs);
         }
     } else {
         int limit = batch_n > 0 ? batch_n : 1000;
-        for (int start = 0; start < items.n; ) {
+        pid_t *jobs = NULL;
+        int njobs = 0, stop = 0, gi = 0;
+        if (max_procs > 1 && !default_used) jobs = (pid_t *)calloc((size_t)max_procs, sizeof(pid_t));
+        for (int start = 0; start < items.n && !stop; ) {
             int take = 0;
-            size_t bytes = 0;
-            while (start + take < items.n && take < limit) {
-                size_t add = strlen(items.v[start + take]) + 1;
-                if (take > 0 && bytes + add > 8000) break;
-                bytes += add;
-                take++;
+            if (line_groups) {
+                if (gi >= ngroups) break;
+                int end = group_ends[gi++];
+                take = end - start;
+            } else {
+                size_t bytes = 0;
+                while (start + take < items.n && take < limit) {
+                    size_t add = strlen(items.v[start + take]) + 1;
+                    if (take > 0 && bytes + add > 8000) break;
+                    bytes += add;
+                    take++;
+                }
             }
             if (take < 1) take = 1;
-            int rc = 0;
             if (default_used) {
                 if (trace) {
                     fputs("echo", stderr);
@@ -1378,15 +1670,34 @@ int pb_xargs(int argc, char **argv, const char *name)
                 for (int k = 0; k < ncmd; k++) sv_push(&av, pb_xstrdup(cmd[k]));
                 for (int k = 0; k < take; k++) sv_push(&av, pb_xstrdup(items.v[start + k]));
                 sv_push(&av, NULL);
-                rc = xargs_spawn(av.v, trace);
-                sv_free(&av);
+                if (max_procs <= 1) {
+                    int rc = xargs_spawn(av.v, trace);
+                    sv_free(&av);
+                    final = xargs_merge_status(final, rc);
+                    if (rc == 126 || rc == 127 || rc == 125) stop = 1;
+                } else {
+                    pid_t pid = 0;
+                    int lr = xargs_launch(av.v, trace, &pid);
+                    sv_free(&av);
+                    if (lr != 0) { final = xargs_merge_status(final, lr); stop = 1; break; }
+                    jobs[njobs++] = pid;
+                    if (njobs == max_procs) {
+                        int wc = xargs_wait_pid(jobs[0]);
+                        memmove(&jobs[0], &jobs[1], sizeof(pid_t) * (size_t)(njobs - 1));
+                        njobs--;
+                        final = xargs_merge_status(final, wc);
+                        if (wc == 126 || wc == 127 || wc == 125) stop = 1;
+                    }
+                }
             }
-            if (rc == 126 || rc == 127) { final = rc; break; }
-            if (rc == 125) { final = 125; break; }
-            if (rc != 0 && final == 0) final = rc;
             start += take;
         }
+        if (jobs) {
+            for (int j = 0; j < njobs; j++) final = xargs_merge_status(final, xargs_wait_pid(jobs[j]));
+            free(jobs);
+        }
     }
+    free(group_ends);
     sv_free(&items);
     free(replace);
     return final;

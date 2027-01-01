@@ -103,16 +103,18 @@ Get-FileHash * -Algorithm SHA256         # PowerShell (compare with SHA256SUMS)
   bounds and overwrite-policy tests recorded in their READMEs. Re-run the
   suites before publishing a build.
 - **Memory/undefined behaviour:** ASan/UBSan suites are recorded per app in
-  each app README; prettybox's complete 740-check gcc suite (including awk,
-  sed, archive and v2 tools) passed under `-O1 -g -fsanitize=address,undefined`
-  with zero sanitizer diagnostics in rounds 29–31.
+  each app README; prettybox's complete 793-check gcc suite (including awk,
+  sed, archive, v2 tools and extended find/xargs) passed under
+  `-O1 -g -fsanitize=address,undefined` with zero sanitizer diagnostics in
+  rounds 29–35.
 - **Installer/icon/packaging checks:** brand icons (177 checks), Windows and
   WSL/Linux installers/uninstallers (22 + 28 = 50 checks), release packaging
   (294 checks: all 22 apps × both targets, per-app/suite zip contents, byte
   equality, executable mode bits, manifests, SHA256SUMS, subset packaging and
   running extracted prettybox), plus `scripts/build-all.ps1`/`.sh` dry-runs and
-  actual single-app builds in this round. `prettybox.exe` hash remained
-  byte-identical across the PowerShell wrapper rebuild.
+  actual single-app builds. After the round-35 extended find/xargs changes the
+  PowerShell wrapper rebuilt `prettybox.exe` byte-identically (915,968 bytes)
+  and the bash wrapper rebuilt the Linux ELF (674,920 bytes).
 - **Sysroot hygiene:** `.sysroot/` and local build binaries/artifacts remain
   untracked; release packages are generated under untracked `dist/` or a custom
   `--out` directory.
