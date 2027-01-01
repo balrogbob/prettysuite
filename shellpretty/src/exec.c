@@ -1676,7 +1676,7 @@ static int apply_redirs(Redir *r)
 static const char *sp_disabled_builtins[128]; static int sp_disabled_builtin_count = 0;
 static int sp_builtin_known(const char *n)
 {
-    static const char *b[] = { ":", "true", "false", "echo", "printf", "cd", "pwd", "test", "[", "read", "export", "unset", "set", "shift", "exit", "eval", "source", ".", "command", "type", "trap", "break", "continue", "return", "local", "shopt", "umask", "wait", "let", "getopts", "alias", "unalias", "declare", "typeset", "readonly", "pushd", "popd", "dirs", "hash", "jobs", "builtin", "help", "enable", "caller", "ulimit", "times", NULL };
+    static const char *b[] = { ":", "true", "false", "echo", "printf", "cd", "pwd", "test", "[", "read", "export", "unset", "set", "shift", "exit", "eval", "source", ".", "command", "type", "trap", "break", "continue", "return", "local", "shopt", "umask", "wait", "let", "getopts", "alias", "unalias", "declare", "typeset", "readonly", "pushd", "popd", "dirs", "hash", "jobs", "builtin", "help", "enable", "caller", "ulimit", "times", "exec", NULL };
     for (int i = 0; b[i]; i++) if (!strcmp(b[i], n)) return 1;
     return 0;
 }
@@ -2451,6 +2451,7 @@ static const SpHelp sp_helps[] = {
     { "caller", "caller [expr]", "Return the context of any active subroutine call." },
     { "ulimit", "ulimit [-SHacdefilmnpqrstuvx] [limit]", "Modify shell resource limits." },
     { "times", "times", "Display process times." },
+    { "exec", "exec [-cl] [-a name] [command [argument ...]]", "Replace the shell with the given command." },
     { NULL, NULL, NULL }
 };
 static const SpHelp *sp_help_lookup(const char *name) { for (int i = 0; sp_helps[i].name; i++) if (!strcmp(sp_helps[i].name, name)) return &sp_helps[i]; return NULL; }
@@ -2582,6 +2583,22 @@ static int sp_do_times(Cmd *node, char **v, int n)
 static int builtin(char **v, int n, Cmd *node)
 {
     const char *c = v[0]; int rc = 0;
+    if (!strcmp(c, "exec")) {
+        if (n <= 1) return 0;
+        PcBuf xb; memset(&xb, 0, sizeof(xb)); pc_buf_init(&xb);
+        for (int i = 1; i < n; i++) {
+            if (i > 1) pc_buf_appendc(&xb, ' ');
+            pc_buf_appendc(&xb, '\'');
+            for (const char *q = v[i]; *q; q++) { if (*q == '\'') { pc_buf_append(&xb, "'\\''", 4); } else pc_buf_appendc(&xb, *q); }
+            pc_buf_appendc(&xb, '\'');
+        }
+        if (xb.s) xb.s[xb.len] = 0;
+        Cmd *eroot = NULL; char eerr[256]; int erc = 1;
+        if (parse_script(xb.s ? xb.s : "", &eroot, eerr, sizeof(eerr)) == 0) { erc = eval_cmd(eroot); if (sh.exit_req) erc = sh.exit_code; }
+        else sp_err(node->line, "exec: %s", eerr);
+        if (sh.trap_exit) { free(sh.trap_exit); sh.trap_exit = NULL; }
+        sh.exit_req = 1; sh.exit_code = erc; pc_buf_free(&xb); return erc;
+    }
     if (!strcmp(c, "builtin")) {
         if (n < 2) return 0; int bi = 1; if (!strcmp(v[1], "--")) bi++;
         if (bi >= n) return 0;
@@ -3242,6 +3259,7 @@ static int eval_simple(Cmd *c)
         for (int i = 0; i < first_cmd; i++) tw[k++] = c->words[i];
         for (int i = first_cmd + 1; i < c->nw; i++) tw[k++] = c->words[i];
         sub.words = tw; sub.nw = subn; int erc = eval_simple(&sub); free(tw);
+        if (sh.trap_exit) { free(sh.trap_exit); sh.trap_exit = NULL; }
         sh.exit_req = 1; sh.exit_code = erc; return erc;
     }
     int nw = c->nw - first_cmd;
