@@ -1262,13 +1262,14 @@ static int apply_redirs(Redir *r)
 
 static int is_builtin(const char *n)
 {
-    static const char *b[] = { ":", "true", "false", "echo", "printf", "cd", "pwd", "test", "[", "read", "export", "unset", "set", "shift", "exit", "eval", "source", ".", "command", "type", "trap", "break", "continue", "return", "local", "shopt", "umask", "wait", "let", "getopts", "alias", "unalias", "declare", "typeset", "readonly", NULL };
+    static const char *b[] = { ":", "true", "false", "echo", "printf", "cd", "pwd", "test", "[", "read", "export", "unset", "set", "shift", "exit", "eval", "source", ".", "command", "type", "trap", "break", "continue", "return", "local", "shopt", "umask", "wait", "let", "getopts", "alias", "unalias", "declare", "typeset", "readonly", "pushd", "popd", "dirs", NULL };
     for (int i = 0; b[i]; i++) if (!strcmp(b[i], n)) return 1;
     return 0;
 }
 static Func *sp_find_func(const char *name) { for (Func *f = sh.funcs; f; f = f->next) if (!strcmp(f->name, name)) return f; return NULL; }
 static int sp_isdigit_num(const char *s) { if (!s || !*s) return 0; if (*s == '-' || *s == '+') s++; if (!*s) return 0; while (*s) if (!isdigit((unsigned char)*s++)) return 0; return 1; }
 static int test_expr(char **a, int n);
+static char *sp_dirs_stack[64]; static int sp_dirs_count = 0;
 static int do_cd(char **v, int n)
 {
     int i = 1;
@@ -1295,7 +1296,7 @@ static int do_cd(char **v, int n)
     char *old = var_get("PWD") ? dupstr(var_get("PWD")) : NULL;
     if (chdir(d) != 0) { sp_err(0, "cd: %s: %s", d, strerror(errno)); free(old); return 1; }
     char nb[1200]; int got = getcwd(nb, sizeof(nb)) != NULL;
-    if (got) { if (old) var_set("OLDPWD", old, 0); var_set("PWD", nb, 0); if (print_new) printf("%s\n", nb); }
+    if (got) { if (old) var_set("OLDPWD", old, 0); var_set("PWD", nb, 0); if (print_new) printf("%s\n", nb); if (sp_dirs_count > 0) { free(sp_dirs_stack[0]); sp_dirs_stack[0] = dupstr(nb); } }
     free(old); return 0;
 }
 static int test_is_unary2(const char *op)
@@ -1708,6 +1709,102 @@ static void sp_trap_print(const char *action, const char *target)
     if (!action || !action[0]) return;
     printf("trap -- '"); for (const char *q = action; *q; q++) { if (*q == '\'') printf("'\\''"); else putchar((unsigned char)*q); } printf("' %s\n", target);
 }
+static void sp_dirs_init(void)
+{
+    if (sp_dirs_count > 0) return;
+    char b[1200]; if (!getcwd(b, sizeof(b))) strcpy(b, ".");
+    sp_dirs_stack[0] = dupstr(b); sp_dirs_count = 1;
+}
+static int sp_dirs_insert(const char *d)
+{
+    sp_dirs_init(); if (sp_dirs_count >= 64) { sp_err(0, "directory stack full"); return -1; }
+    for (int i = sp_dirs_count; i > 0; i--) sp_dirs_stack[i] = sp_dirs_stack[i - 1];
+    sp_dirs_stack[0] = dupstr(d); sp_dirs_count++; return 0;
+}
+static void sp_dirs_remove_top(void)
+{
+    if (sp_dirs_count <= 0) return; free(sp_dirs_stack[0]);
+    for (int i = 1; i < sp_dirs_count; i++) sp_dirs_stack[i - 1] = sp_dirs_stack[i];
+    sp_dirs_count--;
+}
+static int sp_dirs_chdir(const char *d, const char *who)
+{
+    char old[1200]; if (!getcwd(old, sizeof(old))) old[0] = 0;
+    if (chdir(d) != 0) { sp_err(0, "%s: %s: %s", who, d, strerror(errno)); return 1; }
+    char nb[1200]; if (!getcwd(nb, sizeof(nb))) { strncpy(nb, d, sizeof(nb) - 1); nb[sizeof(nb) - 1] = 0; }
+    if (old[0]) var_set("OLDPWD", old, 0); var_set("PWD", nb, 0); return 0;
+}
+static void sp_dirs_print(int mode)
+{
+    if (mode == 1) { for (int i = 0; i < sp_dirs_count; i++) printf("%s\n", sp_dirs_stack[i]); }
+    else if (mode == 2) { for (int i = 0; i < sp_dirs_count; i++) printf("%2d  %s\n", i, sp_dirs_stack[i]); }
+    else { for (int i = 0; i < sp_dirs_count; i++) printf("%s%s", i ? " " : "", sp_dirs_stack[i]); printf("\n"); }
+}
+static int sp_do_dir_builtin(Cmd *node, char **v, int n, const char *c)
+{
+    if (!strcmp(c, "dirs")) {
+        int mode = 0, clear = 0, i = 1;
+        for (; i < n; i++) {
+            if (!strcmp(v[i], "-c")) { clear = 1; continue; }
+            if (!strcmp(v[i], "-p")) { mode = 1; continue; }
+            if (!strcmp(v[i], "-v")) { mode = 2; continue; }
+            if (!strcmp(v[i], "-l")) continue;
+            if (v[i][0] == '+' || v[i][0] == '-') { int k = atoi(v[i] + 1); sp_dirs_init(); if (v[i][0] == '+') { if (k >= 0 && k < sp_dirs_count) { printf("%s\n", sp_dirs_stack[k]); return 0; } } else { int idx = sp_dirs_count - 1 - k; if (k >= 0 && idx >= 0) { printf("%s\n", sp_dirs_stack[idx]); return 0; } } sp_err(node->line, "dirs: %s: directory stack index out of range", v[i]); return 1; }
+            sp_err(node->line, "dirs: %s: invalid option", v[i]); return 2;
+        }
+        if (clear) { while (sp_dirs_count > 0) sp_dirs_remove_top(); sp_dirs_init(); return 0; }
+        sp_dirs_init(); sp_dirs_print(mode); return 0;
+    }
+    int no_cd = 0, i = 1;
+    while (i < n && v[i][0] == '-' && v[i][1]) {
+        if (!strcmp(v[i], "-n")) { no_cd = 1; i++; continue; }
+        if (!strcmp(v[i], "--")) { i++; break; }
+        break;
+    }
+    if (!strcmp(c, "pushd")) {
+        sp_dirs_init();
+        if (i >= n) {
+            if (sp_dirs_count < 2) { sp_err(node->line, "pushd: no other directory"); return 1; }
+            char *t = sp_dirs_stack[0]; sp_dirs_stack[0] = sp_dirs_stack[1]; sp_dirs_stack[1] = t;
+            if (!no_cd && sp_dirs_chdir(sp_dirs_stack[0], "pushd") != 0) return 1;
+            sp_dirs_print(0); return 0;
+        }
+        if (i + 1 < n) { sp_err(node->line, "pushd: too many arguments"); return 1; }
+        const char *arg = v[i];
+        if (!no_cd) {
+            if (sp_dirs_chdir(arg, "pushd") != 0) return 1;
+            char nb[1200]; if (!getcwd(nb, sizeof(nb))) { strncpy(nb, arg, sizeof(nb) - 1); nb[sizeof(nb) - 1] = 0; }
+            if (sp_dirs_insert(nb) != 0) return 1;
+        } else {
+            if (sp_dirs_count >= 64) { sp_err(node->line, "directory stack full"); return 1; }
+            for (int si = sp_dirs_count; si > 1; si--) sp_dirs_stack[si] = sp_dirs_stack[si - 1];
+            sp_dirs_stack[1] = dupstr(arg); sp_dirs_count++;
+        }
+        sp_dirs_print(0); return 0;
+    }
+    /* popd */
+    sp_dirs_init();
+    if (no_cd && i >= n) {
+        if (sp_dirs_count <= 1) { sp_err(node->line, "popd: directory stack empty"); return 1; }
+        free(sp_dirs_stack[1]); for (int sj = 1; sj + 1 < sp_dirs_count; sj++) sp_dirs_stack[sj] = sp_dirs_stack[sj + 1]; sp_dirs_count--;
+        sp_dirs_print(0); return 0;
+    }
+    if (i + 1 < n) { sp_err(node->line, "popd: too many arguments"); return 1; }
+    if (i < n) {
+        if (v[i][0] == '+' || v[i][0] == '-') {
+            int k = atoi(v[i] + 1); int idx = v[i][0] == '+' ? k : sp_dirs_count - 1 - k;
+            if (k < 0 || idx < 0 || idx >= sp_dirs_count) { sp_err(node->line, "popd: %s: directory stack index out of range", v[i]); return 1; }
+            if (idx == 0) { if (sp_dirs_count <= 1) { sp_err(node->line, "popd: directory stack empty"); return 1; } sp_dirs_remove_top(); if (!no_cd && sp_dirs_chdir(sp_dirs_stack[0], "popd") != 0) return 1; }
+            else { free(sp_dirs_stack[idx]); for (int j = idx; j + 1 < sp_dirs_count; j++) sp_dirs_stack[j] = sp_dirs_stack[j + 1]; sp_dirs_count--; }
+            sp_dirs_print(0); return 0;
+        }
+        sp_err(node->line, "popd: %s: invalid argument", v[i]); return 1;
+    }
+    if (sp_dirs_count <= 1) { sp_err(node->line, "popd: directory stack empty"); return 1; }
+    sp_dirs_remove_top();
+    if (!no_cd && sp_dirs_chdir(sp_dirs_stack[0], "popd") != 0) return 1;
+    sp_dirs_print(0); return 0;
+}
 static int builtin(char **v, int n, Cmd *node)
 {
     const char *c = v[0]; int rc = 0;
@@ -1860,7 +1957,7 @@ static int builtin(char **v, int n, Cmd *node)
         }
         return rc;
     }
-    if (!strcmp(c, "unset")) { int funcs = 0, i = 1; while (i < n && v[i][0] == '-' && v[i][1]) { if (!strcmp(v[i], "-f")) funcs = 1; else if (strcmp(v[i], "-v")) { sp_err(node->line, "unset: unsupported option %s", v[i]); return 2; } i++; } for (; i < n; i++) { if (funcs) { Func **fp = &sh.funcs; while (*fp) { Func *ff = *fp; if (!strcmp(ff->name, v[i])) { *fp = ff->next; free(ff->name); free(ff); } else fp = &ff->next; } } else var_unset(v[i]); } return 0; }
+    if (!strcmp(c, "unset")) { int funcs = 0, i = 1; while (i < n && v[i][0] == '-' && v[i][1]) { if (!strcmp(v[i], "-f")) funcs = 1; else if (strcmp(v[i], "-v")) { sp_err(node->line, "unset: unsupported option %s", v[i]); return 2; } i++; } int rc = 0; for (; i < n; i++) { if (funcs) { Func **fp = &sh.funcs; while (*fp) { Func *ff = *fp; if (!strcmp(ff->name, v[i])) { *fp = ff->next; free(ff->name); free(ff); } else fp = &ff->next; } } else { if (sp_is_readonly(v[i])) { sp_err(node->line, "unset: %s: cannot unset: readonly variable", v[i]); rc = 1; continue; } var_unset(v[i]); } } return rc; }
     if (!strcmp(c, "shift")) { int k = n > 1 ? atoi(v[1]) : 1; if (k < 0) k = 0; if (k > sh.nargs) { sp_err(node->line, "shift: shift count out of range"); return 1; } sh.args += k; sh.nargs -= k; return 0; }
     if (!strcmp(c, "exit")) { sh.exit_code = n > 1 ? atoi(v[1]) : sh.status; sh.exit_req = 1; return sh.exit_code; }
     if (!strcmp(c, "set")) {
@@ -1964,6 +2061,7 @@ static int builtin(char **v, int n, Cmd *node)
         }
         return rc;
     }
+    if (!strcmp(c, "pushd") || !strcmp(c, "popd") || !strcmp(c, "dirs")) return sp_do_dir_builtin(node, v, n, c);
     if (!strcmp(c, "declare") || !strcmp(c, "typeset") || !strcmp(c, "readonly")) return sp_do_decl(node, v, n, !strcmp(c, "readonly"));
     if (!strcmp(c, "alias")) {
         int rc = 0;
