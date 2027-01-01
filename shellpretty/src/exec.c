@@ -1096,6 +1096,28 @@ static int eval_simple(Cmd *c)
         return ish_code;
     }
 #endif
+#ifdef __ANDOC_WINDOWS__
+    if (strcmp(argv0, "sh") && strcmp(argv0, "bash") && strcmp(argv0, "shellpretty")) {
+        char nres[1400];
+        if (which_file(argv0, nres, sizeof(nres)) && is_shell_script(nres)) {
+            NativeSnap sns = sp_ns_begin();
+            char **srt_args = sh.args; char *srt_arg0 = sh.arg0; int srt_nargs = sh.nargs;
+            for (int k = 0; k < np; k++) var_set(prefix_names[k], prefix_vals[k], 1);
+            sp_prepare_redirs(c->redirs);
+            int ssfd[3]; for (int k = 0; k < 3; k++) ssfd[k] = dup(k);
+            int sr = 0, srfail = 0;
+            if (c->redirs) { fflush(stdout); fflush(stderr); if (apply_redirs(c->redirs) != 0) { sp_err(c->line, "redirection failed: %s", strerror(errno)); sr = 1; srfail = 1; } }
+            if (!srfail) sr = run_script_child(nres, words + 1, nw_exp - 1);
+            fflush(stdout); fflush(stderr);
+            for (int k = 0; k < 3; k++) { if (ssfd[k] >= 0) { dup2(ssfd[k], k); close(ssfd[k]); } }
+            sh.args = srt_args; sh.arg0 = srt_arg0; sh.nargs = srt_nargs;
+            int scode = sp_ns_end(&sns, sr);
+            sp_clear_redirs(c->redirs);
+            for (int i = 0; i < nw_exp; i++) free(words[i]); free(words);
+            return scode;
+        }
+    }
+#endif
     int line = c->line; fflush(stdout); fflush(stderr);
 #ifdef __ANDOC_WINDOWS__
     sp_prepare_redirs(c->redirs);
