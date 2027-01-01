@@ -18,6 +18,9 @@
 #include <sys/stat.h>
 #include <sys/select.h>
 #ifndef __ANDOC_WINDOWS__
+#include <sys/times.h>
+#endif
+#ifndef __ANDOC_WINDOWS__
 #include <sys/resource.h>
 #endif
 #include <sys/wait.h>
@@ -1669,7 +1672,7 @@ static int apply_redirs(Redir *r)
 static const char *sp_disabled_builtins[128]; static int sp_disabled_builtin_count = 0;
 static int sp_builtin_known(const char *n)
 {
-    static const char *b[] = { ":", "true", "false", "echo", "printf", "cd", "pwd", "test", "[", "read", "export", "unset", "set", "shift", "exit", "eval", "source", ".", "command", "type", "trap", "break", "continue", "return", "local", "shopt", "umask", "wait", "let", "getopts", "alias", "unalias", "declare", "typeset", "readonly", "pushd", "popd", "dirs", "hash", "jobs", "builtin", "help", "enable", "caller", "ulimit", NULL };
+    static const char *b[] = { ":", "true", "false", "echo", "printf", "cd", "pwd", "test", "[", "read", "export", "unset", "set", "shift", "exit", "eval", "source", ".", "command", "type", "trap", "break", "continue", "return", "local", "shopt", "umask", "wait", "let", "getopts", "alias", "unalias", "declare", "typeset", "readonly", "pushd", "popd", "dirs", "hash", "jobs", "builtin", "help", "enable", "caller", "ulimit", "times", NULL };
     for (int i = 0; b[i]; i++) if (!strcmp(b[i], n)) return 1;
     return 0;
 }
@@ -2443,6 +2446,7 @@ static const SpHelp sp_helps[] = {
     { "enable", "enable [-a] [-dnps] [name ...]", "Enable and disable shell builtins." },
     { "caller", "caller [expr]", "Return the context of any active subroutine call." },
     { "ulimit", "ulimit [-SHacdefilmnpqrstuvx] [limit]", "Modify shell resource limits." },
+    { "times", "times", "Display process times." },
     { NULL, NULL, NULL }
 };
 static const SpHelp *sp_help_lookup(const char *name) { for (int i = 0; sp_helps[i].name; i++) if (!strcmp(sp_helps[i].name, name)) return &sp_helps[i]; return NULL; }
@@ -2549,6 +2553,28 @@ static int sp_do_ulimit(Cmd *node, char **v, int n)
     return 0;
 #endif
 }
+static int sp_do_times(Cmd *node, char **v, int n)
+{
+    for (int i = 1; i < n; i++) if (v[i][0] == '-' && v[i][1]) { sp_err(node->line, "times: %s: invalid option", v[i]); return 2; }
+#ifdef __ANDOC_WINDOWS__
+    printf("0m0.000s 0m0.000s\n0m0.000s 0m0.000s\n");
+    return 0;
+#else
+    struct rusage ru_self, ru_child; memset(&ru_self, 0, sizeof(ru_self)); memset(&ru_child, 0, sizeof(ru_child));
+    getrusage(RUSAGE_SELF, &ru_self); getrusage(RUSAGE_CHILDREN, &ru_child);
+    struct rusage *rus[2] = { &ru_self, &ru_child };
+    for (int line = 0; line < 2; line++) {
+        for (int col = 0; col < 2; col++) {
+            struct timeval tv = col ? rus[line]->ru_stime : rus[line]->ru_utime;
+            long sec = (long)tv.tv_sec; long ms = (long)(tv.tv_usec / 1000);
+            if (col) putchar(' ');
+            printf("%ldm%ld.%03lds", sec / 60, sec % 60, ms);
+        }
+        putchar('\n');
+    }
+    return 0;
+#endif
+}
 static int builtin(char **v, int n, Cmd *node)
 {
     const char *c = v[0]; int rc = 0;
@@ -2560,6 +2586,7 @@ static int builtin(char **v, int n, Cmd *node)
     }
     if (!strcmp(c, "help")) return sp_do_help(node, v, n);
     if (!strcmp(c, "ulimit")) return sp_do_ulimit(node, v, n);
+    if (!strcmp(c, "times")) return sp_do_times(node, v, n);
     if (!strcmp(c, "enable")) {
         int allflag = 0, nflag = 0, i = 1;
         while (i < n && v[i][0] == '-' && v[i][1]) { if (!strcmp(v[i], "--")) { i++; break; } for (const char *q = v[i] + 1; *q; q++) { if (*q == 'a') allflag = 1; else if (*q == 'n') nflag = 1; else { sp_err(node->line, "enable: -%c: invalid option", *q); return 2; } } i++; }
