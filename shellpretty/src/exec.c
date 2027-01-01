@@ -921,6 +921,9 @@ static int apply_redirs(Redir *r)
 {
     for (; r; r = r->next) {
         int fd = -1;
+        if (r->kind == 17 && r->fdvar) { const char *vs = var_get(r->fdvar); if (!vs || !*vs) return -1; int vfd = atoi(vs); if (vfd < 0 || close(vfd) != 0) return -1; continue; }
+        int autofd = -1;
+        if (r->fdvar) { for (int cand = 10; cand < 1024; cand++) { if (fcntl(cand, F_GETFD) == -1) { autofd = cand; break; } } if (autofd < 0) return -1; }
         if (r->kind == 6) { if (dup2(1, 2) < 0) return -1; continue; }
         if (r->kind == 7) { if (dup2(2, 1) < 0) return -1; continue; }
         if (r->kind == 8) {
@@ -950,7 +953,7 @@ static int apply_redirs(Redir *r)
         if (r->kind == 15 || r->kind == 16) {
             if (!strcmp(t, "-")) { free(t); close(r->fd); continue; }
             int dfd = atoi(t); int valid = *t != 0; for (const char *dq = t; *dq; dq++) if (!isdigit((unsigned char)*dq)) { valid = 0; break; }
-            free(t); if (!valid || dup2(dfd, r->fd) < 0) return -1; continue;
+            free(t); int destfd = r->fdvar ? autofd : r->fd; if (!valid || dup2(dfd, destfd) < 0) return -1; if (r->fdvar) { char nb[32]; snprintf(nb, sizeof(nb), "%d", autofd); var_set(r->fdvar, nb, 0); } continue;
         }
         int isnull = !strcmp(t, "/dev/null");
         if (r->kind == 1 || r->kind == 14) { if (isnull) { int p[2]; if (pipe(p) != 0) { free(t); return -1; } close(p[1]); fd = p[0]; } else fd = open(t, O_RDONLY); }
@@ -973,8 +976,10 @@ static int apply_redirs(Redir *r)
         }
         free(t);
         if (fd < 0) return -1;
-        if (dup2(fd, r->fd) < 0) { if (fd > 2 && fd != r->fd) close(fd); return -1; }
-        if (fd > 2 && fd != r->fd) close(fd);
+        int destfd = r->fdvar ? autofd : r->fd;
+        if (dup2(fd, destfd) < 0) { if (fd > 2 && fd != destfd) close(fd); return -1; }
+        if (fd > 2 && fd != destfd) close(fd);
+        if (r->fdvar) { char nb[32]; snprintf(nb, sizeof(nb), "%d", autofd); var_set(r->fdvar, nb, 0); }
     }
     return 0;
 }
