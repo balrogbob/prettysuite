@@ -82,6 +82,10 @@ static void sp_install_handlers(void)
 static char *dupstr(const char *s) { return pc_strdup(s ? s : ""); }
 #define SP_REMATCH_MAX 16
 static char *sp_rematch[SP_REMATCH_MAX]; static int sp_rematch_n = 0;
+#define SP_CALL_MAX 128
+typedef struct { char name[128]; const char *call_file; const char *body_file; int call_line; } SpCallFrame;
+static SpCallFrame sp_calls[SP_CALL_MAX]; static int sp_call_n = 0; static int sp_call_bias = 0;
+static void sp_call_init_main(const char *file) { memset(sp_calls, 0, sizeof(sp_calls)); sp_call_n = 1; sp_call_bias = 0; sp_calls[0].call_file = file; sp_calls[0].body_file = file; }
 static void sp_rematch_clear(void) { for (int i = 0; i < SP_REMATCH_MAX; i++) { free(sp_rematch[i]); sp_rematch[i] = NULL; } sp_rematch_n = 0; }
 static void sp_rematch_set(const char *text, const int *caps, int ngroups)
 {
@@ -1575,7 +1579,7 @@ static int apply_redirs(Redir *r)
 
 static int is_builtin(const char *n)
 {
-    static const char *b[] = { ":", "true", "false", "echo", "printf", "cd", "pwd", "test", "[", "read", "export", "unset", "set", "shift", "exit", "eval", "source", ".", "command", "type", "trap", "break", "continue", "return", "local", "shopt", "umask", "wait", "let", "getopts", "alias", "unalias", "declare", "typeset", "readonly", "pushd", "popd", "dirs", "hash", "jobs", "builtin", "help", "enable", NULL };
+    static const char *b[] = { ":", "true", "false", "echo", "printf", "cd", "pwd", "test", "[", "read", "export", "unset", "set", "shift", "exit", "eval", "source", ".", "command", "type", "trap", "break", "continue", "return", "local", "shopt", "umask", "wait", "let", "getopts", "alias", "unalias", "declare", "typeset", "readonly", "pushd", "popd", "dirs", "hash", "jobs", "builtin", "help", "enable", "caller", NULL };
     for (int i = 0; b[i]; i++) if (!strcmp(b[i], n)) return 1;
     return 0;
 }
@@ -2796,6 +2800,23 @@ static int builtin(char **v, int n, Cmd *node)
         }
         return rc;
     }
+    if (!strcmp(c, "caller")) {
+        if (sp_call_n <= 0) sp_call_init_main(NULL);
+        if (n > 2) return 1;
+        if (n < 2) { SpCallFrame *f = &sp_calls[sp_call_n - 1]; if (!f->name[0]) { if (!f->call_file) return 1; printf("0 NULL\n"); return 0; } printf("%d %s\n", f->call_line + sp_call_bias, f->call_file ? f->call_file : "NULL"); return 0; }
+        const char *a = v[1];
+        if (a[0] == '-' && a[1]) { sp_err(node->line, "caller: %s: invalid option", a); return 2; }
+        if (!a[0]) { sp_err(node->line, "caller: %s: invalid number", a); return 2; }
+        long idx = 0;
+        for (const char *q = a; *q; q++) { if (*q < '0' || *q > '9') { sp_err(node->line, "caller: %s: invalid number", a); return 2; } idx = idx * 10 + (*q - '0'); if (idx > 100000) idx = 100000; }
+        long target = (long)(sp_call_n - 1) - idx;
+        if (target <= 0) return 1;
+        SpCallFrame *tf = &sp_calls[target];
+        if (!tf->name[0] || !tf->call_file) return 1;
+        SpCallFrame *pf = &sp_calls[target - 1];
+        printf("%d %s %s\n", tf->call_line + sp_call_bias, pf->name[0] ? pf->name : "main", tf->call_file);
+        return 0;
+    }
     if (!strcmp(c, "umask")) return sp_do_umask(node, v, n);
     if (!strcmp(c, "wait")) { if (n == 1) return 0; if (strlen(v[1]) == 2 && v[1][0] == '-') { sp_err(node->line, "wait: unsupported option %s", v[1]); return 2; } sp_err(node->line, "wait: pid %s is not a child of this shell", v[1]); return 127; }
     return 127;
@@ -2873,6 +2894,7 @@ int run_file(const char *path, int argc, char **argv)
     PcBuf b; memset(&b, 0, sizeof(b)); pc_buf_init(&b); char buf[4096]; size_t n; while ((n = fread(buf, 1, sizeof(buf), f)) > 0) pc_buf_append(&b, buf, n); fclose(f);
     char err[512]; Cmd *root = NULL; if (parse_script(b.s ? b.s : "", &root, err, sizeof(err)) != 0) { sp_err(0, "%s", err); return 2; }
     sh.arg0 = dupstr(path); sh.args = malloc(sizeof(char *) * (size_t)(argc > 0 ? argc : 1)); for (int i = 0; i < argc; i++) sh.args[i] = dupstr(argv[i]); sh.nargs = argc;
+    sp_call_init_main(path); if (b.s && b.s[0] == '#') sp_call_bias = 1;
     int rc = eval_cmd(root); if (sh.exit_req) rc = sh.exit_code; return rc;
 }
 void eval_script(const char *src, const char *name, char *err, size_t ec)
@@ -3003,6 +3025,15 @@ static int eval_simple(Cmd *c)
         char **oldargs = sh.args; int oldn = sh.nargs; char *old0 = sh.arg0;
         char *oldfn = var_get("FUNCNAME"); char *oldfnv = oldfn ? dupstr(oldfn) : NULL; var_set("FUNCNAME", fn->name, 0);
         sh.args = words + 1; sh.nargs = nw_exp - 1; sh.arg0 = argv0; sh.func_depth++;
+        int call_pushed = 0;
+        if (sp_call_n > 0 && sp_call_n < SP_CALL_MAX) {
+            SpCallFrame *cf = &sp_calls[sp_call_n - 1]; SpCallFrame *nf = &sp_calls[sp_call_n];
+            memset(nf, 0, sizeof(*nf)); snprintf(nf->name, sizeof(nf->name), "%s", fn->name);
+            nf->call_line = c->line;
+            nf->call_file = cf->name[0] ? cf->body_file : cf->call_file;
+            nf->body_file = cf->name[0] ? cf->body_file : (cf->call_file ? cf->call_file : "bash");
+            sp_call_n++; call_pushed = 1;
+        }
         Local *marker = sh.locals;
         int fsave[3] = { -1, -1, -1 }; int fredfail = 0;
         if (c->redirs) {
@@ -3032,6 +3063,7 @@ static int eval_simple(Cmd *c)
             free(lo->name); free(lo->val); free(lo);
         }
         if (oldfnv) { var_set("FUNCNAME", oldfnv, 0); free(oldfnv); } else var_unset("FUNCNAME");
+        if (call_pushed) sp_call_n--;
         sh.args = oldargs; sh.nargs = oldn; sh.arg0 = old0; free(words); return rc;
     }
     if (sh.opt_x) { fprintf(stderr, "+"); for (int i = 0; i < nw_exp; i++) fprintf(stderr, " %s", words[i]); fputc('\n', stderr); }
@@ -3699,7 +3731,7 @@ int main(int argc, char **argv)
         sh.nargs = argc > 4 ? argc - 4 : 0; sh.args = argc > 4 ? argv + 4 : NULL;
         char err[512]; Cmd *root = NULL;
         if (parse_script(argv[2], &root, err, sizeof(err)) != 0) { sp_err(0, "%s", err); return 2; }
-        sh.root = root; int rc = eval_cmd(root);
+        sh.root = root; sp_call_init_main(NULL); int rc = eval_cmd(root);
         if (sh.exit_req) rc = sh.exit_code;
         fflush(stdout); return finish_exit_trap(rc);
     }
@@ -3708,7 +3740,7 @@ int main(int argc, char **argv)
         while ((n = fread(buf, 1, sizeof(buf), stdin)) > 0) pc_buf_append(&b, buf, n);
         char err[512]; Cmd *root = NULL; if (parse_script(b.s ? b.s : "", &root, err, sizeof(err)) != 0) { sp_err(0, "%s", err); pc_buf_free(&b); return 2; }
         sh.arg0 = argc > 2 ? dupstr(argv[2]) : dupstr("shellpretty"); sh.nargs = argc > 3 ? argc - 3 : 0; sh.args = argc > 3 ? argv + 3 : NULL;
-        int rc = eval_cmd(root); if (sh.exit_req) rc = sh.exit_code; return finish_exit_trap(rc);
+        sp_call_init_main(NULL); int rc = eval_cmd(root); if (sh.exit_req) rc = sh.exit_code; return finish_exit_trap(rc);
     }
     if (argv[1][0] == '-' && argv[1][1]) { fprintf(stderr, "shellpretty: unsupported option %s (try --help)\n", argv[1]); return 2; }
     int frc = run_file(argv[1], argc - 2, argv + 2);
