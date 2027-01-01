@@ -32,8 +32,8 @@ static int sp_last_subst_status = -1;
 static int sp_no_split = 0;
 static int g_null_wr = -2;
 static char *g_self_path = NULL;
-static unsigned int sp_shopt_opts = (1u << 8) | (1u << 9) | (1u << 11) | (1u << 14) | (1u << 16) | (1u << 17) | (1u << 18) | (1u << 19) | (1u << 20) | (1u << 21) | (1u << 22) | (1u << 23) | (1u << 24);
-static const char *sp_shopt_names[] = { "extglob", "nullglob", "dotglob", "globstar", "failglob", "nocaseglob", "expand_aliases", "lastpipe", "checkwinsize", "cmdhist", "histappend", "sourcepath", "xpg_echo", "alias_expand", "progcomp", "nocasematch", "complete_fullquote", "extquote", "force_fignore", "globasciiranges", "globskipdots", "hostcomplete", "interactive_comments", "patsub_replacement", "promptvars", NULL };
+static unsigned long long sp_shopt_opts = (1ULL << 8) | (1ULL << 9) | (1ULL << 11) | (1ULL << 14) | (1ULL << 16) | (1ULL << 17) | (1ULL << 18) | (1ULL << 19) | (1ULL << 20) | (1ULL << 21) | (1ULL << 22) | (1ULL << 23) | (1ULL << 24);
+static const char *sp_shopt_names[] = { "extglob", "nullglob", "dotglob", "globstar", "failglob", "nocaseglob", "expand_aliases", "lastpipe", "checkwinsize", "cmdhist", "histappend", "sourcepath", "xpg_echo", "alias_expand", "progcomp", "nocasematch", "complete_fullquote", "extquote", "force_fignore", "globasciiranges", "globskipdots", "hostcomplete", "interactive_comments", "patsub_replacement", "promptvars", "array_expand_once", "assoc_expand_once", "autocd", "bash_source_fullpath", "cdable_vars", "cdspell", "checkhash", "checkjobs", "compat31", "compat32", "compat40", "compat41", "compat42", "compat43", "compat44", "direxpand", "dirspell", "execfail", "extdebug", "gnu_errfmt", "histreedit", "histverify", "huponexit", "inherit_errexit", "lithist", "localvar_inherit", "localvar_unset", "login_shell", "mailwarn", "no_empty_cmd_completion", "noexpand_translation", "progcomp_alias", "restricted_shell", "shift_verbose", "varredir_close", NULL };
 static int sp_pipe_status[64] = { 0 }; static int sp_pipe_status_n = 1;
 static void sp_set_pipestatus(const int *v, int n) { if (n < 1) n = 1; if (n > 64) n = 64; for (int i = 0; i < n; i++) sp_pipe_status[i] = v[i]; sp_pipe_status_n = n; }
 static int sp_pipe_collect(Cmd *c, Cmd **st, int *n)
@@ -162,8 +162,8 @@ static char *sp_dyn_shellopts(void)
 }
 static char *sp_dyn_bashopts(void)
 {
-    const char *sel[32]; int cnt = 0;
-    for (int i = 0; sp_shopt_names[i] && cnt < 32; i++) if ((sp_shopt_opts >> i) & 1) sel[cnt++] = sp_shopt_names[i];
+    const char *sel[64]; int cnt = 0;
+    for (int i = 0; sp_shopt_names[i] && cnt < 64; i++) if ((sp_shopt_opts >> i) & 1) sel[cnt++] = sp_shopt_names[i];
     for (int i = 1; i < cnt; i++) { const char *t = sel[i]; int j = i - 1; while (j >= 0 && strcmp(sel[j], t) > 0) { sel[j + 1] = sel[j]; j--; } sel[j + 1] = t; }
     PcBuf b; memset(&b, 0, sizeof(b)); pc_buf_init(&b);
     for (int i = 0; i < cnt; i++) { if (i) pc_buf_appendc(&b, ':'); pc_buf_append(&b, sel[i], strlen(sel[i])); }
@@ -2874,7 +2874,7 @@ static int builtin(char **v, int n, Cmd *node)
         for (; i < n; i++) {
             int idx = -1; for (int k = 0; sp_shopt_names[k]; k++) if (!strcmp(sp_shopt_names[k], v[i])) { idx = k; break; }
             if (idx < 0) { sp_err(node->line, "shopt: %s: invalid shell option name", v[i]); return 1; }
-            if (setf) sp_shopt_opts |= (1u << idx); else if (unsetf) sp_shopt_opts &= ~(1u << idx);
+            if (setf) sp_shopt_opts |= (1ULL << idx); else if (unsetf) sp_shopt_opts &= ~(1ULL << idx);
             else { int on = (sp_shopt_opts >> idx) & 1; if (quiet) { if (!on) rc = 1; } else if (pf) { printf("shopt -%c %s\n", on ? 's' : 'u', v[i]); if (!on) rc = 1; } else printf("%s\t%s\n", v[i], on ? "on" : "off"); }
         }
         return rc;
