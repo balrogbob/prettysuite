@@ -282,18 +282,18 @@ static XNode *xml_parse(const char *s, size_t n, char *err, size_t errcap)
         int selfclose = 0;
         for (;;) {
             xml_ws(&p);
-            if (p.pos >= p.n) { free(raw); x_free_node(node); xml_fail(&p, "unterminated XML start tag"); node = NULL; break; }
+            if (p.pos >= p.n) { x_free_node(node); xml_fail(&p, "unterminated XML start tag"); node = NULL; break; }
             if (s[p.pos] == '>') { p.pos++; break; }
             if (s[p.pos] == '/' && p.pos + 1 < p.n && s[p.pos + 1] == '>') { p.pos += 2; selfclose = 1; break; }
             char *an = xml_name(&p);
-            if (!an) { free(raw); x_free_node(node); xml_fail(&p, "malformed XML attribute"); node = NULL; break; }
+            if (!an) { x_free_node(node); xml_fail(&p, "malformed XML attribute"); node = NULL; break; }
             xml_ws(&p);
-            if (p.pos >= p.n || s[p.pos] != '=') { free(an); free(raw); x_free_node(node); xml_fail(&p, "XML attribute lacks value"); node = NULL; break; }
+            if (p.pos >= p.n || s[p.pos] != '=') { free(an); x_free_node(node); xml_fail(&p, "XML attribute lacks value"); node = NULL; break; }
             p.pos++;
             char *av = xml_attr_value(&p);
-            if (!av) { free(an); free(raw); x_free_node(node); xml_fail(&p, "malformed XML attribute value"); node = NULL; break; }
+            if (!av) { free(an); x_free_node(node); xml_fail(&p, "malformed XML attribute value"); node = NULL; break; }
             XAttr *a = (XAttr *)calloc(1, sizeof(XAttr));
-            if (!a) { free(an); free(av); free(raw); x_free_node(node); xml_fail(&p, "out of memory parsing XML"); node = NULL; break; }
+            if (!a) { free(an); free(av); x_free_node(node); xml_fail(&p, "out of memory parsing XML"); node = NULL; break; }
             const char *aloc = x_local(an);
             a->name = pc_strdup(aloc);
             a->value = av;
@@ -381,6 +381,12 @@ typedef struct {
 } DxImageRec;
 
 typedef struct {
+    int id;
+    char *text;
+    int used;
+} DxFootnote;
+
+typedef struct {
     DxRel *rels;
     int nrels, crels;
     DxNum *nums;
@@ -391,6 +397,9 @@ typedef struct {
     const char *asset_dir;
     const char *asset_prefix;
     int extract_images;
+    DxFootnote *footnotes;
+    int nfootnotes, cfootnotes;
+    int footnote_refs, footnote_missing;
     DxImageRec *imgs;
     int nimgs, cimgs;
     char **fonts;
@@ -877,6 +886,23 @@ static int dx_collect_image(Dxi *I, XNode *node, SegVec *segs, int in_del)
     return rc;
 }
 
+static void dx_add_footnote_ref(Dxi *I, SegVec *segs, const char *idv)
+{
+    if (!idv || !idv[0]) return;
+    char *end = NULL;
+    long id = strtol(idv, &end, 10);
+    if (!end || *end || id <= 0) return;
+    char mark[40];
+    snprintf(mark, sizeof(mark), "[^%ld]", id);
+    if (seg_add(segs, mark, strlen(mark), 0, 0, 0, 0, 1) != 0) return;
+    I->footnote_refs++;
+    int found = 0;
+    for (int i = 0; i < I->nfootnotes; i++) {
+        if (I->footnotes[i].id == (int)id) { I->footnotes[i].used = 1; found = 1; break; }
+    }
+    if (!found) I->footnote_missing++;
+}
+
 static int dx_collect_run(Dxi *I, XNode *run, SegVec *segs)
 {
     int bold = 0, italic = 0, strike = 0, code = 0;
@@ -916,6 +942,17 @@ static int dx_collect_run(Dxi *I, XNode *run, SegVec *segs)
             pc_buf_append(&text, "  \n", 3);
         } else if (!strcmp(c->tag, "noBreakHyphen")) {
             pc_buf_appendc(&text, '-');
+        } else if (!strcmp(c->tag, "footnoteReference") || !strcmp(c->tag, "endnoteReference")) {
+            if (text.len > 0) {
+                if (seg_add(segs, text.s ? text.s : "", text.len, bold, italic, strike, code, 0) != 0) {
+                    pc_buf_free(&text);
+                    return -1;
+                }
+                pc_buf_free(&text);
+                memset(&text, 0, sizeof(text));
+                pc_buf_init(&text);
+            }
+            dx_add_footnote_ref(I, segs, x_attr(c, "id"));
         } else if (!strcmp(c->tag, "drawing") || !strcmp(c->tag, "pict") || !strcmp(c->tag, "object")) {
             if (text.len > 0) {
                 if (seg_add(segs, text.s ? text.s : "", text.len, bold, italic, strike, code, 0) != 0) {
@@ -986,6 +1023,10 @@ static int dx_collect_node(Dxi *I, XNode *c, SegVec *segs, int in_del)
     if (c->is_text || !c->tag) return 0;
     if (!strcmp(c->tag, "pPr")) return 0;
     if (!strcmp(c->tag, "r")) return dx_collect_run(I, c, segs);
+    if (!strcmp(c->tag, "footnoteReference") || !strcmp(c->tag, "endnoteReference")) {
+        dx_add_footnote_ref(I, segs, x_attr(c, "id"));
+        return 0;
+    }
     if (!strcmp(c->tag, "hyperlink")) {
         const char *id = x_attr(c, "id");
         const char *url = dx_rel_target(I, id);
@@ -1099,6 +1140,53 @@ static void dx_trim(PcBuf *b)
     if (start > 0) memmove(b->s, b->s + start, end - start);
     b->len = end - start;
     if (b->s) b->s[b->len] = '\0';
+}
+
+static int dx_collect_footnotes(Dxi *I, XNode *root)
+{
+    if (!root) return 0;
+    for (XNode *fn = root->children; fn; fn = fn->next) {
+        if (fn->is_text || !fn->tag || strcmp(fn->tag, "footnote")) continue;
+        const char *type = x_attr(fn, "type");
+        if (type && (x_ci_equal(type, "separator") || x_ci_equal(type, "continuationSeparator") ||
+                     x_ci_equal(type, "continuationNotice"))) continue;
+        const char *idv = x_attr(fn, "id");
+        if (!idv || !idv[0]) continue;
+        char *end = NULL;
+        long id = strtol(idv, &end, 10);
+        if (!end || *end || id <= 0) continue;
+        PcBuf txt;
+        memset(&txt, 0, sizeof(txt));
+        pc_buf_init(&txt);
+        for (XNode *p = fn->children; p; p = p->next) {
+            if (p->is_text || !p->tag || strcmp(p->tag, "p")) continue;
+            if (txt.len > 0) pc_buf_appendc(&txt, ' ');
+            if (dx_inline_para(I, p, &txt) != 0) {
+                pc_buf_free(&txt);
+                return dx_seterr(I, "out of memory reading footnote");
+            }
+        }
+        dx_trim(&txt);
+        if (txt.len > 0) {
+            if (I->nfootnotes == I->cfootnotes) {
+                int nc = I->cfootnotes ? I->cfootnotes * 2 : 8;
+                DxFootnote *nf = (DxFootnote *)realloc(I->footnotes, sizeof(DxFootnote) * (size_t)nc);
+                if (!nf) { pc_buf_free(&txt); return dx_seterr(I, "out of memory reading footnotes"); }
+                I->footnotes = nf;
+                I->cfootnotes = nc;
+            }
+            pc_buf_cstr(&txt);
+            size_t l = 0;
+            char *copy = pc_buf_take(&txt, &l);
+            if (!copy) { pc_buf_free(&txt); return dx_seterr(I, "out of memory reading footnote"); }
+            I->footnotes[I->nfootnotes].id = (int)id;
+            I->footnotes[I->nfootnotes].text = copy;
+            I->footnotes[I->nfootnotes].used = 0;
+            I->nfootnotes++;
+        }
+        pc_buf_free(&txt);
+    }
+    return 0;
 }
 
 static int dx_emit_paragraph(Dxi *I, DxOut *O, XNode *p)
@@ -1497,6 +1585,8 @@ static void dx_free_extended(Dxi *I)
     free(I->fonts); I->fonts = NULL; I->nfonts = I->cfonts = 0;
     for (int i = 0; i < I->nstyles; i++) free(I->styles[i]);
     free(I->styles); I->styles = NULL; I->nstyles = I->cstyles = 0;
+    for (int i = 0; i < I->nfootnotes; i++) free(I->footnotes[i].text);
+    free(I->footnotes); I->footnotes = NULL; I->nfootnotes = I->cfootnotes = 0;
 }
 
 static int dx_build_report(Dxi *I, char **out_report)
@@ -1534,6 +1624,14 @@ static int dx_build_report(Dxi *I, char **out_report)
     else if (I->table_count > I->ntable_dims) pc_buf_append(&r, " (dimensions unavailable)", strlen(" (dimensions unavailable)"));
     pc_buf_appendf(&r, "; %d code block(s); %d blockquote paragraph(s); %d horizontal rule(s); %d hyperlink(s).",
                    I->code_count, I->quote_count, I->hr_count, I->link_count);
+    int used_footnotes = 0;
+    for (int i = 0; i < I->nfootnotes; i++) if (I->footnotes[i].used) used_footnotes++;
+    if (I->footnote_refs > 0 || I->nfootnotes > 0) {
+        pc_buf_appendf(&r, " Footnotes: %d reference(s) rendered as [^n]; %d definition(s) appended at the end of the Markdown.",
+                       I->footnote_refs, used_footnotes);
+        if (I->footnote_missing > 0)
+            pc_buf_appendf(&r, " %d reference(s) had no matching definition in word/footnotes.xml.", I->footnote_missing);
+    }
     pc_buf_append(&r, nl, 1);
     pc_buf_append(&r, "- **Styles used:** ", strlen("- **Styles used:** "));
     if (I->nstyles == 0) pc_buf_append(&r, "none (default Normal paragraphs only)", strlen("none (default Normal paragraphs only)"));
@@ -1593,8 +1691,8 @@ int doc_import_docx_opts(const char *path, const DocxImportOptions *opts,
         return -1;
     }
     uint8_t *docxml = NULL, *relsxml = NULL, *numxml = NULL;
-    uint8_t *stylesxml = NULL, *fontxml = NULL, *themexml = NULL;
-    size_t doclen = 0, relslen = 0, numlen = 0, styleslen = 0, fontlen = 0, themelen = 0;
+    uint8_t *stylesxml = NULL, *fontxml = NULL, *themexml = NULL, *footxml = NULL;
+    size_t doclen = 0, relslen = 0, numlen = 0, styleslen = 0, fontlen = 0, themelen = 0, footlen = 0;
     int found = 0, rc = -1;
     char aerr[256] = "";
     if (dx_read_part(&arc, "word/document.xml", &docxml, &doclen, &found, aerr, sizeof(aerr)) != 0) {
@@ -1605,7 +1703,7 @@ int doc_import_docx_opts(const char *path, const DocxImportOptions *opts,
         if (err && errcap) snprintf(err, errcap, "not a Word document: missing word/document.xml");
         goto done_arc;
     }
-    int rfound = 0, nfound = 0, sfound = 0, ffound = 0, tfound = 0;
+    int rfound = 0, nfound = 0, sfound = 0, ffound = 0, tfound = 0, ftnfound = 0;
     if (dx_read_part(&arc, "word/_rels/document.xml.rels", &relsxml, &relslen, &rfound, aerr, sizeof(aerr)) != 0) {
         if (err && errcap) snprintf(err, errcap, "%s", aerr[0] ? aerr : "cannot read document relationships");
         goto done_arc;
@@ -1617,6 +1715,10 @@ int doc_import_docx_opts(const char *path, const DocxImportOptions *opts,
     if (dx_read_part(&arc, "word/styles.xml", &stylesxml, &styleslen, &sfound, aerr, sizeof(aerr)) != 0) stylesxml = NULL;
     if (dx_read_part(&arc, "word/fontTable.xml", &fontxml, &fontlen, &ffound, aerr, sizeof(aerr)) != 0) fontxml = NULL;
     if (dx_read_part(&arc, "word/theme/theme1.xml", &themexml, &themelen, &tfound, aerr, sizeof(aerr)) != 0) themexml = NULL;
+    if (dx_read_part(&arc, "word/footnotes.xml", &footxml, &footlen, &ftnfound, aerr, sizeof(aerr)) != 0) {
+        if (err && errcap) snprintf(err, errcap, "%s", aerr[0] ? aerr : "cannot read footnotes");
+        goto done_arc;
+    }
     Dxi I;
     memset(&I, 0, sizeof(I));
     I.arc = &arc;
@@ -1625,7 +1727,7 @@ int doc_import_docx_opts(const char *path, const DocxImportOptions *opts,
         I.asset_dir = opts->asset_dir;
         I.asset_prefix = opts->asset_prefix;
     }
-    XNode *rels = NULL, *nums = NULL, *doc = NULL, *stylesdoc = NULL, *fontdoc = NULL, *themedoc = NULL;
+    XNode *rels = NULL, *nums = NULL, *doc = NULL, *stylesdoc = NULL, *fontdoc = NULL, *themedoc = NULL, *footdoc = NULL;
     if (relsxml && relslen) {
         rels = xml_parse((const char *)relsxml, relslen, I.err, sizeof(I.err));
         if (!rels) { if (err && errcap) snprintf(err, errcap, "invalid DOCX relationships XML: %s", I.err[0] ? I.err : "parse error"); goto done_parse; }
@@ -1642,6 +1744,17 @@ int doc_import_docx_opts(const char *path, const DocxImportOptions *opts,
     if (stylesxml && styleslen) { oerr[0] = '\0'; stylesdoc = xml_parse((const char *)stylesxml, styleslen, oerr, sizeof(oerr)); }
     if (fontxml && fontlen) { oerr[0] = '\0'; fontdoc = xml_parse((const char *)fontxml, fontlen, oerr, sizeof(oerr)); }
     if (themexml && themelen) { oerr[0] = '\0'; themedoc = xml_parse((const char *)themexml, themelen, oerr, sizeof(oerr)); }
+    if (footxml && footlen) {
+        footdoc = xml_parse((const char *)footxml, footlen, I.err, sizeof(I.err));
+        if (!footdoc) {
+            if (err && errcap) snprintf(err, errcap, "invalid DOCX footnotes XML: %s", I.err[0] ? I.err : "parse error");
+            goto done_parse;
+        }
+        if (dx_collect_footnotes(&I, footdoc) != 0) {
+            if (err && errcap) snprintf(err, errcap, "%s", I.err[0] ? I.err : "failed to read footnotes");
+            goto done_parse;
+        }
+    }
     doc = xml_parse((const char *)docxml, doclen, I.err, sizeof(I.err));
     if (!doc) { if (err && errcap) snprintf(err, errcap, "invalid DOCX document XML: %s", I.err[0] ? I.err : "parse error"); goto done_parse; }
     XNode *body = x_child(doc, "body");
@@ -1666,6 +1779,24 @@ int doc_import_docx_opts(const char *path, const DocxImportOptions *opts,
         pc_buf_free(&md);
         dx_out_free(&O);
         goto done_parse;
+    }
+    /* Append definitions for footnotes/endnotes referenced in the body. */
+    int first_footnote = 1;
+    for (int fi = 0; fi < I.nfootnotes; fi++) {
+        if (!I.footnotes[fi].used) continue;
+        if (first_footnote) {
+            first_footnote = 0;
+            if (md.len > 0 && pc_buf_appendc(&md, '\n') != 0) {
+                if (err && errcap) snprintf(err, errcap, "out of memory appending footnote definitions");
+                pc_buf_free(&md); dx_out_free(&O); goto done_parse;
+            }
+        }
+        if (pc_buf_appendf(&md, "[^%d]: %s\n\n", I.footnotes[fi].id, I.footnotes[fi].text ? I.footnotes[fi].text : "") != 0) {
+            if (err && errcap) snprintf(err, errcap, "out of memory appending footnote definitions");
+            pc_buf_free(&md);
+            dx_out_free(&O);
+            goto done_parse;
+        }
     }
     char *result = NULL;
     size_t result_len = 0;
@@ -1699,8 +1830,9 @@ done_parse:
     x_free_node(stylesdoc);
     x_free_node(fontdoc);
     x_free_node(themedoc);
+    x_free_node(footdoc);
     free(docxml); free(relsxml); free(numxml);
-    free(stylesxml); free(fontxml); free(themexml);
+    free(stylesxml); free(fontxml); free(themexml); free(footxml);
     dx_free_rels(&I);
     dx_free_nums(&I);
     dx_free_extended(&I);

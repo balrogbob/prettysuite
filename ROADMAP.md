@@ -1320,8 +1320,26 @@ Split Markdown document editor/preview, standalone HTML export and Word
   `docpretty.exe` 1,668,096 bytes (~1.67 MB), Linux ELF 860,320 bytes (~860 KB),
   now 16 sources (adds md_export.c with mdpretty/gcc stb_image decode + shared
   stb_image_write PNG encoder and shrinkpretty ZIP/DEFLATE reuse).
+- [x] Issue #3 fixes (round 41): `docx_import.c` XML parser double-free on
+  malformed attributes removed (unclosed/unescaped XML now clean exit 4, no
+  crash); optional `word/footnotes.xml` imported: in-body
+  `w:footnoteReference`/`w:endnoteReference` -> `[^id]` markers, used
+  definitions appended at end (`[^id]: text`, paragraphs joined, inline
+  formatting/escaped literal Markdown preserved, separator and unused notes
+  skipped, missing definition counted); export report mentions footnote
+  reference/definition counts and missing definitions; OLE compound signature
+  checked before `.docx` extension dispatch so OLE `.docx` exits 5 with
+  password-protected/legacy message; docs document PowerShell scripting
+  (`build.ps1 -Console`, `cmd /c`, `Start-Process -Wait`). Verified: 15-check
+  Linux ELF issue3 suite, 13-check native Windows issue3 suite (malformed XML
+  clean exit 4, footnotes byte-identical to ELF, OLE `.docx` exit 5), 6-run
+  gcc ASan/UBSan+LeakSanitizer issue3 check clean plus 120 deterministic
+  damaged-DOCX fuzz variants without crash/sanitizer findings; existing
+  Markdown export 51 Linux + 23 native, DOCX import 48 Linux + 24 native,
+  DOCX export 58 Linux + 18 native regressions pass. Final sizes native
+  `docpretty.exe` 1,674,240 bytes, Linux ELF 866,848 bytes, 16 sources.
 - [ ] v2 backlog: WYSIWYG rich-text formatting and direct block editing,
-  print/PDF, find/replace, spell-check, footnotes/comments editing, soft-wrap
+  print/PDF, find/replace, spell-check, footnote/comment editing, soft-wrap
   source, multiple tabs, embedded images in HTML/DOCX export and image
   extraction during interactive import, DOCX macro/VBA or encrypted package
   support, table cell editing UI; Markdown export further converters (ODT,

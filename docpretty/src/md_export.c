@@ -371,6 +371,19 @@ int doc_export_markdown_file(const char *input_path, const char *output_path,
         if (err && errcap) snprintf(err, errcap, "input and output paths are required");
         return DOC_EXPORT_ERR_IO;
     }
+    /* Password-protected/legacy Office files are OLE compound documents even
+     * when named .docx: classify by signature before the extension dispatch. */
+    FILE *probe = fopen(input_path, "rb");
+    if (probe) {
+        unsigned char magic[8] = {0};
+        size_t got = fread(magic, 1, sizeof(magic), probe);
+        fclose(probe);
+        if (got >= 8 && magic[0] == 0xD0 && magic[1] == 0xCF && magic[2] == 0x11 && magic[3] == 0xE0 &&
+            magic[4] == 0xA1 && magic[5] == 0xB1 && magic[6] == 0x1A && magic[7] == 0xE1) {
+            if (err && errcap) snprintf(err, errcap, "password-protected/encrypted or legacy OLE compound document `%s` is not supported for Markdown export", pc_basename(input_path) ? pc_basename(input_path) : input_path);
+            return DOC_EXPORT_ERR_ENCRYPTED;
+        }
+    }
     /* DOCX is detected by extension; corrupt/encrypted packages are classified
      * by export_docx (DAMAGED/ENCRYPTED). */
     if (ci_ends(input_path, ".docx")) return export_docx(input_path, output_path, err, errcap);
