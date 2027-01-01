@@ -419,8 +419,23 @@ static int is_applet(const char *n);
 static char *prettybox_path(void);
 static int null_write_fd(void)
 {
-    if (g_null_wr < 0) { int p[2]; if (pipe(p) != 0) return -1; g_null_wr = p[1]; /* keep p[0] open as sink */ }
+#ifdef __ANDOC_WINDOWS__
+    /* The cage cannot open /dev/null (or other files outside its folder).  Use
+     * an unlinked temporary file in TMPDIR as an unlimited discard sink; a
+     * fixed pipe would block programs that write more than the pipe buffer. */
+    if (g_null_wr < 0) {
+        static unsigned long sinkseq = 0;
+        char spath[1400];
+        if (sp_temp_path("sink", ++sinkseq, spath, sizeof(spath)) == 0) {
+            int fd = open(spath, O_WRONLY | O_CREAT | O_TRUNC, 0666);
+            if (fd >= 0) { unlink(spath); g_null_wr = fd; }
+        }
+        if (g_null_wr < 0) { int p[2]; if (pipe(p) != 0) return -1; g_null_wr = p[1]; }
+    }
     return dup(g_null_wr);
+#else
+    return open("/dev/null", O_WRONLY);
+#endif
 }
 static int apply_redirs(Redir *r)
 {
