@@ -1250,7 +1250,7 @@ static void sp_glob_walk(const char *disp, const char *rest, int dotglob, int no
             if (!strcmp(de->d_name, ".") || !strcmp(de->d_name, "..")) continue;
             if (de->d_name[0] == '.' && !dotglob) continue;
             char *nd = sp_join_path(disp, de->d_name); struct stat st; int isdir = stat(nd, &st) == 0 && S_ISDIR(st.st_mode);
-            if (isdir) { if (is_last) svadd(out, nd); else sp_glob_walk(nd, rest, dotglob, nocase, globstar, out); }
+            if (isdir) { if (is_last) { svadd(out, nd); if (globstar) sp_glob_walk(nd, "**", dotglob, nocase, globstar, out); } else sp_glob_walk(nd, rest, dotglob, nocase, globstar, out); }
             else if (is_last) svadd(out, nd);
             free(nd);
         }
@@ -1304,6 +1304,7 @@ static void glob_add(SV *out, const char *word)
 {
     if (sh.opt_f || !field_wild(word)) { add_unescaped(out, word); return; }
     int nullglob = (sp_shopt_opts >> 1) & 1, dotglob = (sp_shopt_opts >> 2) & 1, nocaseglob = (sp_shopt_opts >> 5) & 1;
+    if (((sp_shopt_opts >> 3) & 1) && !strcmp(word, "**")) { glob_add_path(out, word); return; }
     const char *lastslash = strrchr(word, '/');
     if (lastslash) {
         int dirwild = 0; for (const char *q = word; q < lastslash; q++) { if (*q == '\\' && q + 1 < lastslash) { q++; continue; } if (*q == '*' || *q == '?' || *q == '[') { dirwild = 1; break; } }
