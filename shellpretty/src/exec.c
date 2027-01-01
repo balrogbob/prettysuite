@@ -1112,25 +1112,33 @@ static int builtin(char **v, int n, Cmd *node)
         return 0;
     }
     if (!strcmp(c, "printf")) {
-        int pi = 1; if (pi < n && !strcmp(v[pi], "--")) pi++;
+        int pi = 1; const char *vname = NULL;
+        while (pi < n && v[pi][0] == '-' && v[pi][1]) {
+            if (!strcmp(v[pi], "--")) { pi++; break; }
+            if (!strcmp(v[pi], "-v")) { if (pi + 1 >= n) { sp_err(node->line, "printf: -v: option requires an argument"); return 2; } vname = v[pi + 1]; pi += 2; continue; }
+            break;
+        }
+        if (vname) { const char *vn = vname; if (!*vn || !(isalpha((unsigned char)*vn) || *vn == '_')) { sp_err(node->line, "printf: %s: not a valid identifier", vname); return 2; } for (const char *q = vn + 1; *q; q++) if (!isalnum((unsigned char)*q) && *q != '_') { sp_err(node->line, "printf: %s: not a valid identifier", vname); return 2; } }
         if (pi >= n) { sp_err(node->line, "printf: missing format"); return 2; }
+        char *capbuf = NULL; size_t caplen = 0; FILE *out = stdout;
+        if (vname) { out = open_memstream(&capbuf, &caplen); if (!out) { sp_err(node->line, "printf: cannot capture output"); return 1; } }
         const char *fmt = v[pi]; int ai = pi + 1; int any = 0;
         do {
             for (const char *q = fmt; *q; q++) {
                 if (*q == '\\' && q[1]) {
                     const char *r = q + 1; char pe = *r++;
-                    if (pe == 'n') fputc('\n', stdout); else if (pe == 't') fputc('\t', stdout); else if (pe == 'r') fputc('\r', stdout);
-                    else if (pe == '\\') fputc('\\', stdout); else if (pe == 'a') fputc('\a', stdout); else if (pe == 'b') fputc('\b', stdout); else if (pe == 'f') fputc('\f', stdout); else if (pe == 'v') fputc('\v', stdout); else if (pe == 'e' || pe == 'E') fputc(27, stdout);
-                    else if (pe == 'c') return 0;
-                    else if (pe == 'x') { int v = 0, nn = 0; while (nn < 2 && isxdigit((unsigned char)*r)) { char h = *r++; v = v * 16 + (isdigit((unsigned char)h) ? h - '0' : tolower((unsigned char)h) - 'a' + 10); nn++; } if (nn) fputc(v, stdout); else fputs("\\x", stdout); }
-                    else if (pe == 'u' || pe == 'U') { int md = pe == 'u' ? 4 : 8, v = 0, nn = 0; while (nn < md && isxdigit((unsigned char)*r)) { char h = *r++; v = v * 16 + (isdigit((unsigned char)h) ? h - '0' : tolower((unsigned char)h) - 'a' + 10); nn++; } if (nn) { char u8[5]; int un = pc_utf8_encode((unsigned)v, u8); if (un > 0) fwrite(u8, 1, (size_t)un, stdout); } else { fputc('\\', stdout); fputc(pe, stdout); } }
-                    else if (pe >= '0' && pe <= '7') { int v = pe - '0', nn = 1; while (nn < 3 && *r >= '0' && *r <= '7') { v = v * 8 + (*r++ - '0'); nn++; } fputc(v, stdout); }
-                    else fputc(pe, stdout);
+                    if (pe == 'n') fputc('\n', out); else if (pe == 't') fputc('\t', out); else if (pe == 'r') fputc('\r', out);
+                    else if (pe == '\\') fputc('\\', out); else if (pe == 'a') fputc('\a', out); else if (pe == 'b') fputc('\b', out); else if (pe == 'f') fputc('\f', out); else if (pe == 'v') fputc('\v', out); else if (pe == 'e' || pe == 'E') fputc(27, out);
+                    else if (pe == 'c') { fputc('\\', out); fputc('c', out); }
+                    else if (pe == 'x') { int v = 0, nn = 0; while (nn < 2 && isxdigit((unsigned char)*r)) { char h = *r++; v = v * 16 + (isdigit((unsigned char)h) ? h - '0' : tolower((unsigned char)h) - 'a' + 10); nn++; } if (nn) fputc(v, out); else fputs("\\x", out); }
+                    else if (pe == 'u' || pe == 'U') { int md = pe == 'u' ? 4 : 8, v = 0, nn = 0; while (nn < md && isxdigit((unsigned char)*r)) { char h = *r++; v = v * 16 + (isdigit((unsigned char)h) ? h - '0' : tolower((unsigned char)h) - 'a' + 10); nn++; } if (nn) { char u8[5]; int un = pc_utf8_encode((unsigned)v, u8); if (un > 0) fwrite(u8, 1, (size_t)un, out); } else { fputc('\\', out); fputc(pe, out); } }
+                    else if (pe >= '0' && pe <= '7') { int v = pe - '0', nn = 1; while (nn < 3 && *r >= '0' && *r <= '7') { v = v * 8 + (*r++ - '0'); nn++; } fputc(v, out); }
+                    else { fputc('\\', out); fputc(pe, out); }
                     q = r - 1; continue;
                 }
-                if (*q != '%') { fputc(*q, stdout); continue; }
+                if (*q != '%') { fputc(*q, out); continue; }
                 q++; if (!*q) break;
-                if (*q == '%') { fputc('%', stdout); continue; }
+                if (*q == '%') { fputc('%', out); continue; }
                 char flags[32]; int fl = 0; flags[fl++] = '%'; while (*q && strchr("-+ #0", *q) && fl < 24) flags[fl++] = *q++;
                 char width[48]; int wl = 0;
                 while (*q) {
@@ -1157,27 +1165,30 @@ static int builtin(char **v, int n, Cmd *node)
                 width[wl] = 0; flags[fl] = 0;
                 char spec = *q; if (!spec) break;
                 const char *arg = ai < n ? v[ai++] : ""; any = 1; char fmt2[96];
-                if (spec == 's') { size_t need = strlen(flags) + strlen(width) + 2; if (need >= sizeof(fmt2)) need = sizeof(fmt2) - 1; snprintf(fmt2, sizeof(fmt2), "%s%ss", flags, width); printf(fmt2, arg); }
+                if (spec == 's') { size_t need = strlen(flags) + strlen(width) + 2; if (need >= sizeof(fmt2)) need = sizeof(fmt2) - 1; snprintf(fmt2, sizeof(fmt2), "%s%ss", flags, width); fprintf(out, fmt2, arg); }
                 else if (spec == 'b') {
                     const char *r = arg;
                     while (*r) {
-                        if (*r != '\\') { fputc(*r++, stdout); continue; }
+                        if (*r != '\\') { fputc(*r++, out); continue; }
                         r++; if (!*r) break; char pe = *r++;
-                        if (pe == 'n') fputc('\n', stdout); else if (pe == 't') fputc('\t', stdout); else if (pe == 'r') fputc('\r', stdout); else if (pe == 'a') fputc('\a', stdout); else if (pe == 'b') fputc('\b', stdout); else if (pe == 'f') fputc('\f', stdout); else if (pe == 'v') fputc('\v', stdout); else if (pe == 'e' || pe == 'E') fputc(27, stdout);
-                        else if (pe == 'c') return 0;
-                        else if (pe == 'x') { int v = 0, nn = 0; while (nn < 2 && isxdigit((unsigned char)*r)) { char h = *r++; v = v * 16 + (isdigit((unsigned char)h) ? h - '0' : tolower((unsigned char)h) - 'a' + 10); nn++; } if (nn) fputc(v, stdout); else fputs("\\x", stdout); }
-                        else if (pe == 'u' || pe == 'U') { int md = pe == 'u' ? 4 : 8, v = 0, nn = 0; while (nn < md && isxdigit((unsigned char)*r)) { char h = *r++; v = v * 16 + (isdigit((unsigned char)h) ? h - '0' : tolower((unsigned char)h) - 'a' + 10); nn++; } if (nn) { char u8[5]; int un = pc_utf8_encode((unsigned)v, u8); if (un > 0) fwrite(u8, 1, (size_t)un, stdout); } else { fputc('\\', stdout); fputc(pe, stdout); } }
-                        else if (pe >= '0' && pe <= '7') { int v = pe - '0', nn = 1; while (nn < 3 && *r >= '0' && *r <= '7') { v = v * 8 + (*r++ - '0'); nn++; } fputc(v, stdout); }
-                        else fputc(pe, stdout);
+                        if (pe == 'n') fputc('\n', out); else if (pe == 't') fputc('\t', out); else if (pe == 'r') fputc('\r', out); else if (pe == 'a') fputc('\a', out); else if (pe == 'b') fputc('\b', out); else if (pe == 'f') fputc('\f', out); else if (pe == 'v') fputc('\v', out); else if (pe == 'e' || pe == 'E') fputc(27, out);
+                        else if (pe == 'c') goto printf_done;
+                        else if (pe == 'x') { int v = 0, nn = 0; while (nn < 2 && isxdigit((unsigned char)*r)) { char h = *r++; v = v * 16 + (isdigit((unsigned char)h) ? h - '0' : tolower((unsigned char)h) - 'a' + 10); nn++; } if (nn) fputc(v, out); else fputs("\\x", out); }
+                        else if (pe == 'u' || pe == 'U') { int md = pe == 'u' ? 4 : 8, v = 0, nn = 0; while (nn < md && isxdigit((unsigned char)*r)) { char h = *r++; v = v * 16 + (isdigit((unsigned char)h) ? h - '0' : tolower((unsigned char)h) - 'a' + 10); nn++; } if (nn) { char u8[5]; int un = pc_utf8_encode((unsigned)v, u8); if (un > 0) fwrite(u8, 1, (size_t)un, out); } else { fputc('\\', out); fputc(pe, out); } }
+                        else if (pe >= '0' && pe <= '7') { int v = pe - '0', nn = 1; while (nn < 3 && *r >= '0' && *r <= '7') { v = v * 8 + (*r++ - '0'); nn++; } fputc(v, out); }
+                        else { fputc('\\', out); fputc(pe, out); }
                     }
                 }
-                else if (spec == 'd' || spec == 'i') { snprintf(fmt2, sizeof(fmt2), "%s%sll%c", flags, width, spec); printf(fmt2, (long long)strtoll(arg, NULL, 0)); }
-                else if (spec == 'u' || spec == 'o' || spec == 'x' || spec == 'X') { snprintf(fmt2, sizeof(fmt2), "%s%sll%c", flags, width, spec); printf(fmt2, (unsigned long long)strtoull(arg, NULL, 0)); }
-                else if (spec == 'c') { snprintf(fmt2, sizeof(fmt2), "%s%sc", flags, width); printf(fmt2, (arg && *arg) ? *arg : 0); }
-                else if (spec == 'f' || spec == 'F' || spec == 'e' || spec == 'g') { snprintf(fmt2, sizeof(fmt2), "%s%s%c", flags, width, spec); printf(fmt2, strtod(arg, NULL)); }
-                else { fputc('%', stdout); fputc(spec, stdout); }
+                else if (spec == 'd' || spec == 'i') { snprintf(fmt2, sizeof(fmt2), "%s%sll%c", flags, width, spec); fprintf(out, fmt2, (long long)strtoll(arg, NULL, 0)); }
+                else if (spec == 'u' || spec == 'o' || spec == 'x' || spec == 'X') { snprintf(fmt2, sizeof(fmt2), "%s%sll%c", flags, width, spec); fprintf(out, fmt2, (unsigned long long)strtoull(arg, NULL, 0)); }
+                else if (spec == 'c') { snprintf(fmt2, sizeof(fmt2), "%s%sc", flags, width); fprintf(out, fmt2, (arg && *arg) ? *arg : 0); }
+                else if (spec == 'f' || spec == 'F' || spec == 'e' || spec == 'g') { snprintf(fmt2, sizeof(fmt2), "%s%s%c", flags, width, spec); fprintf(out, fmt2, strtod(arg, NULL)); }
+                else { fputc('%', out); fputc(spec, out); }
             }
         } while (any && ai < n);
+        goto printf_done;
+            printf_done:
+        if (vname) { fclose(out); var_set(vname, capbuf ? capbuf : "", 0); free(capbuf); }
         return 0;
     }
     if (!strcmp(c, "pwd")) { char b[1200]; if (getcwd(b, sizeof(b))) printf("%s\n", b); else return 1; return 0; }
