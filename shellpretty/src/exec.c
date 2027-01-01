@@ -420,6 +420,33 @@ static void sp_append_repl(PcBuf *o, const char *erepl, const char *match, size_
         else pc_buf_appendc(o, *q);
     }
 }
+static char *sp_quote_Q(const char *s)
+{
+    if (!s) s = "";
+    int ctrl = 0; for (const unsigned char *q = (const unsigned char *)s; *q; q++) if (*q < 0x20 || *q == 0x7f) { ctrl = 1; break; }
+    PcBuf b; memset(&b, 0, sizeof(b)); pc_buf_init(&b);
+    if (ctrl) {
+        pc_buf_append(&b, "$'", 2);
+        for (const unsigned char *q = (const unsigned char *)s; *q; q++) {
+            unsigned char c = *q;
+            if (c == '\n') pc_buf_append(&b, "\\n", 2);
+            else if (c == '\t') pc_buf_append(&b, "\\t", 2);
+            else if (c == '\r') pc_buf_append(&b, "\\r", 2);
+            else if (c == '\\') pc_buf_append(&b, "\\\\", 2);
+            else if (c == '\'') pc_buf_append(&b, "\\'", 2);
+            else if (c < 0x20 || c == 0x7f) { char esc[8]; snprintf(esc, sizeof(esc), "\\%03o", (unsigned)c); pc_buf_append(&b, esc, strlen(esc)); }
+            else pc_buf_appendc(&b, (char)c);
+        }
+        pc_buf_appendc(&b, '\'');
+    } else {
+        pc_buf_appendc(&b, '\'');
+        for (const unsigned char *q = (const unsigned char *)s; *q; q++) {
+            if (*q == '\'') pc_buf_append(&b, "'\\''", 4); else pc_buf_appendc(&b, (char)*q);
+        }
+        pc_buf_appendc(&b, '\'');
+    }
+    size_t n = b.len; char *r = pc_buf_take(&b, &n); return r ? r : dupstr("''");
+}
 static char *param_expand(const char *raw, size_t *used, int *quoted)
 {
     /* raw points just after '$' */
@@ -478,7 +505,29 @@ static char *param_expand(const char *raw, size_t *used, int *quoted)
             if (opc == '=') { if (!val) { char *def = expand_one(op + 1); var_set(expr, def, 0); return def; } return dupstr(val); }
         }
         if (expr[0] == '#' && expr[1]) { if (!strcmp(expr, "#@") || !strcmp(expr, "#*")) { snprintf(scratch, sizeof(scratch), "%d", sh.nargs); return dupstr(scratch); } char *v = NULL; const char *nm = expr + 1; int allnum = nm[0] != 0; for (const char *dq = nm; *dq; dq++) if (!isdigit((unsigned char)*dq)) { allnum = 0; break; } if (allnum) { int idx = atoi(nm); v = (idx >= 1 && idx <= sh.nargs) ? sh.args[idx - 1] : NULL; } else v = var_get(nm); snprintf(scratch, sizeof(scratch), "%zu", v ? strlen(v) : 0); return dupstr(scratch); }
-        if (expr[0] == '!' ) { char *v = var_get(expr + 1); return dupstr(v ? v : ""); }
+        if (expr[0] == '!' && expr[1]) {
+            const char *nm = expr + 1; size_t nl = strlen(nm);
+            if (nl > 0 && (nm[nl - 1] == '*' || nm[nl - 1] == '@')) {
+                char pref[256]; size_t pl = nl - 1; if (pl >= sizeof(pref)) pl = sizeof(pref) - 1; memcpy(pref, nm, pl); pref[pl] = 0;
+                const char *names[512]; int cnt = 0;
+                for (Var *v = sh.vars; v && cnt < 512; v = v->next) if (!strncmp(v->name, pref, pl)) names[cnt++] = v->name;
+                for (int i = 0; i < cnt; i++) for (int j = i + 1; j < cnt; j++) if (strcmp(names[i], names[j]) > 0) { const char *t = names[i]; names[i] = names[j]; names[j] = t; }
+                PcBuf nb; memset(&nb, 0, sizeof(nb)); pc_buf_init(&nb); for (int i = 0; i < cnt; i++) { if (i) pc_buf_appendc(&nb, ' '); pc_buf_append(&nb, names[i], strlen(names[i])); }
+                size_t nlen = nb.len; char *nr = pc_buf_take(&nb, &nlen); return nr ? nr : dupstr("");
+            }
+            char *target = var_get(nm);
+            if (!target) { sp_err(sp_line, "%s: invalid indirect expansion", nm); sh.exit_req = 1; sh.exit_code = 1; return dupstr(""); }
+            char *val = var_get(target); return dupstr(val ? val : "");
+        }
+        {
+            char *at = expr;
+            while (isalnum((unsigned char)*at) || *at == '_') at++;
+            if (at > expr && *at == '@') {
+                *at = 0;
+                if (at[1] == 'Q' && at[2] == 0) { char *qv = var_get(expr); return qv ? sp_quote_Q(qv) : dupstr(""); }
+                sp_err(sp_line, "unsupported parameter expansion: ${%s@%s}", expr, at + 1); sh.exit_req = 1; sh.exit_code = 2; return dupstr("");
+            }
+        }
         char *name = expr; char *m = strstr(expr, "##"); size_t skip = 2; if (!m) { m = strstr(expr, "#"); skip = 1; }
         { char *fs = strchr(expr, '/'); if (fs && m && fs < m) m = NULL; }
         if (m) {

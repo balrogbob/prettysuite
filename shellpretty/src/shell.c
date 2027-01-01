@@ -464,10 +464,24 @@ static Cmd *parse_cmd(void)
                     if (!special) {
                         int pos_slice = (nm + 1 < e && (nm[0] == '@' || nm[0] == '*') && nm[1] == ':');
                         if (!pos_slice) {
-                            if (nm < e && (*nm == '!' || *nm == '@' || *nm == '*')) { seterr(*nm == '!' ? "indirect parameter expansion is not supported" : "positional/array parameter expansion is not supported", tv[tp].line); return NULL; }
-                            if (nm < e && (*nm == '#' || *nm == '!')) nm++;
-                            while (nm < e && (isalnum((unsigned char)*nm) || *nm == '_')) nm++;
-                            if (nm < e && (*nm == '@' || *nm == '*')) { seterr("positional/array parameter expansion is not supported", tv[tp].line); return NULL; }
+                            int indirect_ok = 0;
+                            if (nm < e && *nm == '!') {
+                                const char *nb = nm + 1;
+                                if (nb < e && (isalpha((unsigned char)*nb) || *nb == '_')) {
+                                    nb++; while (nb < e && (isalnum((unsigned char)*nb) || *nb == '_')) nb++;
+                                    if (nb == e || (nb + 1 == e && (*nb == '*' || *nb == '@'))) indirect_ok = 1;
+                                }
+                                if (!indirect_ok) { seterr("indirect parameter expansion is not supported", tv[tp].line); return NULL; }
+                            }
+                            if (!indirect_ok) {
+                                if (nm < e && (*nm == '@' || *nm == '*')) { seterr("positional/array parameter expansion is not supported", tv[tp].line); return NULL; }
+                                if (nm < e && (*nm == '#' || *nm == '!')) nm++;
+                                while (nm < e && (isalnum((unsigned char)*nm) || *nm == '_')) nm++;
+                                if (nm < e && (*nm == '@' || *nm == '*')) {
+                                    if (nm[0] == '@' && nm + 2 == e && nm[1] == 'Q') { }
+                                    else { seterr("positional/array parameter expansion is not supported", tv[tp].line); return NULL; }
+                                }
+                            }
                         }
                     }
                 }
