@@ -736,7 +736,7 @@ static int builtin(char **v, int n, Cmd *node)
         return 0;
     }
     if (!strcmp(c, "read")) {
-        int raw = 0, i = 1; while (i < n && v[i][0] == '-') { if (strchr(v[i], 'r')) raw = 1; i++; }
+        int raw = 0, i = 1; while (i < n && v[i][0] == '-') { if (!strcmp(v[i], "--")) { i++; break; } if (!strcmp(v[i], "-r")) { raw = 1; i++; continue; } if (!strcmp(v[i], "-")) break; sp_err(node->line, "read: unsupported option %s", v[i]); return 2; }
         PcBuf line; memset(&line, 0, sizeof(line)); pc_buf_init(&line); char ch = 0; int gotany = 0; int more = 0;
         do {
             more = 0; int saw_nl = 0;

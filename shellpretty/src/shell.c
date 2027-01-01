@@ -312,6 +312,13 @@ static Cmd *parse_cmd(void)
             const char *s = tv[tp].s;
             if (saw && (opp("}") || opp(")") || opp(";;"))) break;
             if (tp + 2 < tn && tv[tp + 1].type == TOP && !strcmp(tv[tp + 1].s, "(") && tv[tp + 2].type == TOP && !strcmp(tv[tp + 2].s, ")")) { seterr("function definition not allowed here", tv[tp].line); return NULL; }
+            {
+                int arr = 0; const char *eq = strchr(s, '=');
+                if (eq && eq > s && !saw) { for (const char *q = s; q < eq; q++) if (*q == '[' || *q == ']') arr = 1; }
+                for (const char *q = s; (q = strstr(q, "${")) != NULL; q += 2) { const char *e = strchr(q, '}'); if (e && memchr(q, '[', (size_t)(e - q))) arr = 1; }
+                for (const char *q = s; (q = strstr(q, "$((")) != NULL; q += 3) { const char *e = strstr(q, "))"); if (e && memchr(q, '[', (size_t)(e - q))) arr = 1; }
+                if (arr) { seterr("arrays are not supported", tv[tp].line); return NULL; }
+            }
             addw(c, s, tv[tp].line); saw = 1; tp++;
             if (opp("(")) { seterr("arrays are not supported", tv[tp].line); return NULL; }
             continue;
