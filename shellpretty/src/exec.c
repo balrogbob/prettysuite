@@ -133,39 +133,54 @@ int glob_match(const char *p, const char *s)
 }
 
 /* --------------------------- arithmetic evaluator --------------------------- */
-typedef struct { const char *p; int bad; } Ar;
+typedef struct { const char *p; int bad; int noeval; } Ar;
 static long long ar_expr(Ar *a);
 static long long ar_assign(Ar *a);
 static void ar_ws(Ar *a) { while (isspace((unsigned char)*a->p)) a->p++; }
+static void ar_store(Ar *a, const char *nm, long long v) { if (a->noeval) return; char b[32]; snprintf(b, sizeof(b), "%lld", v); var_set(nm, b, 0); }
 static long long ar_prim(Ar *a)
 {
     ar_ws(a);
     if (*a->p == '(') { a->p++; long long v = ar_expr(a); ar_ws(a); if (*a->p == ')') a->p++; return v; }
+    if ((a->p[0] == '+' || a->p[0] == '-') && a->p[1] == a->p[0]) {
+        char op = a->p[0]; const char *q = a->p + 2; while (isspace((unsigned char)*q)) q++;
+        if (isalpha((unsigned char)*q) || *q == '_') {
+            const char *ns = q; while (isalnum((unsigned char)*q) || *q == '_') q++;
+            char nm[128]; size_t l = (size_t)(q - ns); if (l > 127) l = 127; memcpy(nm, ns, l); nm[l] = 0;
+            char *ov = var_get(nm); long long nv = (ov ? atoll(ov) : 0) + (op == '+' ? 1 : -1);
+            ar_store(a, nm, nv); a->p = q; return nv;
+        }
+    }
     if (*a->p == '+') { a->p++; return ar_prim(a); }
     if (*a->p == '-') { a->p++; return -ar_prim(a); }
     if (*a->p == '!') { a->p++; return !ar_prim(a); }
     if (*a->p == '~') { a->p++; return ~ar_prim(a); }
     if (*a->p == '$') { a->p++; const char *s = a->p; while (isalnum((unsigned char)*a->p) || *a->p == '_') a->p++; char nm[128]; size_t n = (size_t)(a->p - s); if (n >= sizeof(nm)) n = sizeof(nm) - 1; memcpy(nm, s, n); nm[n] = 0; char *v = var_get(nm); return v ? atoll(v) : 0; }
     if (isdigit((unsigned char)*a->p)) { char *e; long long v = strtoll(a->p, &e, 0); a->p = e; return v; }
-    if (isalpha((unsigned char)*a->p) || *a->p == '_') { const char *s = a->p; while (isalnum((unsigned char)*a->p) || *a->p == '_') a->p++; char nm[128]; size_t n = (size_t)(a->p - s); if (n >= sizeof(nm)) n = sizeof(nm) - 1; memcpy(nm, s, n); nm[n] = 0; char *v = var_get(nm); return v ? atoll(v) : 0; }
+    if (isalpha((unsigned char)*a->p) || *a->p == '_') { const char *s = a->p; while (isalnum((unsigned char)*a->p) || *a->p == '_') a->p++; char nm[128]; size_t n = (size_t)(a->p - s); if (n >= sizeof(nm)) n = sizeof(nm) - 1; memcpy(nm, s, n); nm[n] = 0; char *v = var_get(nm); long long val = v ? atoll(v) : 0; if ((a->p[0] == '+' || a->p[0] == '-') && a->p[1] == a->p[0]) { char op = a->p[0]; ar_store(a, nm, val + (op == '+' ? 1 : -1)); a->p += 2; return val; } return val; }
     a->bad = 1; return 0;
 }
-static long long ar_mul(Ar *a) { long long v = ar_prim(a); for (;;) { ar_ws(a); if (a->p[0] == '*' && a->p[1] == '*') { a->p += 2; long long e = ar_prim(a); long long r = 1; if (e < 0) { v = 0; continue; } while (e-- > 0) r *= v; v = r; } else if (*a->p == '*') { a->p++; v *= ar_prim(a); } else if (*a->p == '/') { a->p++; long long d = ar_prim(a); if (!d) { a->bad = 1; v = 0; } else v /= d; } else if (*a->p == '%') { a->p++; long long d = ar_prim(a); if (!d) { a->bad = 1; v = 0; } else v %= d; } else return v; } }
+static long long ar_mul(Ar *a) { long long v = ar_prim(a); for (;;) { ar_ws(a); if (a->p[0] == '*' && a->p[1] == '*') { a->p += 2; long long e = ar_prim(a); long long r = 1; if (e < 0) { v = 0; continue; } while (e-- > 0) r *= v; v = r; } else if (*a->p == '*') { a->p++; v *= ar_prim(a); } else if (*a->p == '/') { a->p++; long long d = ar_prim(a); if (!d) { if (!a->noeval) a->bad = 1; v = 0; } else v /= d; } else if (*a->p == '%') { a->p++; long long d = ar_prim(a); if (!d) { if (!a->noeval) a->bad = 1; v = 0; } else v %= d; } else return v; } }
 static long long ar_add(Ar *a) { long long v = ar_mul(a); for (;;) { ar_ws(a); if (*a->p == '+') { a->p++; v += ar_mul(a); } else if (*a->p == '-') { a->p++; v -= ar_mul(a); } else return v; } }
 static long long ar_shift(Ar *a) { long long v = ar_add(a); for (;;) { ar_ws(a); if (a->p[0] == '<' && a->p[1] == '<') { a->p += 2; v <<= ar_add(a); } else if (a->p[0] == '>' && a->p[1] == '>') { a->p += 2; v >>= ar_add(a); } else return v; } }
 static long long ar_rel(Ar *a) { long long v = ar_shift(a); for (;;) { ar_ws(a); if (!strncmp(a->p, "<=", 2)) { a->p += 2; v = v <= ar_shift(a); } else if (!strncmp(a->p, ">=", 2)) { a->p += 2; v = v >= ar_shift(a); } else if (!strncmp(a->p, "==", 2)) { a->p += 2; v = v == ar_shift(a); } else if (!strncmp(a->p, "!=", 2)) { a->p += 2; v = v != ar_shift(a); } else if (*a->p == '<') { a->p++; v = v < ar_shift(a); } else if (*a->p == '>') { a->p++; v = v > ar_shift(a); } else return v; } }
 static long long ar_bitand(Ar *a) { long long v = ar_rel(a); for (;;) { ar_ws(a); if (*a->p == '&' && a->p[1] != '&') { a->p++; v &= ar_rel(a); } else return v; } }
 static long long ar_bitxor(Ar *a) { long long v = ar_bitand(a); for (;;) { ar_ws(a); if (*a->p == '^') { a->p++; v ^= ar_bitand(a); } else return v; } }
 static long long ar_bitor(Ar *a) { long long v = ar_bitxor(a); for (;;) { ar_ws(a); if (*a->p == '|' && a->p[1] != '|') { a->p++; v |= ar_bitxor(a); } else return v; } }
-static long long ar_land(Ar *a) { long long v = ar_bitor(a); for (;;) { ar_ws(a); if (a->p[0] == '&' && a->p[1] == '&') { a->p += 2; long long r = ar_bitor(a); v = v && r; } else return v; } }
-static long long ar_lor(Ar *a) { long long v = ar_land(a); for (;;) { ar_ws(a); if (a->p[0] == '|' && a->p[1] == '|') { a->p += 2; long long r = ar_land(a); v = v || r; } else return v; } }
+static long long ar_land(Ar *a) { long long v = ar_bitor(a); for (;;) { ar_ws(a); if (a->p[0] == '&' && a->p[1] == '&') { a->p += 2; int save = a->noeval; if (!v) a->noeval = 1; long long r = ar_bitor(a); a->noeval = save; v = (v != 0 && r != 0); } else return v; } }
+static long long ar_lor(Ar *a) { long long v = ar_land(a); for (;;) { ar_ws(a); if (a->p[0] == '|' && a->p[1] == '|') { a->p += 2; int save = a->noeval; if (v) a->noeval = 1; long long r = ar_land(a); a->noeval = save; v = (v != 0 || r != 0); } else return v; } }
 static long long ar_cond(Ar *a)
 {
     long long c = ar_lor(a); ar_ws(a);
     if (*a->p == '?') {
-        a->p++; long long t = ar_expr(a); ar_ws(a);
+        a->p++; int save = a->noeval;
+        if (!c) a->noeval = 1;
+        long long t = ar_expr(a); ar_ws(a);
+        a->noeval = save;
         if (*a->p == ':') a->p++; else a->bad = 1;
-        long long f = ar_cond(a);
+        if (c) a->noeval = 1;
+        long long f = ar_assign(a);
+        a->noeval = save;
         return c ? t : f;
     }
     return c;
@@ -180,7 +195,7 @@ static long long ar_assign(Ar *a)
             const char *ns = q; while (isalnum((unsigned char)*q) || *q == '_') q++;
             char nm[128]; size_t l = (size_t)(q - ns); if (l > 127) l = 127; memcpy(nm, ns, l); nm[l] = 0;
             char *ov = var_get(nm); long long nv = (ov ? atoll(ov) : 0) + (op == '+' ? 1 : -1);
-            char b[32]; snprintf(b, sizeof(b), "%lld", nv); var_set(nm, b, 0); a->p = q; return nv;
+            ar_store(a, nm, nv); a->p = q; return nv;
         }
     }
     if (isalpha((unsigned char)*a->p) || *a->p == '_') {
@@ -190,23 +205,23 @@ static long long ar_assign(Ar *a)
         if ((q[0] == '<' || q[0] == '>') && q[1] == q[0] && q[2] == '=') {
             char op = q[0]; a->p = q + 3; long long rhs = ar_assign(a);
             long long old = atoll(var_get(nm) ? var_get(nm) : "0"), nv = op == '<' ? (old << rhs) : (old >> rhs);
-            char b[32]; snprintf(b, sizeof(b), "%lld", nv); var_set(nm, b, 0); return nv;
+            ar_store(a, nm, nv); return nv;
         }
         if ((q[0] == '&' || q[0] == '|' || q[0] == '^') && q[1] == '=') {
             char op = q[0]; a->p = q + 2; long long rhs = ar_assign(a);
             long long old = atoll(var_get(nm) ? var_get(nm) : "0"), nv = op == '&' ? (old & rhs) : op == '|' ? (old | rhs) : (old ^ rhs);
-            char b[32]; snprintf(b, sizeof(b), "%lld", nv); var_set(nm, b, 0); return nv;
+            ar_store(a, nm, nv); return nv;
         }
         if ((q[0] == '+' || q[0] == '-' || q[0] == '*' || q[0] == '/' || q[0] == '%') && q[1] == '=') {
             char op = q[0]; a->p = q + 2; long long rhs = ar_assign(a);
             long long old = atoll(var_get(nm) ? var_get(nm) : "0"), nv = old;
-            if (op == '+') nv = old + rhs; else if (op == '-') nv = old - rhs; else if (op == '*') nv = old * rhs; else if (op == '/') { if (!rhs) { a->bad = 1; nv = 0; } else nv = old / rhs; } else { if (!rhs) { a->bad = 1; nv = 0; } else nv = old % rhs; }
-            char b[32]; snprintf(b, sizeof(b), "%lld", nv); var_set(nm, b, 0); return nv;
+            if (op == '+') nv = old + rhs; else if (op == '-') nv = old - rhs; else if (op == '*') nv = old * rhs; else if (op == '/') { if (!rhs) { if (!a->noeval) a->bad = 1; nv = 0; } else nv = old / rhs; } else { if (!rhs) { if (!a->noeval) a->bad = 1; nv = 0; } else nv = old % rhs; }
+            ar_store(a, nm, nv); return nv;
         }
-        if (*q == '=' && q[1] != '=') { a->p = q + 1; long long rhs = ar_assign(a); char b[32]; snprintf(b, sizeof(b), "%lld", rhs); var_set(nm, b, 0); return rhs; }
+        if (*q == '=' && q[1] != '=') { a->p = q + 1; long long rhs = ar_assign(a); ar_store(a, nm, rhs); return rhs; }
         if ((q[0] == '+' || q[0] == '-') && q[1] == q[0]) {
             long long old = atoll(var_get(nm) ? var_get(nm) : "0"); long long nv = old + (q[0] == '+' ? 1 : -1);
-            char b[32]; snprintf(b, sizeof(b), "%lld", nv); var_set(nm, b, 0); a->p = q + 2; return old;
+            ar_store(a, nm, nv); a->p = q + 2; return old;
         }
     }
     a->p = save; return ar_cond(a);
