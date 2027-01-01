@@ -18,6 +18,7 @@
 
 extern char **environ;
 int sp_line;
+static int sp_last_subst_status = -1;
 static int g_null_wr = -2;
 static void child_exit(int c) { fflush(stdout); fflush(stderr); _exit(c); }
 
@@ -190,7 +191,7 @@ static char *param_expand(const char *raw, size_t *used, int *quoted)
         int depth = 1; const char *q = p + 1;
         if (*q == '(') { const char *s = q + 2; int d = 2; while (*s && d > 0) { if (*s == '(') d++; else if (*s == ')') d--; if (d > 0) s++; } size_t n = (size_t)(s - (q + 1)); char a[512]; if (n >= sizeof(a)) n = sizeof(a) - 1; memcpy(a, q + 1, n); a[n] = 0; char *ea = expand_one(a); int bad = 0; long long v = arith(ea, &bad); free(ea); snprintf(scratch, sizeof(scratch), "%lld", v); *used = (size_t)(s - p + 1); return dupstr(scratch); }
         q = p + 1; depth = 1; while (*q && depth > 0) { if (*q == '(') depth++; else if (*q == ')') depth--; if (depth > 0) q++; }
-        size_t n = (size_t)(q - (p + 1)); char *code = malloc(n + 1); memcpy(code, p + 1, n); code[n] = 0; char *r = command_subst(code); free(code); *used = (size_t)(q - p + 2); return r;
+        size_t n = (size_t)(q - (p + 1)); char *code = malloc(n + 1); memcpy(code, p + 1, n); code[n] = 0; char *r = command_subst(code); free(code); *used = (size_t)(q - p + 1); return r;
     }
     if (isdigit((unsigned char)*p)) { int idx = 0; while (isdigit((unsigned char)*p)) { idx = idx * 10 + (*p - '0'); p++; *used += 1; } *used = (size_t)(p - raw); return dupstr((idx >= 1 && idx <= sh.nargs) ? sh.args[idx - 1] : ""); }
     if (isalpha((unsigned char)*p) || *p == '_') { const char *s = p; while (isalnum((unsigned char)*p) || *p == '_') p++; size_t n = (size_t)(p - s); char nm[128]; if (n >= sizeof(nm)) n = sizeof(nm) - 1; memcpy(nm, s, n); nm[n] = 0; *used = (size_t)(p - raw); char *v = var_get(nm); if (!v && sh.opt_u) { sp_err(sp_line, "%s: unbound variable", nm); sh.exit_req = 1; sh.exit_code = 1; } return dupstr(v ? v : ""); }
@@ -393,6 +394,7 @@ static char *command_subst(const char *code)
     Shell snap = sh; Cmd *root = NULL; char err[400]; int rc = 0;
     if (parse_script(code, &root, err, sizeof(err)) != 0) { fprintf(stderr, "shellpretty: %s\n", err); rc = 2; }
     else { rc = eval_cmd(root); if (snap.exit_req) rc = snap.exit_code; }
+    sp_last_subst_status = rc & 255;
     fflush(stdout); if (saved >= 0) { dup2(saved, 1); close(saved); }
     sh = snap; sh.exit_req = 0; sh.exit_code = 0; sh.ret_flag = 0; sh.brk = 0; sh.cont = 0;
     PcBuf b; memset(&b, 0, sizeof(b)); pc_buf_init(&b); fd = open(cpath, O_RDONLY);
@@ -407,6 +409,7 @@ static char *command_subst(const char *code)
     close(pp[1]); PcBuf b; memset(&b, 0, sizeof(b)); pc_buf_init(&b); char buf[4096]; ssize_t n;
     while ((n = read(pp[0], buf, sizeof(buf))) > 0) pc_buf_append(&b, buf, (size_t)n);
     close(pp[0]); int st = 0; waitpid(pid, &st, 0);
+    sp_last_subst_status = WIFEXITED(st) ? WEXITSTATUS(st) : (WIFSIGNALED(st) ? 128 + WTERMSIG(st) : 1);
     if (b.len) { while (b.len && (b.s[b.len - 1] == '\n' || b.s[b.len - 1] == '\r')) b.len--; b.s[b.len] = 0; }
     size_t l = b.len; char *r = pc_buf_take(&b, &l); return r ? r : dupstr("");
 #endif
@@ -437,6 +440,19 @@ static int null_write_fd(void)
     return open("/dev/null", O_WRONLY);
 #endif
 }
+static int make_mem_input(const char *data, size_t len)
+{
+    static unsigned long hseq = 0;
+    char path[1400];
+    if (sp_temp_path("here", ++hseq, path, sizeof(path)) != 0) return -1;
+    int fd = open(path, O_RDWR | O_CREAT | O_TRUNC, 0666);
+    if (fd < 0) return -1;
+    size_t off = 0;
+    while (off < len) { ssize_t w = write(fd, data + off, len - off); if (w <= 0) break; off += (size_t)w; }
+    if (off != len || lseek(fd, 0, SEEK_SET) < 0) { close(fd); unlink(path); return -1; }
+    unlink(path);
+    return fd;
+}
 static int apply_redirs(Redir *r)
 {
     for (; r; r = r->next) {
@@ -449,10 +465,10 @@ static int apply_redirs(Redir *r)
             if (fd < 0) return -1; dup2(fd, 1); dup2(fd, 2); if (fd > 2) close(fd); continue;
         }
         if (r->kind == 10 || r->kind == 11) {
-            int p[2]; if (pipe(p) != 0) return -1;
             char *body = r->here_expand ? expand_heredoc(r->here ? r->here : "") : dupstr(r->here ? r->here : "");
-            size_t len = strlen(body), off = 0; while (off < len) { ssize_t w = write(p[1], body + off, len - off); if (w <= 0) break; off += (size_t)w; }
-            free(body); close(p[1]); dup2(p[0], 0); close(p[0]); continue;
+            int hfd = make_mem_input(body, strlen(body));
+            free(body); if (hfd < 0) return -1;
+            dup2(hfd, 0); if (hfd > 0) close(hfd); continue;
         }
         char *t = r->target ? expand_one(r->target->raw) : NULL;
         if (!t) return -1;
@@ -461,8 +477,9 @@ static int apply_redirs(Redir *r)
         else if (r->kind == 2 || r->kind == 4) { if (isnull) fd = null_write_fd(); else fd = open(t, O_WRONLY | O_CREAT | O_TRUNC, 0666); }
         else if (r->kind == 3 || r->kind == 5) { if (isnull) fd = null_write_fd(); else fd = open(t, O_WRONLY | O_CREAT | O_APPEND, 0666); }
         else if (r->kind == 9) {
-            int p[2]; if (pipe(p) != 0) { free(t); return -1; }
-            char *s = pc_strdup(t); size_t l = strlen(s); if (l) write(p[1], s, l); if (write(p[1], "\n", 1) < 0) {} free(s); close(p[1]); dup2(p[0], 0); close(p[0]); free(t); continue;
+            PcBuf hb; memset(&hb, 0, sizeof(hb)); pc_buf_init(&hb); pc_buf_append(&hb, t, strlen(t)); pc_buf_appendc(&hb, '\n');
+            int hfd = make_mem_input(hb.s ? hb.s : "", hb.len); pc_buf_free(&hb); free(t); if (hfd < 0) return -1;
+            dup2(hfd, 0); if (hfd > 0) close(hfd); continue;
         }
         free(t);
         if (fd < 0) return -1;
@@ -795,6 +812,7 @@ static int eval_simple(Cmd *c)
     char **words = NULL; int nw_exp = 0;
     Word *bare = malloc(sizeof(Word) * (size_t)(nw > 0 ? nw : 1));
     for (int i = 0; i < nw; i++) bare[i] = c->words[first_cmd + i];
+    sp_last_subst_status = -1;
     if (nw > 0) nw_exp = expand_words(bare, nw, &words);
     free(bare);
     if (sh.exit_req) { for (int i = 0; i < nw_exp; i++) free(words[i]); free(words); return sh.exit_code; }
@@ -807,7 +825,10 @@ static int eval_simple(Cmd *c)
         if (nw_exp == 0) var_set(nm, val, 0); else if (np < 32) { prefix_names[np] = dupstr(nm); prefix_vals[np] = dupstr(val); np++; }
         free(val);
     }
-    if (nw_exp == 0) { free(words); return 0; }
+    if (nw_exp == 1 && words[0] && words[0][0] == '\0' && c->nw > first_cmd && !strncmp(c->words[first_cmd].raw, "$(", 2)) {
+        free(words[0]); free(words); words = NULL; nw_exp = 0;
+    }
+    if (nw_exp == 0) { int sr = sp_last_subst_status; free(words); if (sr >= 0) { sh.status = sr; return sr; } return 0; }
     argv0 = words[0];
     /* functions */
     for (Func *fn = sh.funcs; fn; fn = fn->next) if (!strcmp(fn->name, argv0)) {
