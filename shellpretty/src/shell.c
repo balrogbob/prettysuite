@@ -58,8 +58,9 @@ static int lex_all(const char *src, char *err, size_t ec)
                     { size_t al = ll - ts; if (al && ls[ts + al - 1] == '\r') al--; pc_buf_append(&b, ls + ts, al); } if (le) { pc_buf_appendc(&b, '\n'); i += (int)ll + 1; line++; } else i += (int)ll;
                     if (!le) break;
                 }
-                h->here = b.s ? b.s : pc_strdup(""); np = 0;
+                h->here = b.s ? b.s : pc_strdup("");
             }
+            np = 0;
             tok(TNL, "\n", 1, nl); continue;
         }
         if (c == '#') { while (i < n && src[i] != '\n') i++; continue; }
@@ -185,8 +186,9 @@ static Cmd *parse_list(int stop), *parse_cmd(void);
 static Cmd *parse_pipe(void)
 {
     int neg = 0, line = tv[tp].line; if (wd("!")) { neg = 1; tp++; }
-    Cmd *l = parse_cmd(); if (!l) return NULL; l->neg ^= neg;
+    Cmd *l = parse_cmd(); if (!l) return NULL;
     while (opp("|")) { tp++; skipnl(); Cmd *r = parse_cmd(); if (!r) return NULL; Cmd *p = ncmd(C_PIPE, line); p->left = l; p->right = r; l = p; }
+    l->neg ^= neg;
     return l;
 }
 static Cmd *parse_andor(void)
