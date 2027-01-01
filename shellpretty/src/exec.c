@@ -69,6 +69,27 @@ static void sp_install_handlers(void)
 
 static char *dupstr(const char *s) { return pc_strdup(s ? s : ""); }
 char *trim_crlf(char *s) { size_t n = strlen(s); while (n > 0 && (s[n - 1] == '\n' || s[n - 1] == '\r')) s[--n] = 0; return s; }
+static char sp_dyn_bufs[20][128]; static int sp_dyn_slot = 0;
+static const char *sp_dyn_store(const char *v) { sp_dyn_slot = (sp_dyn_slot + 1) % 20; strncpy(sp_dyn_bufs[sp_dyn_slot], v, 127); sp_dyn_bufs[sp_dyn_slot][127] = 0; return sp_dyn_bufs[sp_dyn_slot]; }
+static unsigned long long sp_rand_state = 0;
+static unsigned long long sp_rand_next(void)
+{
+    if (!sp_rand_state) sp_rand_state = ((unsigned long long)time(NULL) ^ ((unsigned long long)getpid() << 17) ^ 0x9e3779b97f4a7c15ULL);
+    unsigned long long x = sp_rand_state; x ^= x << 13; x ^= x >> 7; x ^= x << 17; sp_rand_state = x; return x;
+}
+static time_t sp_seconds_start = 0; static long long sp_seconds_base = 0;
+static const char *sp_dyn_shellopts(void)
+{
+    PcBuf b; memset(&b, 0, sizeof(b)); pc_buf_init(&b);
+    pc_buf_append(&b, "braceexpand:", 12);
+    if (sh.opt_e) pc_buf_append(&b, "errexit:", 8);
+    pc_buf_append(&b, "hashall:interactive-comments", 28);
+    if (sh.opt_f) pc_buf_append(&b, ":noglob", 7);
+    if (sh.opt_u) pc_buf_append(&b, ":nounset", 8);
+    if (sh.pipefail) pc_buf_append(&b, ":pipefail", 9);
+    if (sh.opt_x) pc_buf_append(&b, ":xtrace", 7);
+    size_t n = b.len; char *r = pc_buf_take(&b, &n); const char *res = sp_dyn_store(r ? r : ""); free(r); return res;
+}
 
 static const char *sp_ro_names[256]; static int sp_ro_count = 0;
 static const char *sp_int_names[256]; static int sp_int_count = 0; static int sp_in_int_assign = 0;
@@ -88,9 +109,32 @@ static void sp_mark_lower(const char *n) { if (!sp_is_lower(n) && sp_lower_count
 static void sp_unmark_upper(const char *n) { for (int i = 0; i < sp_upper_count; i++) if (!strcmp(sp_upper_names[i], n)) { for (int j = i; j + 1 < sp_upper_count; j++) sp_upper_names[j] = sp_upper_names[j + 1]; sp_upper_count--; return; } }
 static void sp_unmark_lower(const char *n) { for (int i = 0; i < sp_lower_count; i++) if (!strcmp(sp_lower_names[i], n)) { for (int j = i; j + 1 < sp_lower_count; j++) sp_lower_names[j] = sp_lower_names[j + 1]; sp_lower_count--; return; } }
 Var *vfind(const char *n) { for (Var *v = sh.vars; v; v = v->next) if (!strcmp(v->name, n)) return v; return NULL; }
-char *var_get(const char *n) { Var *v = vfind(n); return v ? v->val : NULL; }
+char *var_get(const char *n)
+{
+    if (!strcmp(n, "RANDOM")) { char b[32]; snprintf(b, sizeof(b), "%u", (unsigned)(sp_rand_next() & 0x7fff)); return (char *)sp_dyn_store(b); }
+    if (!strcmp(n, "SRANDOM")) { char b[32]; snprintf(b, sizeof(b), "%u", (unsigned)(sp_rand_next() & 0xffffffffULL)); return (char *)sp_dyn_store(b); }
+    if (!strcmp(n, "SECONDS")) { time_t now = time(NULL); if (!sp_seconds_start) sp_seconds_start = now; char b[32]; snprintf(b, sizeof(b), "%lld", sp_seconds_base + (long long)(now - sp_seconds_start)); return (char *)sp_dyn_store(b); }
+    if (!strcmp(n, "LINENO")) { char b[32]; snprintf(b, sizeof(b), "%d", sp_line > 0 ? sp_line : 1); return (char *)sp_dyn_store(b); }
+    if (!strcmp(n, "UID")) { char b[32]; snprintf(b, sizeof(b), "%ld", (long)getuid()); return (char *)sp_dyn_store(b); }
+    if (!strcmp(n, "EUID")) { char b[32]; snprintf(b, sizeof(b), "%ld", (long)geteuid()); return (char *)sp_dyn_store(b); }
+    if (!strcmp(n, "PPID")) { char b[32]; snprintf(b, sizeof(b), "%ld", (long)getppid()); return (char *)sp_dyn_store(b); }
+    if (!strcmp(n, "BASHPID")) { char b[32]; snprintf(b, sizeof(b), "%ld", (long)getpid()); return (char *)sp_dyn_store(b); }
+    if (!strcmp(n, "BASH_SUBSHELL")) return "0";
+    if (!strcmp(n, "EPOCHSECONDS")) { char b[32]; snprintf(b, sizeof(b), "%lld", (long long)time(NULL)); return (char *)sp_dyn_store(b); }
+    if (!strcmp(n, "EPOCHREALTIME")) { struct timespec ts; memset(&ts, 0, sizeof(ts)); if (timespec_get(&ts, TIME_UTC) != TIME_UTC) { ts.tv_sec = time(NULL); ts.tv_nsec = 0; } char b[64]; snprintf(b, sizeof(b), "%lld.%06ld", (long long)ts.tv_sec, (long)(ts.tv_nsec / 1000)); return (char *)sp_dyn_store(b); }
+    Var *v = vfind(n); if (v) return v->val;
+    if (!strcmp(n, "SHELLOPTS")) return sp_dyn_shellopts();
+    if (!strcmp(n, "OSTYPE")) return "linux-gnu";
+    if (!strcmp(n, "MACHTYPE")) return "x86_64-pc-linux-gnu";
+    if (!strcmp(n, "HOSTTYPE")) return "x86_64";
+    if (!strcmp(n, "HOSTNAME")) { char hn[256]; if (gethostname(hn, sizeof(hn)) != 0) hn[0] = 0; hn[sizeof(hn) - 1] = 0; return sp_dyn_store(hn); }
+    return NULL;
+}
 void var_set(const char *n, const char *val, int exported)
 {
+    if (!strcmp(n, "RANDOM")) { unsigned long long seed = strtoull(val ? val : "0", NULL, 10); sp_rand_state = seed ? seed : 0x9e3779b97f4a7c15ULL; return; }
+    if (!strcmp(n, "SECONDS")) { sp_seconds_base = strtoll(val ? val : "0", NULL, 10); sp_seconds_start = time(NULL); return; }
+    if (!strcmp(n, "UID") || !strcmp(n, "EUID") || !strcmp(n, "GID") || !strcmp(n, "EGID") || !strcmp(n, "PPID") || !strcmp(n, "BASHPID")) { sp_err(0, "%s: readonly variable", n); sh.exit_req = 1; sh.exit_code = 1; return; }
     if (sp_is_readonly(n)) { sp_err(0, "%s: readonly variable", n); sh.exit_req = 1; sh.exit_code = 1; return; }
     char numbuf[32];
     if (sp_is_integer(n) && !sp_in_int_assign) {
