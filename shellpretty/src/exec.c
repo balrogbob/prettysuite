@@ -86,6 +86,26 @@ static char *sp_rematch[SP_REMATCH_MAX]; static int sp_rematch_n = 0;
 typedef struct { char name[128]; const char *call_file; const char *body_file; int call_line; } SpCallFrame;
 static SpCallFrame sp_calls[SP_CALL_MAX]; static int sp_call_n = 0; static int sp_call_bias = 0;
 static void sp_call_init_main(const char *file) { memset(sp_calls, 0, sizeof(sp_calls)); sp_call_n = 1; sp_call_bias = 0; sp_calls[0].call_file = file; sp_calls[0].body_file = file; }
+static int sp_fs_scriptmode(void) { return sp_call_n > 0 && sp_calls[0].call_file != NULL; }
+static int sp_nfunc_frames(void) { return sp_call_n > 1 ? sp_call_n - 1 : 0; }
+static int sp_funcname_count(void) { int nf = sp_nfunc_frames(); return nf + ((nf > 0 && sp_fs_scriptmode()) ? 1 : 0); }
+static const char *sp_funcname_at(int idx)
+{
+    int nf = sp_nfunc_frames(), cnt = sp_funcname_count();
+    if (idx < 0) idx = cnt + idx;
+    if (idx < 0 || idx >= cnt) return "";
+    if (idx < nf) return sp_calls[sp_call_n - 1 - idx].name;
+    return "main";
+}
+static int sp_bashsource_count(void) { int nf = sp_nfunc_frames(); return nf + (sp_fs_scriptmode() ? 1 : 0); }
+static const char *sp_bashsource_at(int idx)
+{
+    int nf = sp_nfunc_frames(), cnt = sp_bashsource_count();
+    if (idx < 0) idx = cnt + idx;
+    if (idx < 0 || idx >= cnt) return "";
+    if (idx < nf) { const char *bf = sp_calls[sp_call_n - 1 - idx].body_file; return bf ? bf : ""; }
+    return sp_calls[0].body_file ? sp_calls[0].body_file : "";
+}
 static void sp_rematch_clear(void) { for (int i = 0; i < SP_REMATCH_MAX; i++) { free(sp_rematch[i]); sp_rematch[i] = NULL; } sp_rematch_n = 0; }
 static void sp_rematch_set(const char *text, const int *caps, int ngroups)
 {
@@ -177,6 +197,7 @@ char *var_get(const char *n)
     if (!strcmp(n, "BASH_SUBSHELL")) return "0";
     if (!strcmp(n, "PIPESTATUS")) { char b[32]; snprintf(b, sizeof(b), "%d", sp_pipe_status[0]); return sp_dyn_store(b); }
     if (!strcmp(n, "BASH_REMATCH")) return sp_rematch_n > 0 && sp_rematch[0] ? sp_rematch[0] : "";
+    if (!strcmp(n, "BASH_SOURCE")) return (char *)sp_bashsource_at(0);
     if (!strcmp(n, "BASHOPTS")) return sp_dyn_bashopts();
     if (!strcmp(n, "EPOCHSECONDS")) { char b[32]; snprintf(b, sizeof(b), "%lld", (long long)time(NULL)); return (char *)sp_dyn_store(b); }
     if (!strcmp(n, "EPOCHREALTIME")) { struct timespec ts; memset(&ts, 0, sizeof(ts)); if (timespec_get(&ts, TIME_UTC) != TIME_UTC) { ts.tv_sec = time(NULL); ts.tv_nsec = 0; } char b[64]; snprintf(b, sizeof(b), "%lld.%06ld", (long long)ts.tv_sec, (long)(ts.tv_nsec / 1000)); return (char *)sp_dyn_store(b); }
@@ -710,6 +731,24 @@ static char *param_expand(const char *raw, size_t *used, int *quoted)
         if (!strcmp(expr, "?")) { snprintf(scratch, sizeof(scratch), "%d", sh.status); return dupstr(scratch); }
         if (!strcmp(expr, "#")) { snprintf(scratch, sizeof(scratch), "%d", sh.nargs); return dupstr(scratch); }
         if (!strcmp(expr, "$")) { snprintf(scratch, sizeof(scratch), "%ld", (long)getpid()); return dupstr(scratch); }
+        if (!strcmp(expr, "#FUNCNAME[@]") || !strcmp(expr, "#FUNCNAME[*]")) { snprintf(scratch, sizeof(scratch), "%d", sp_funcname_count()); return dupstr(scratch); }
+        if (!strncmp(expr, "FUNCNAME[", 9)) {
+            const char *fi = expr + 9;
+            if (!strcmp(fi, "@]") || !strcmp(fi, "*]")) { PcBuf fb; memset(&fb, 0, sizeof(fb)); pc_buf_init(&fb); int fc = sp_funcname_count(); for (int k = 0; k < fc; k++) { if (k) pc_buf_appendc(&fb, ' '); const char *fv = sp_funcname_at(k); pc_buf_append(&fb, fv, strlen(fv)); } size_t fn = fb.len; char *fr = pc_buf_take(&fb, &fn); return fr ? fr : dupstr(""); }
+            int fneg = 0; if (*fi == '-') { fneg = 1; fi++; }
+            int fidx = 0; int fok = fi[0] >= '0' && fi[0] <= '9';
+            while (*fi >= '0' && *fi <= '9') { fidx = fidx * 10 + (*fi - '0'); fi++; }
+            if (fok && fi[0] == ']' && fi[1] == 0) { if (fneg) fidx = sp_funcname_count() - fidx; return dupstr(sp_funcname_at(fidx)); }
+        }
+        if (!strcmp(expr, "#BASH_SOURCE[@]") || !strcmp(expr, "#BASH_SOURCE[*]")) { snprintf(scratch, sizeof(scratch), "%d", sp_bashsource_count()); return dupstr(scratch); }
+        if (!strncmp(expr, "BASH_SOURCE[", 12)) {
+            const char *bi = expr + 12;
+            if (!strcmp(bi, "@]") || !strcmp(bi, "*]")) { PcBuf bb; memset(&bb, 0, sizeof(bb)); pc_buf_init(&bb); int bc = sp_bashsource_count(); for (int k = 0; k < bc; k++) { if (k) pc_buf_appendc(&bb, ' '); const char *bv = sp_bashsource_at(k); pc_buf_append(&bb, bv, strlen(bv)); } size_t bn = bb.len; char *br = pc_buf_take(&bb, &bn); return br ? br : dupstr(""); }
+            int bneg = 0; if (*bi == '-') { bneg = 1; bi++; }
+            int bidx = 0; int bok = bi[0] >= '0' && bi[0] <= '9';
+            while (*bi >= '0' && *bi <= '9') { bidx = bidx * 10 + (*bi - '0'); bi++; }
+            if (bok && bi[0] == ']' && bi[1] == 0) { if (bneg) bidx = sp_bashsource_count() - bidx; return dupstr(sp_bashsource_at(bidx)); }
+        }
         if (!strcmp(expr, "#BASH_REMATCH[@]") || !strcmp(expr, "#BASH_REMATCH[*]")) { snprintf(scratch, sizeof(scratch), "%d", sp_rematch_n); return dupstr(scratch); }
         if (!strncmp(expr, "BASH_REMATCH[", 13)) {
             const char *ri = expr + 13;
