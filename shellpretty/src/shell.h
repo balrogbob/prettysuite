@@ -30,12 +30,14 @@ typedef struct Shell {
     char *arg0; char **args; int nargs;
     int status, exit_req, exit_code;
     int opt_e, opt_u, opt_x, pipefail;
+    int no_errexit;
     char *trap_exit;
     int loop_depth, brk, cont, ret_flag, ret_code;
     Local *locals; int func_depth;
     Cmd *root;
 } Shell;
 extern Shell sh;
+extern int sp_line;
 int parse_script(const char *src, Cmd **out, char *err, size_t errcap);
 int eval_cmd(Cmd *c);
 void eval_script(const char *src, const char *name, char *err, size_t errcap);

@@ -310,7 +310,6 @@ static Cmd *parse_cmd(void)
     while (!eofp()) {
         if (tv[tp].type == TW) {
             const char *s = tv[tp].s;
-            if (saw && (isstop(0, s) || !strcmp(s, "then") || !strcmp(s, "elif") || !strcmp(s, "else") || !strcmp(s, "fi") || !strcmp(s, "do") || !strcmp(s, "done") || !strcmp(s, "esac"))) break;
             if (saw && (opp("}") || opp(")") || opp(";;"))) break;
             if (tp + 2 < tn && tv[tp + 1].type == TOP && !strcmp(tv[tp + 1].s, "(") && tv[tp + 2].type == TOP && !strcmp(tv[tp + 2].s, ")")) { seterr("function definition not allowed here", tv[tp].line); return NULL; }
             addw(c, s, tv[tp].line); saw = 1; tp++;
