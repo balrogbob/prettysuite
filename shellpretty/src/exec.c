@@ -681,6 +681,13 @@ static void sp_glob_walk(const char *disp, const char *rest, int dotglob, int no
     else { struct stat st; if (stat(nd, &st) == 0 && S_ISDIR(st.st_mode)) sp_glob_walk(nd, next, dotglob, nocase, globstar, out); }
     free(nd);
 }
+static char *sp_failglob_pat = NULL;
+static int sp_failglob_pending = 0;
+static void glob_nomatch(SV *out, const char *word, int nullglob)
+{
+    if ((sp_shopt_opts >> 4) & 1) { if (!sp_failglob_pending) { sp_failglob_pending = 1; free(sp_failglob_pat); sp_failglob_pat = dupstr(word); } return; }
+    if (!nullglob) add_unescaped(out, word);
+}
 static void glob_add_path(SV *out, const char *word)
 {
     int nullglob = (sp_shopt_opts >> 1) & 1, dotglob = (sp_shopt_opts >> 2) & 1, globstar = (sp_shopt_opts >> 3) & 1, nocaseglob = (sp_shopt_opts >> 5) & 1;
@@ -695,7 +702,7 @@ static void glob_add_path(SV *out, const char *word)
         svfree(&found); found = dirs;
     }
     free(wc);
-    if (!found.n) { svfree(&found); if (!nullglob) add_unescaped(out, word); return; }
+    if (!found.n) { svfree(&found); glob_nomatch(out, word, nullglob); return; }
     for (int i = 0; i < found.n; i++) for (int j = i + 1; j < found.n; j++) if (strcmp(found.v[i], found.v[j]) > 0) { char *t = found.v[i]; found.v[i] = found.v[j]; found.v[j] = t; }
     for (int i = 0; i < found.n; i++) { if (i == 0 || strcmp(found.v[i], found.v[i - 1]) != 0) svadd(out, found.v[i]); } svfree(&found);
 }
@@ -710,7 +717,7 @@ static void glob_add(SV *out, const char *word)
     }
     char dir[1024] = "."; const char *pat = word; const char *slash = strrchr(word, '/');
     if (slash) { size_t n = (size_t)(slash - word); if (n == 0) { dir[0] = '/'; dir[1] = 0; } else { char rawdir[1024]; if (n >= sizeof(rawdir)) n = sizeof(rawdir) - 1; memcpy(rawdir, word, n); rawdir[n] = 0; unesc_copy(rawdir, dir, sizeof(dir)); } pat = slash + 1; }
-    DIR *d = opendir(dir); if (!d) { if (!nullglob) add_unescaped(out, word); return; }
+    DIR *d = opendir(dir); if (!d) { glob_nomatch(out, word, nullglob); return; }
     SV names; memset(&names, 0, sizeof(names)); struct dirent *de;
     while ((de = readdir(d))) {
         const char *nm = de->d_name;
@@ -720,7 +727,7 @@ static void glob_add(SV *out, const char *word)
         if (hit) { char full[1400]; if (slash) snprintf(full, sizeof(full), "%s/%s", dir[0] == '/' && strlen(dir) == 1 ? "" : dir, nm); else snprintf(full, sizeof(full), "%s", nm); svadd(&names, full); }
     }
     closedir(d);
-    if (!names.n) { svfree(&names); if (!nullglob) add_unescaped(out, word); return; }
+    if (!names.n) { svfree(&names); glob_nomatch(out, word, nullglob); return; }
     for (int i = 0; i < names.n; i++) for (int j = i + 1; j < names.n; j++) if (strcmp(names.v[i], names.v[j]) > 0) { char *t = names.v[i]; names.v[i] = names.v[j]; names.v[j] = t; }
     for (int i = 0; i < names.n; i++) svadd(out, names.v[i]); svfree(&names);
 }
@@ -785,10 +792,12 @@ static void brace_expand_raw(const char *raw, SV *out, int depth)
 int expand_words(Word *w, int nw, char ***outv)
 {
     SV raw; memset(&raw, 0, sizeof(raw));
+    free(sp_failglob_pat); sp_failglob_pat = NULL; sp_failglob_pending = 0;
     for (int i = 0; i < nw; i++) { SV bre; memset(&bre, 0, sizeof(bre)); brace_expand_raw(w[i].raw, &bre, 0); for (int k = 0; k < bre.n; k++) expand_add(bre.v[k], &raw, 0); svfree(&bre); }
     SV fin; memset(&fin, 0, sizeof(fin));
     for (int i = 0; i < raw.n; i++) glob_add(&fin, raw.v[i]);
     svfree(&raw);
+    if (sp_failglob_pending) { sp_err(0, "no match: %s", sp_failglob_pat ? sp_failglob_pat : ""); sp_failglob_pending = 0; sh.exit_req = 1; sh.exit_code = 1; svfree(&fin); *outv = NULL; return -1; }
     if (fin.n == fin.cap) { fin.cap = fin.cap ? fin.cap + 1 : 1; fin.v = realloc(fin.v, sizeof(char *) * (size_t)fin.cap); }
     fin.v[fin.n] = NULL;
     *outv = fin.v; return fin.n;
@@ -1700,6 +1709,7 @@ static int eval_simple(Cmd *c)
     sp_last_subst_status = -1;
     if (nw > 0) nw_exp = expand_words(bare, nw, &words);
     free(bare);
+    if (nw_exp < 0) return 1;
     if (sh.exit_req) { for (int i = 0; i < nw_exp; i++) free(words[i]); free(words); return sh.exit_code; }
     /* variable assignments (and prefix env assignments) */
     char *prefix_names[32]; char *prefix_vals[32]; int np = 0;
@@ -2027,6 +2037,7 @@ static int native_spawn_pipeline(Cmd *c, int *handled)
         } else {
             int n = 0; char **av = NULL;
             n = expand_words(stages[i]->words + first_cmd, stages[i]->nw - first_cmd, &av);
+            if (n < 0) { sh.exit_req = 0; sh.exit_code = 0; char *aexe = sp_self_exe(); if (!aexe) { sp_pipe_free(ss, i + 1); return -1; } ss[i].argv = (char **)calloc(4, sizeof(char *)); ss[i].argv[0] = aexe; ss[i].argv[1] = dupstr("-c"); ss[i].argv[2] = dupstr("exit 1"); ss[i].argv[3] = NULL; ss[i].nstrings = 3; ss[i].path = dupstr(aexe); continue; }
             if (sh.exit_req) {
                 if (av) { for (int k = 0; k < n; k++) free(av[k]); free(av); }
                 sp_pipe_free(ss, i + 1); *handled = 1; return sh.exit_code;
@@ -2223,7 +2234,7 @@ static int eval_inner(Cmd *c)
     }
     case C_FOR: {
         char **vals = NULL; int nv = 0;
-        if (c->nw > 0) nv = expand_words(c->words, c->nw, &vals);
+        if (c->nw > 0) { nv = expand_words(c->words, c->nw, &vals); if (nv < 0) return 1; }
         else if (!c->has_in && sh.nargs > 0) { vals = malloc(sizeof(char *) * (size_t)sh.nargs); for (int i = 0; i < sh.nargs; i++) vals[i] = dupstr(sh.args[i]); nv = sh.nargs; }
         int rc = 0; sh.loop_depth++;
         for (int i = 0; i < nv; i++) { var_set(c->name, vals[i], 0); rc = eval_cmd(c->right); if (sh.exit_req || sh.ret_flag) break; int ls = sp_loop_step(); if (ls == 1) continue; if (ls == 2) break; }
