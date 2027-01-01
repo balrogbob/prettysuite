@@ -8,6 +8,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <signal.h>
+#include <pwd.h>
 #include <stdarg.h>
 #ifdef __ANDOC_WINDOWS__
 #include <spawn.h>
@@ -321,8 +322,16 @@ static char *param_expand(const char *raw, size_t *used, int *quoted)
             }
             free(pat); size_t cl = cb.len; char *cr = pc_buf_take(&cb, &cl); return cr ? cr : dupstr("");
         }
-        char *op = strstr(expr, "-");
-        if (!colon && op && op > expr) { op[0] = 0; char *val = var_get(expr); int opnum = expr[0] != 0; for (char *dq = expr; *dq; dq++) if (!isdigit((unsigned char)*dq)) { opnum = 0; break; } if (opnum) { int oi = atoi(expr); val = (oi >= 1 && oi <= sh.nargs) ? sh.args[oi - 1] : NULL; } if (!val) return expand_one(op + 1); return dupstr(val); }
+        char *op = NULL; for (char *oq = expr; *oq; oq++) if (*oq == '?' || *oq == '=' || *oq == '+' || *oq == '-') { op = oq; break; }
+        if (!colon && op && op > expr) {
+            char opc = *op; *op = 0; char *val = var_get(expr); int opnum = expr[0] != 0;
+            for (char *dq = expr; *dq; dq++) if (!isdigit((unsigned char)*dq)) { opnum = 0; break; }
+            if (opnum) { int oi = atoi(expr); val = (oi >= 1 && oi <= sh.nargs) ? sh.args[oi - 1] : NULL; }
+            if (opc == '-') { if (!val) return expand_one(op + 1); return dupstr(val); }
+            if (opc == '+') { if (val) return expand_one(op + 1); return dupstr(""); }
+            if (opc == '?') { if (!val) { char *msg = expand_one(op + 1); sp_err(sp_line, "%s: %s", expr, *msg ? msg : "parameter null or not set"); sh.exit_req = 1; sh.exit_code = 1; return dupstr(""); } return dupstr(val); }
+            if (opc == '=') { if (!val) { char *def = expand_one(op + 1); var_set(expr, def, 0); return def; } return dupstr(val); }
+        }
         if (expr[0] == '#' && expr[1]) { if (!strcmp(expr, "#@") || !strcmp(expr, "#*")) { snprintf(scratch, sizeof(scratch), "%d", sh.nargs); return dupstr(scratch); } char *v = NULL; const char *nm = expr + 1; int allnum = nm[0] != 0; for (const char *dq = nm; *dq; dq++) if (!isdigit((unsigned char)*dq)) { allnum = 0; break; } if (allnum) { int idx = atoi(nm); v = (idx >= 1 && idx <= sh.nargs) ? sh.args[idx - 1] : NULL; } else v = var_get(nm); snprintf(scratch, sizeof(scratch), "%zu", v ? strlen(v) : 0); return dupstr(scratch); }
         if (expr[0] == '!' ) { char *v = var_get(expr + 1); return dupstr(v ? v : ""); }
         char *name = expr; char *m = strstr(expr, "##"); size_t skip = 2; if (!m) { m = strstr(expr, "#"); skip = 1; }
@@ -594,7 +603,15 @@ static void expand_add(const char *raw, SV *out, int heredoc_mode)
         if (c == '`') {
             const char *e = strchr(p + 1, '`'); if (e) { size_t n = (size_t)(e - p - 1); char *code = malloc(n + 1); memcpy(code, p + 1, n); code[n] = 0; char *v = command_subst(code); free(code); append_piece(&cur, &has, v, !sp_no_split, out); free(v); p = e + 1; continue; }
         }
-        if (c == '~' && p == raw && (p[1] == '\0' || p[1] == '/')) { char *home = var_get("HOME"); if (home) { pc_buf_append(&cur, home, strlen(home)); p++; has = 1; continue; } }
+        if (c == '~' && p == raw) {
+            if (p[1] == '\0' || p[1] == '/') { char *home = var_get("HOME"); if (home) { pc_buf_append(&cur, home, strlen(home)); p++; has = 1; continue; } }
+            else if (p[1] == '+' && (p[2] == '\0' || p[2] == '/')) { char *pw = var_get("PWD"); if (pw) { pc_buf_append(&cur, pw, strlen(pw)); p += 2; has = 1; continue; } }
+            else if (p[1] == '-' && (p[2] == '\0' || p[2] == '/')) { char *ow = var_get("OLDPWD"); if (ow) { pc_buf_append(&cur, ow, strlen(ow)); p += 2; has = 1; continue; } }
+            else if (isalpha((unsigned char)p[1]) || p[1] == '_') {
+                const char *un = p + 1; const char *ue = un; while (isalnum((unsigned char)*ue) || *ue == '_' || *ue == '-') ue++;
+                if (*ue == '\0' || *ue == '/') { char nb[128]; size_t ul = (size_t)(ue - un); if (ul >= sizeof(nb)) ul = sizeof(nb) - 1; memcpy(nb, un, ul); nb[ul] = 0; struct passwd *pw = getpwnam(nb); if (pw && pw->pw_dir) { pc_buf_append(&cur, pw->pw_dir, strlen(pw->pw_dir)); p = ue; has = 1; continue; } }
+            }
+        }
         pc_buf_appendc(&cur, (char)c); p++; has = 1;
     }
     if (has || cur.len > 0) { size_t n = cur.len; char *f = pc_buf_take(&cur, &n); svadd(out, f ? f : ""); free(f); }
