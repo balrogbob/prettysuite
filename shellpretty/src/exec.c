@@ -75,6 +75,7 @@ static const char *sp_int_names[256]; static int sp_int_count = 0; static int sp
 static long long arith(const char *s, int *bad);
 static int sp_is_readonly(const char *n) { for (int i = 0; i < sp_ro_count; i++) if (!strcmp(sp_ro_names[i], n)) return 1; return 0; }
 static void sp_mark_readonly(const char *n) { if (!sp_is_readonly(n) && sp_ro_count < 256) sp_ro_names[sp_ro_count++] = dupstr(n); }
+static void sp_unmark_readonly(const char *n) { for (int i = 0; i < sp_ro_count; i++) if (!strcmp(sp_ro_names[i], n)) { for (int j = i; j + 1 < sp_ro_count; j++) sp_ro_names[j] = sp_ro_names[j + 1]; sp_ro_count--; return; } }
 static int sp_is_integer(const char *n) { for (int i = 0; i < sp_int_count; i++) if (!strcmp(sp_int_names[i], n)) return 1; return 0; }
 static void sp_mark_integer(const char *n) { if (!sp_is_integer(n) && sp_int_count < 256) sp_int_names[sp_int_count++] = dupstr(n); }
 static void sp_unmark_integer(const char *n) { for (int i = 0; i < sp_int_count; i++) if (!strcmp(sp_int_names[i], n)) { for (int j = i; j + 1 < sp_int_count; j++) sp_int_names[j] = sp_int_names[j + 1]; sp_int_count--; return; } }
@@ -537,7 +538,7 @@ static char *sp_trans_A(const char *name, const char *val)
 {
     Var *va = vfind(name); PcBuf b; memset(&b, 0, sizeof(b)); pc_buf_init(&b);
     int ro = sp_is_readonly(name), in = sp_is_integer(name);
-    if ((va && va->exported) || ro || in) { pc_buf_append(&b, "declare -", 9); if (ro) pc_buf_appendc(&b, 'r'); if (in) pc_buf_appendc(&b, 'i'); if (va && va->exported) pc_buf_appendc(&b, 'x'); pc_buf_appendc(&b, ' '); }
+    if ((va && va->exported) || ro || in) { pc_buf_append(&b, "declare -", 9); if (in) pc_buf_appendc(&b, 'i'); if (ro) pc_buf_appendc(&b, 'r'); if (va && va->exported) pc_buf_appendc(&b, 'x'); pc_buf_appendc(&b, ' '); }
     pc_buf_append(&b, name, strlen(name)); pc_buf_appendc(&b, '=');
     char *q = sp_quote_Q(val); pc_buf_append(&b, q, strlen(q)); free(q);
     size_t n = b.len; char *r = pc_buf_take(&b, &n); return r ? r : dupstr("");
@@ -545,7 +546,7 @@ static char *sp_trans_A(const char *name, const char *val)
 static char *sp_trans_a(const char *name)
 {
     Var *va = vfind(name); char buf[4]; int k = 0;
-    if (sp_is_readonly(name)) buf[k++] = 'r'; if (sp_is_integer(name)) buf[k++] = 'i'; if (va && va->exported) buf[k++] = 'x'; buf[k] = 0; return dupstr(buf);
+    if (sp_is_integer(name)) buf[k++] = 'i'; if (sp_is_readonly(name)) buf[k++] = 'r'; if (va && va->exported) buf[k++] = 'x'; buf[k] = 0; return dupstr(buf);
 }
 static char *sp_quote_Q(const char *s)
 {
@@ -665,7 +666,7 @@ static char *param_expand(const char *raw, size_t *used, int *quoted)
                     if (at[1] == 'a') return sp_trans_a(expr);
                     if (!qv) return dupstr("");
                     if (at[1] == 'Q') return sp_quote_Q(qv);
-                    if (at[1] == 'K') return sp_quote_Q(qv);
+                    if (at[1] == 'K' || at[1] == 'k') return sp_quote_Q(qv);
                     if (at[1] == 'A') return sp_trans_A(expr, qv);
                     if (at[1] == 'P') return sp_trans_P(qv);
                     if (at[1] == 'E') return sp_trans_E(qv);
@@ -1737,8 +1738,8 @@ static void sp_alias_list(void) {
 static void sp_print_decl_flags(const char *name, char *out, size_t cap)
 {
     Var *va = vfind(name); int fl = 0; out[fl++] = '-';
-    if (sp_is_readonly(name)) out[fl++] = 'r';
     if (sp_is_integer(name)) out[fl++] = 'i';
+    if (sp_is_readonly(name)) out[fl++] = 'r';
     if (va && va->exported) out[fl++] = 'x';
     if (fl == 1) out[fl++] = '-';
     out[fl] = 0;
@@ -1770,12 +1771,17 @@ static int sp_do_decl(Cmd *node, char **v, int n, int readonly_mode)
     const char *kw = readonly_mode ? "readonly" : ((!strcmp(v[0], "typeset")) ? "typeset" : "declare");
     const char *outkw = readonly_mode ? "declare" : kw;
     int pf = 0, xf = 0, rf = readonly_mode, iflag = 0, i = 1;
+    int unmark_int = 0, unexp = 0;
     if (!readonly_mode) {
-        while (i < n && v[i][0] == '-' && v[i][1]) {
+        while (i < n && (v[i][0] == '-' || v[i][0] == '+') && v[i][1]) {
             if (!strcmp(v[i], "--")) { i++; break; }
+            char sign = v[i][0];
             for (const char *q = v[i] + 1; *q; q++) {
-                if (*q == 'p') pf = 1; else if (*q == 'x') xf = 1; else if (*q == 'r') rf = 1; else if (*q == 'i') iflag = 1; else if (*q == 'g') { }
-                else { sp_err(node->line, "%s: -%c: invalid option", kw, *q); return 2; }
+                if (*q == 'p' && sign == '-') pf = 1; else if (*q == 'x') { if (sign == '-') { xf = 1; unexp = 0; } else { unexp = 1; xf = 0; } }
+                else if (*q == 'r') { if (sign == '-') rf = 1; else { sp_err(node->line, "%s: cannot unset readonly attribute", kw); return 1; } }
+                else if (*q == 'i') { if (sign == '-') { iflag = 1; unmark_int = 0; } else { unmark_int = 1; iflag = 0; } }
+                else if (*q == 'g') { }
+                else { sp_err(node->line, "%s: %c%c: invalid option", kw, sign, *q); return 2; }
             }
             i++;
         }
@@ -1791,16 +1797,19 @@ static int sp_do_decl(Cmd *node, char **v, int n, int readonly_mode)
         size_t nl = eq ? (size_t)(eq - arg) : strlen(arg); if (nl == 0) { sp_err(node->line, "%s: %s: invalid variable name", kw, arg); rc = 1; continue; }
         char name[128]; if (nl >= sizeof(name)) nl = sizeof(name) - 1; memcpy(name, arg, nl); name[nl] = 0;
         if (iflag) sp_mark_integer(name);
+        if (unmark_int) sp_unmark_integer(name);
         if (!readonly_mode && (xf || rf || iflag) && !eq) { if (!vfind(name) && !iflag) var_set(name, "", xf ? 1 : 0); if (rf) sp_mark_readonly(name); continue; }
         if (eq) {
             const char *val = eq + 1; char numbuf[32];
             if (iflag) { int bad = 0; long long nv = arith(val, &bad); if (bad) { sp_err(node->line, "%s: %s: invalid arithmetic value", kw, val); rc = 1; continue; } snprintf(numbuf, sizeof(numbuf), "%lld", nv); val = numbuf; }
             var_set(name, val, xf ? 1 : 0);
             if (sh.exit_req) return sh.exit_code;
+            if (unexp) { Var *uv = vfind(name); if (uv) uv->exported = 0; unsetenv(name); }
             if (rf) sp_mark_readonly(name);
         } else {
             if (pf) { if (sp_print_decl(arg, outkw)) rc = 1; continue; }
-            if (!vfind(name) && !rf && !readonly_mode) var_set(name, "", xf ? 1 : 0);
+            if (!vfind(name) && !rf && !readonly_mode && !iflag && !unmark_int) var_set(name, "", xf ? 1 : 0);
+            if (unexp) { Var *uv = vfind(name); if (uv) uv->exported = 0; unsetenv(name); }
             if (rf) sp_mark_readonly(name);
         }
     }
@@ -2292,7 +2301,34 @@ static int builtin(char **v, int n, Cmd *node)
         return 0;
     }
     if (!strcmp(c, "return")) { if (sh.func_depth <= 0 && sp_source_depth <= 0) { sp_err(node->line, "return: can only `return' from a function or sourced script"); return 2; } sh.ret_code = n > 1 ? atoi(v[1]) : sh.status; sh.ret_flag = 1; return sh.ret_code; }
-    if (!strcmp(c, "local")) { if (sh.func_depth <= 0) { sp_err(node->line, "local: can only be used in a function"); return 1; } for (int i = 1; i < n; i++) { char *eq = strchr(v[i], '='); char nm[128]; size_t l = eq ? (size_t)(eq - v[i]) : strlen(v[i]); if (l >= sizeof(nm)) l = sizeof(nm) - 1; memcpy(nm, v[i], l); nm[l] = 0; Local *lo = calloc(1, sizeof(Local)); lo->name = dupstr(nm); char *ov = var_get(nm); lo->had = ov != NULL; lo->val = ov ? dupstr(ov) : NULL; lo->next = sh.locals; sh.locals = lo; var_set(nm, eq ? eq + 1 : "", 0); } return 0; }
+    if (!strcmp(c, "local")) {
+        if (sh.func_depth <= 0) { sp_err(node->line, "local: can only be used in a function"); return 1; }
+        int l_int = 0, l_ro = 0, l_x = 0, li = 1;
+        while (li < n && v[li][0] == '-' && v[li][1]) {
+            if (!strcmp(v[li], "--")) { li++; break; }
+            for (const char *fq = v[li] + 1; *fq; fq++) {
+                if (*fq == 'i') l_int = 1; else if (*fq == 'r') l_ro = 1; else if (*fq == 'x') l_x = 1;
+                else if (*fq == 'g') { }
+                else if (*fq == 'a' || *fq == 'A') { sp_err(node->line, "local: arrays are not supported"); return 2; }
+                else { sp_err(node->line, "local: -%c: invalid option", *fq); return 2; }
+            }
+            li++;
+        }
+        for (int i = li; i < n; i++) {
+            char *eq = strchr(v[i], '='); char nm[128]; size_t l = eq ? (size_t)(eq - v[i]) : strlen(v[i]); if (l >= sizeof(nm)) l = sizeof(nm) - 1; memcpy(nm, v[i], l); nm[l] = 0;
+            if (sp_is_readonly(nm)) { sp_err(node->line, "local: %s: readonly variable", nm); return 1; }
+            Local *lo = calloc(1, sizeof(Local)); lo->name = dupstr(nm); char *ov = var_get(nm); lo->had = ov != NULL; lo->val = ov ? dupstr(ov) : NULL;
+            lo->had_int = sp_is_integer(nm); lo->had_ro = sp_is_readonly(nm); Var *ove = vfind(nm); lo->had_exp = ove ? ove->exported : 0;
+            lo->next = sh.locals; sh.locals = lo;
+            if (l_int) sp_mark_integer(nm); else sp_unmark_integer(nm);
+            if (eq) var_set(nm, eq + 1, 0);
+            else if (!l_int) var_set(nm, "", 0);
+            else var_unset(nm);
+            if (l_ro) sp_mark_readonly(nm);
+            Var *nv = vfind(nm); if (nv) { nv->exported = l_x ? 1 : 0; if (!l_x) unsetenv(nm); }
+        }
+        return 0;
+    }
     if (!strcmp(c, "shopt")) {
         int quiet = 0, setf = 0, unsetf = 0, pf = 0, i = 1;
         while (i < n && v[i][0] == '-' && v[i][1]) {
@@ -2532,7 +2568,15 @@ static int eval_simple(Cmd *c)
             if (parse_script(tc, &tr, te, sizeof(te)) == 0) { int sv = sh.status; sh.status = rc; eval_cmd(tr); sh.status = sv; }
             sp_in_ret_trap = 0; free(tc);
         }
-        while (sh.locals != marker) { Local *lo = sh.locals; sh.locals = lo->next; if (lo->had) var_set(lo->name, lo->val ? lo->val : "", 0); else var_unset(lo->name); free(lo->name); free(lo->val); free(lo); }
+        while (sh.locals != marker) {
+            Local *lo = sh.locals; sh.locals = lo->next;
+            sp_unmark_readonly(lo->name);
+            if (lo->had_ro) sp_mark_readonly(lo->name);
+            if (lo->had_int) sp_mark_integer(lo->name); else sp_unmark_integer(lo->name);
+            if (lo->had) { var_set(lo->name, lo->val ? lo->val : "", 0); Var *lv = vfind(lo->name); if (lv) { lv->exported = lo->had_exp; if (!lo->had_exp) unsetenv(lo->name); } }
+            else { var_unset(lo->name); if (!lo->had_exp) unsetenv(lo->name); sp_unmark_integer(lo->name); if (!lo->had_ro) sp_unmark_readonly(lo->name); }
+            free(lo->name); free(lo->val); free(lo);
+        }
         if (oldfnv) { var_set("FUNCNAME", oldfnv, 0); free(oldfnv); } else var_unset("FUNCNAME");
         sh.args = oldargs; sh.nargs = oldn; sh.arg0 = old0; free(words); return rc;
     }
