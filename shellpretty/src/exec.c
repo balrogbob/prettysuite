@@ -397,6 +397,17 @@ static void expand_add(const char *raw, SV *out, int heredoc_mode)
                     else if (e == '\\') append_qchar(&cur, '\\'); else if (e == '\'') append_qchar(&cur, '\''); else if (e == '"') append_qchar(&cur, '"');
                     else if (e == 'x') { int v = 0, n = 0; while (n < 2 && isxdigit((unsigned char)*p)) { char h = *p++; v = v * 16 + (isdigit((unsigned char)h) ? h - '0' : tolower((unsigned char)h) - 'a' + 10); n++; } append_qchar(&cur, (char)v); }
                     else if (e >= '0' && e <= '7') { int v = e - '0', n = 1; while (n < 3 && *p >= '0' && *p <= '7') { v = v * 8 + (*p++ - '0'); n++; } append_qchar(&cur, (char)v); }
+                    else if (e == 'u' || e == 'U') {
+                        int maxd = (e == 'u') ? 4 : 8; unsigned long cp = 0; int n = 0;
+                        while (n < maxd && isxdigit((unsigned char)*p)) { char h = *p++; cp = cp * 16 + (unsigned long)(isdigit((unsigned char)h) ? h - '0' : tolower((unsigned char)h) - 'a' + 10); n++; }
+                        if (n == 0) { append_qchar(&cur, e); }
+                        else if (cp <= 0x7F) append_qchar(&cur, (char)cp);
+                        else if (cp <= 0x7FF) { append_qchar(&cur, (char)(0xC0 | (cp >> 6))); append_qchar(&cur, (char)(0x80 | (cp & 0x3F))); }
+                        else if (cp <= 0xFFFF) { append_qchar(&cur, (char)(0xE0 | (cp >> 12))); append_qchar(&cur, (char)(0x80 | ((cp >> 6) & 0x3F))); append_qchar(&cur, (char)(0x80 | (cp & 0x3F))); }
+                        else if (cp <= 0x10FFFF) { append_qchar(&cur, (char)(0xF0 | (cp >> 18))); append_qchar(&cur, (char)(0x80 | ((cp >> 12) & 0x3F))); append_qchar(&cur, (char)(0x80 | ((cp >> 6) & 0x3F))); append_qchar(&cur, (char)(0x80 | (cp & 0x3F))); }
+                        else append_qchar(&cur, '?');
+                    }
+                    else if (e == 'c' && *p) { unsigned char cc = (unsigned char)*p++; append_qchar(&cur, (char)(toupper(cc) & 0x1F)); }
                     else append_qchar(&cur, e);
                 } else append_qchar(&cur, *p++);
             }
@@ -1017,33 +1028,42 @@ static int builtin(char **v, int n, Cmd *node)
         return 0;
     }
     if (!strcmp(c, "type")) {
-        int tflag = 0, pflag = 0, i = 1;
+        int tflag = 0, pflag = 0, aflag = 0, i = 1;
         while (i < n && v[i][0] == '-' && v[i][1]) {
             if (!strcmp(v[i], "--")) { i++; break; }
             if (!strcmp(v[i], "-t")) { tflag = 1; i++; continue; }
             if (!strcmp(v[i], "-p")) { pflag = 1; i++; continue; }
-            if (!strcmp(v[i], "-a")) { i++; continue; }
+            if (!strcmp(v[i], "-a")) { aflag = 1; i++; continue; }
             if (!strcmp(v[i], "-P")) { pflag = 1; i++; continue; }
             break;
         }
         for (; i < n; i++) {
-            char b[1200];
+            char b[1200]; int found = 0;
             if (sp_find_func(v[i])) {
+                found = 1;
                 if (tflag) printf("function\n");
                 else if (!pflag) printf("%s is a function\n", v[i]);
-            } else if (is_builtin(v[i])) {
+                if (!aflag) continue;
+            }
+            if (is_builtin(v[i])) {
+                found = 1;
                 if (tflag) printf("builtin\n");
                 else if (!pflag) printf("%s is a shell builtin\n", v[i]);
-            } else if (which_file(v[i], b, sizeof(b))) {
+                if (!aflag) continue;
+            }
+            if (which_file(v[i], b, sizeof(b))) {
+                found = 1;
                 if (tflag) printf("file\n"); else if (pflag) printf("%s\n", b); else printf("%s is %s\n", v[i], b);
-            } else if (is_applet(v[i]) && prettybox_path()) {
+                if (!aflag) continue;
+            }
+            if (is_applet(v[i]) && prettybox_path()) {
+                found = 1;
                 if (tflag) printf("file\n");
                 else if (pflag) printf("%s\n", prettybox_path());
                 else printf("%s is a prettybox applet\n", v[i]);
-            } else {
-                if (!tflag && !pflag) printf("%s: not found\n", v[i]);
-                rc = 1;
+                if (!aflag) continue;
             }
+            if (!found) { if (!tflag && !pflag) printf("%s: not found\n", v[i]); rc = 1; }
         }
         return rc;
     }
