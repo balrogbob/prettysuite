@@ -1252,11 +1252,12 @@ static int test2_slice(char **v, int n)
     if (n == 0) return 1;
     if (n >= 3) {
         const char *op = v[1];
-        if (!strcmp(op, "==") || !strcmp(op, "=")) return !glob_match(v[2], v[0]);
-        if (!strcmp(op, "!=")) return glob_match(v[2], v[0]) ? 1 : 0;
+        int nmatch = (sp_shopt_opts >> 15) & 1;
+        if (!strcmp(op, "==") || !strcmp(op, "=")) return !(nmatch ? sp_glob_match_ci(v[2], v[0]) : glob_match(v[2], v[0]));
+        if (!strcmp(op, "!=")) return (nmatch ? sp_glob_match_ci(v[2], v[0]) : glob_match(v[2], v[0])) ? 1 : 0;
         if (!strcmp(op, "<")) return strcmp(v[0], v[2]) < 0 ? 0 : 1;
         if (!strcmp(op, ">")) return strcmp(v[0], v[2]) > 0 ? 0 : 1;
-        if (!strcmp(op, "=~")) { SeRegex *re = se_regex_compile(v[2], 0, NULL, 0); int ms = 0, ml = 0; int ok = re && se_regex_search(re, v[0], (int)strlen(v[0]), &ms, &ml); if (re) se_regex_free(re); return !ok; }
+        if (!strcmp(op, "=~")) { SeRegex *re = se_regex_compile(v[2], (sp_shopt_opts >> 15) & 1, NULL, 0); int ms = 0, ml = 0; int ok = re && se_regex_search(re, v[0], (int)strlen(v[0]), &ms, &ml); if (re) se_regex_free(re); return !ok; }
         if (!strcmp(op, "-eq") || !strcmp(op, "-ne") || !strcmp(op, "-lt") || !strcmp(op, "-le") || !strcmp(op, "-gt") || !strcmp(op, "-ge")) { int r = do_test(v, 3); return r; }
         if (!strcmp(v[0], "-f") || !strcmp(v[0], "-d") || !strcmp(v[0], "-e") || !strcmp(v[0], "-s") || !strcmp(v[0], "-r") || !strcmp(v[0], "-w") || !strcmp(v[0], "-x") || !strcmp(v[0], "-z") || !strcmp(v[0], "-n")) return do_test(v, 2);
     }
@@ -1752,7 +1753,7 @@ static int builtin(char **v, int n, Cmd *node)
             }
             i++;
         }
-        static const char *known[] = { "extglob", "nullglob", "dotglob", "globstar", "failglob", "nocaseglob", "expand_aliases", "lastpipe", "checkwinsize", "cmdhist", "histappend", "sourcepath", "xpg_echo", "alias_expand", "progcomp", NULL };
+        static const char *known[] = { "extglob", "nullglob", "dotglob", "globstar", "failglob", "nocaseglob", "expand_aliases", "lastpipe", "checkwinsize", "cmdhist", "histappend", "sourcepath", "xpg_echo", "alias_expand", "progcomp", "nocasematch", NULL };
         if (i >= n) {
             int rc = 0;
             for (int k = 0; known[k]; k++) { int on = (sp_shopt_opts >> k) & 1; if (!on) rc = 1; if (!quiet) { if (pf) printf("shopt -%c %s\n", on ? 's' : 'u', known[k]); else printf("%s\t%s\n", known[k], on ? "on" : "off"); } }
@@ -1763,7 +1764,7 @@ static int builtin(char **v, int n, Cmd *node)
             int idx = -1; for (int k = 0; known[k]; k++) if (!strcmp(known[k], v[i])) { idx = k; break; }
             if (idx < 0) { sp_err(node->line, "shopt: %s: invalid shell option name", v[i]); return 1; }
             if (setf) sp_shopt_opts |= (1u << idx); else if (unsetf) sp_shopt_opts &= ~(1u << idx);
-            else { int on = (sp_shopt_opts >> idx) & 1; if (pf) printf("shopt -%c %s\n", on ? 's' : 'u', v[i]); else if (quiet) { if (!on) rc = 1; } else printf("%s\t%s\n", v[i], on ? "on" : "off"); }
+            else { int on = (sp_shopt_opts >> idx) & 1; if (pf) { printf("shopt -%c %s\n", on ? 's' : 'u', v[i]); if (!on) rc = 1; } else if (quiet) { if (!on) rc = 1; } else printf("%s\t%s\n", v[i], on ? "on" : "off"); }
         }
         return rc;
     }
@@ -2435,7 +2436,7 @@ static int eval_inner(Cmd *c)
         char *w = expand_one(c->words[0].raw); int rc = 0; int force = 0;
         for (CaseItem *ci = c->cases; ci; ci = ci->next) {
             int hit = force;
-            if (!hit) for (int i = 0; i < ci->np; i++) { char *pat = expand_one_mode(ci->pats[i], 1); int h = glob_match(pat, w); free(pat); if (h) { hit = 1; break; } }
+            if (!hit) for (int i = 0; i < ci->np; i++) { char *pat = expand_one_mode(ci->pats[i], 1); int h = ((sp_shopt_opts >> 15) & 1) ? sp_glob_match_ci(pat, w) : glob_match(pat, w); free(pat); if (h) { hit = 1; break; } }
             if (!hit) continue;
             rc = eval_cmd(ci->body);
             if (sh.exit_req || sh.ret_flag) { free(w); return rc; }
