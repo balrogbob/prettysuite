@@ -39,6 +39,12 @@ static int sp_no_split = 0;
 static int g_null_wr = -2;
 static char *g_self_path = NULL;
 static int sp_in_ps4_expand = 0;
+static int sp_default_path_depth = 0;
+#ifdef __ANDOC_WINDOWS__
+#define SP_DEFAULT_PATH "C:/Windows/System32;C:/Windows"
+#else
+#define SP_DEFAULT_PATH "/bin:/usr/bin"
+#endif
 static unsigned long long sp_shopt_opts = (1ULL << 8) | (1ULL << 9) | (1ULL << 11) | (1ULL << 14) | (1ULL << 16) | (1ULL << 17) | (1ULL << 18) | (1ULL << 19) | (1ULL << 20) | (1ULL << 21) | (1ULL << 22) | (1ULL << 23) | (1ULL << 24);
 static const char *sp_shopt_names[] = { "extglob", "nullglob", "dotglob", "globstar", "failglob", "nocaseglob", "expand_aliases", "lastpipe", "checkwinsize", "cmdhist", "histappend", "sourcepath", "xpg_echo", "alias_expand", "progcomp", "nocasematch", "complete_fullquote", "extquote", "force_fignore", "globasciiranges", "globskipdots", "hostcomplete", "interactive_comments", "patsub_replacement", "promptvars", "array_expand_once", "assoc_expand_once", "autocd", "bash_source_fullpath", "cdable_vars", "cdspell", "checkhash", "checkjobs", "compat31", "compat32", "compat40", "compat41", "compat42", "compat43", "compat44", "direxpand", "dirspell", "execfail", "extdebug", "gnu_errfmt", "histreedit", "histverify", "huponexit", "inherit_errexit", "lithist", "localvar_inherit", "localvar_unset", "login_shell", "mailwarn", "no_empty_cmd_completion", "noexpand_translation", "progcomp_alias", "restricted_shell", "shift_verbose", "varredir_close", NULL };
 static int sp_pipe_status[64] = { 0 }; static int sp_pipe_status_n = 1;
@@ -2837,15 +2843,22 @@ static int builtin(char **v, int n, Cmd *node)
         sh.arg0 = sa0; sh.args = sargs; sh.nargs = snargs; pc_buf_free(&sb); return src_rc;
     }
     if (!strcmp(c, "command")) {
-        int verbose = 0, lookup = 0, i = 1;
+        int verbose = 0, lookup = 0, i = 1, pflag = 0;
         while (i < n && v[i][0] == '-' && v[i][1]) {
             if (!strcmp(v[i], "--")) { i++; break; }
-            if (!strcmp(v[i], "-p")) { i++; continue; }
-            if (!strcmp(v[i], "-v")) { lookup = 1; verbose = 0; i++; continue; }
-            if (!strcmp(v[i], "-V")) { lookup = 1; verbose = 1; i++; continue; }
-            sp_err(node->line, "command: %s: invalid option", v[i]); return 2;
+            int okc = 1;
+            for (const char *q = v[i] + 1; *q; q++) {
+                if (*q == 'p') pflag = 1;
+                else if (*q == 'v') { lookup = 1; verbose = 0; }
+                else if (*q == 'V') { lookup = 1; verbose = 1; }
+                else { okc = 0; break; }
+            }
+            if (!okc) { sp_err(node->line, "command: %s: invalid option", v[i]); return 2; }
+            i++;
         }
         if (!lookup) return 0;
+        if (pflag) sp_default_path_depth++;
+        int lrc = 0;
         for (; i < n; i++) {
             char b[1200];
             if (sp_find_func(v[i])) { if (verbose) printf("%s is a function\n", v[i]); else printf("%s\n", v[i]); }
@@ -2853,9 +2866,10 @@ static int builtin(char **v, int n, Cmd *node)
             else if (sp_hash_lookup(v[i], b, sizeof(b))) { if (verbose) printf("%s is hashed (%s)\n", v[i], b); else printf("%s\n", b); }
             else if (which_file(v[i], b, sizeof(b))) { if (verbose) printf("%s is %s\n", v[i], b); else printf("%s\n", b); }
             else if (is_applet(v[i]) && prettybox_path()) { if (verbose) printf("%s is a prettybox applet\n", v[i]); else printf("%s\n", v[i]); }
-            else { if (verbose) sp_err(node->line, "command: %s: not found", v[i]); return 1; }
+            else { if (verbose) sp_err(node->line, "command: %s: not found", v[i]); lrc = 1; break; }
         }
-        return 0;
+        if (pflag) sp_default_path_depth--;
+        return lrc;
     }
     if (!strcmp(c, "type")) {
         int tflag = 0, pflag = 0, aflag = 0, pforce = 0, fflag = 0, i = 1;
@@ -3185,7 +3199,7 @@ static int which_file(const char *name, char *out, size_t cap)
         if (stat(name, &st) == 0 && S_ISREG(st.st_mode)) { if (out) snprintf(out, cap, "%s", name); return 1; }
         return 0;
     }
-    const char *path = getenv("PATH"); if (!path) path = "";
+    const char *path = sp_default_path_depth > 0 ? SP_DEFAULT_PATH : getenv("PATH"); if (!path) path = "";
     const char *seps = strchr(path, ';') ? ";" : ":";
     const char *p = path;
     while (*p) {
@@ -3250,6 +3264,24 @@ static int eval_simple(Cmd *c)
     }
     char *argv0 = NULL;
     if (first_cmd < 0) first_cmd = 0;
+    if (first_cmd + 1 < c->nw && !strcmp(c->words[first_cmd].raw, "command")) {
+        const char *copt = c->words[first_cmd + 1].raw; int hasp = 0, okopt = copt[0] == '-' && copt[1];
+        for (const char *q = copt + 1; *q && okopt; q++) { if (*q == 'p') hasp = 1; else if (*q != 'v' && *q != 'V') okopt = 0; }
+        if (hasp && okopt) {
+            Cmd sub = *c; Word *tw = (Word *)calloc((size_t)c->nw, sizeof(Word)); char *newraw = NULL;
+            if (!strcmp(copt, "-p")) {
+                int k = 0; for (int wi = 0; wi < c->nw; wi++) if (wi != first_cmd + 1) tw[k++] = c->words[wi];
+                sub.words = tw; sub.nw = k;
+            } else {
+                for (int wi = 0; wi < c->nw; wi++) tw[wi] = c->words[wi];
+                newraw = (char *)malloc(strlen(copt) + 1); int k = 0; newraw[k++] = '-';
+                for (const char *q = copt + 1; *q; q++) if (*q != 'p') newraw[k++] = *q;
+                newraw[k] = 0; tw[first_cmd + 1].raw = newraw; sub.words = tw; sub.nw = c->nw;
+            }
+            sp_default_path_depth++; int erc2 = eval_simple(&sub); sp_default_path_depth--;
+            free(newraw); free(tw); return erc2;
+        }
+    }
     if (first_cmd < c->nw && !strcmp(c->words[first_cmd].raw, "exec")) {
         if (first_cmd == c->nw - 1) {
             if (c->redirs) { fflush(stdout); fflush(stderr); if (apply_redirs(c->redirs) != 0) { sp_err(c->line, "redirection failed: %s", strerror(errno)); return 1; } }
@@ -3326,7 +3358,7 @@ static int eval_simple(Cmd *c)
         if (!clookup && !cinvalid && ci < nw_exp && ci >= 1) {
             for (int k = 0; k < ci; k++) free(words[k]);
             for (int k = ci; k < nw_exp; k++) words[k - ci] = words[k];
-            nw_exp -= ci; argv0 = words[0]; skip_func = 1;
+            nw_exp -= ci; words[nw_exp] = NULL; argv0 = words[0]; skip_func = 1;
         }
     }
     /* aliases (runtime expansion of the command word; arguments quoted) */
