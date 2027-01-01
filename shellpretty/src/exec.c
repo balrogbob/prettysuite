@@ -87,6 +87,7 @@ static char *sp_dyn_shellopts(void)
     pc_buf_append(&b, "braceexpand:", 12);
     if (sh.opt_e) pc_buf_append(&b, "errexit:", 8);
     pc_buf_append(&b, "hashall:interactive-comments", 28);
+    if (sh.opt_C) pc_buf_append(&b, ":noclobber", 10);
     if (sh.opt_f) pc_buf_append(&b, ":noglob", 7);
     if (sh.opt_u) pc_buf_append(&b, ":nounset", 8);
     if (sh.pipefail) pc_buf_append(&b, ":pipefail", 9);
@@ -1436,6 +1437,21 @@ static int make_mem_input(const char *data, size_t len)
     unlink(path);
     return fd;
 }
+static int sp_open_out(const char *path, int append)
+{
+    if (append) {
+#ifdef __ANDOC_WINDOWS__
+        int afd = open(path, O_WRONLY | O_CREAT, 0666); if (afd >= 0) lseek(afd, 0, SEEK_END); return afd;
+#else
+        return open(path, O_WRONLY | O_CREAT | O_APPEND, 0666);
+#endif
+    }
+    if (sh.opt_C) {
+        struct stat st; if (stat(path, &st) == 0) { if (S_ISREG(st.st_mode)) { errno = EEXIST; return -1; } return open(path, O_WRONLY | O_CREAT | O_TRUNC, 0666); }
+        return open(path, O_WRONLY | O_CREAT | O_EXCL, 0666);
+    }
+    return open(path, O_WRONLY | O_CREAT | O_TRUNC, 0666);
+}
 static int apply_redirs(Redir *r)
 {
     for (; r; r = r->next) {
@@ -1449,7 +1465,7 @@ static int apply_redirs(Redir *r)
             char *t = r->target ? expand_one(r->target->raw) : NULL;
             if (r->ready) { free(t); t = dupstr(r->ready); }
             int both = !t || !strcmp(t, "/dev/null");
-            if (both) fd = null_write_fd(); else fd = open(t, O_WRONLY | O_CREAT | O_TRUNC, 0666); free(t);
+            if (both) fd = null_write_fd(); else fd = sp_open_out(t, 0); free(t);
             if (fd < 0) return -1; dup2(fd, 1); dup2(fd, 2); if (fd > 2) close(fd); continue;
         }
         if (r->kind == 10 || r->kind == 11) {
@@ -1469,7 +1485,7 @@ static int apply_redirs(Redir *r)
         }
         int isnull = !strcmp(t, "/dev/null");
         if (r->kind == 1 || r->kind == 14) { if (isnull) { int p[2]; if (pipe(p) != 0) { free(t); return -1; } close(p[1]); fd = p[0]; } else fd = open(t, O_RDONLY); }
-        else if (r->kind == 2 || r->kind == 4 || r->kind == 12) { if (isnull) fd = null_write_fd(); else fd = open(t, O_WRONLY | O_CREAT | O_TRUNC, 0666); }
+        else if (r->kind == 2 || r->kind == 4 || r->kind == 12) { if (isnull) fd = null_write_fd(); else fd = sp_open_out(t, 0); }
         else if (r->kind == 3 || r->kind == 5 || r->kind == 13) {
             if (isnull) fd = null_write_fd();
             else {
@@ -2407,7 +2423,7 @@ static int builtin(char **v, int n, Cmd *node)
     if (!strcmp(c, "set")) {
         int sawdd = 0; int i = 1; while (i < n) { const char *o = v[i]; if (o[0] != '-' && o[0] != '+') break; int on = o[0] == '-'; if (!strcmp(o, "--")) { i++; sawdd = 1; break; }
             for (const char *q = o + 1; *q; q++) {
-                if (*q == 'e') sh.opt_e = on; else if (*q == 'u') sh.opt_u = on; else if (*q == 'x') sh.opt_x = on; else if (*q == 'f') sh.opt_f = on; else if (*q == 'a') sh.opt_a = on; else if (*q == 'o') {
+                if (*q == 'e') sh.opt_e = on; else if (*q == 'u') sh.opt_u = on; else if (*q == 'x') sh.opt_x = on; else if (*q == 'f') sh.opt_f = on; else if (*q == 'a') sh.opt_a = on; else if (*q == 'C') sh.opt_C = on; else if (*q == 'o') {
                     const char *name = NULL;
                     if (q[1]) name = q + 1; else if (i + 1 < n) name = v[++i];
                     if (!name) {
@@ -2415,12 +2431,12 @@ static int builtin(char **v, int n, Cmd *node)
                         static const int odef[] = { 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 };
                         for (int oi = 0; onames[oi]; oi++) {
                             int oval;
-                            if (!strcmp(onames[oi], "allexport")) oval = sh.opt_a; else if (!strcmp(onames[oi], "errexit")) oval = sh.opt_e; else if (!strcmp(onames[oi], "nounset")) oval = sh.opt_u; else if (!strcmp(onames[oi], "xtrace")) oval = sh.opt_x; else if (!strcmp(onames[oi], "noglob")) oval = sh.opt_f; else if (!strcmp(onames[oi], "pipefail")) oval = sh.pipefail; else oval = odef[oi];
+                            if (!strcmp(onames[oi], "allexport")) oval = sh.opt_a; else if (!strcmp(onames[oi], "noclobber")) oval = sh.opt_C; else if (!strcmp(onames[oi], "errexit")) oval = sh.opt_e; else if (!strcmp(onames[oi], "nounset")) oval = sh.opt_u; else if (!strcmp(onames[oi], "xtrace")) oval = sh.opt_x; else if (!strcmp(onames[oi], "noglob")) oval = sh.opt_f; else if (!strcmp(onames[oi], "pipefail")) oval = sh.pipefail; else oval = odef[oi];
                             if (on) printf("%-15s\t%s\n", onames[oi], oval ? "on" : "off"); else printf("set %co %s\n", oval ? '-' : '+', onames[oi]);
                         }
                         q += strlen(q) - 1; continue;
                     }
-                    if (!strcmp(name, "pipefail")) sh.pipefail = on; else if (!strcmp(name, "allexport")) sh.opt_a = on; else if (!strcmp(name, "errexit")) sh.opt_e = on; else if (!strcmp(name, "nounset")) sh.opt_u = on; else if (!strcmp(name, "xtrace")) sh.opt_x = on; else if (!strcmp(name, "noglob")) sh.opt_f = on; else { sp_err(node->line, "set: unsupported option %s", name); return 2; }
+                    if (!strcmp(name, "pipefail")) sh.pipefail = on; else if (!strcmp(name, "allexport")) sh.opt_a = on; else if (!strcmp(name, "noclobber")) sh.opt_C = on; else if (!strcmp(name, "errexit")) sh.opt_e = on; else if (!strcmp(name, "nounset")) sh.opt_u = on; else if (!strcmp(name, "xtrace")) sh.opt_x = on; else if (!strcmp(name, "noglob")) sh.opt_f = on; else { sp_err(node->line, "set: unsupported option %s", name); return 2; }
                     q += strlen(q) - 1;
                 }
                 else { sp_err(node->line, "set: unsupported option -%c", *q); return 2; }
