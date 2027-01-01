@@ -4056,6 +4056,22 @@ int main(int argc, char **argv)
     }
     var_set("BASH_VERSION", "5.3.9(1)-release", 0);
     var_set("BASH_VERSINFO", "5", 0);
+    if (!internal_stage) {
+        const char *benv = getenv("BASH_ENV");
+        if (benv && *benv) {
+            FILE *bf = fopen(benv, "rb");
+            if (bf) {
+                PcBuf bb; memset(&bb, 0, sizeof(bb)); pc_buf_init(&bb); char bchunk[4096]; size_t bn;
+                while ((bn = fread(bchunk, 1, sizeof(bchunk), bf)) > 0) pc_buf_append(&bb, bchunk, bn);
+                fclose(bf);
+                if (bb.s) { bb.s[bb.len] = 0; char berr[400]; Cmd *broot = NULL;
+                    if (parse_script(bb.s, &broot, berr, sizeof(berr)) != 0) sp_err(0, "%s: %s", benv, berr);
+                    else { eval_cmd(broot); if (sh.exit_req) { int brc = sh.exit_code; pc_buf_free(&bb); return brc & 255; } }
+                }
+                pc_buf_free(&bb);
+            }
+        }
+    }
     if (argc < 2) { help(); return 2; }
     if (!strcmp(argv[1], "--help") || !strcmp(argv[1], "-h")) { help(); return 0; }
     if (!strcmp(argv[1], "--version")) { printf("shellpretty 1.0\n"); return 0; }
