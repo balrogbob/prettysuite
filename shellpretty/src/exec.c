@@ -981,7 +981,7 @@ static int apply_redirs(Redir *r)
 
 static int is_builtin(const char *n)
 {
-    static const char *b[] = { ":", "true", "false", "echo", "printf", "cd", "pwd", "test", "[", "read", "export", "unset", "set", "shift", "exit", "eval", "source", ".", "command", "type", "trap", "break", "continue", "return", "local", "shopt", "umask", "wait", "let", NULL };
+    static const char *b[] = { ":", "true", "false", "echo", "printf", "cd", "pwd", "test", "[", "read", "export", "unset", "set", "shift", "exit", "eval", "source", ".", "command", "type", "trap", "break", "continue", "return", "local", "shopt", "umask", "wait", "let", "getopts", NULL };
     for (int i = 0; b[i]; i++) if (!strcmp(b[i], n)) return 1;
     return 0;
 }
@@ -1332,6 +1332,10 @@ static int sp_do_read(Cmd *node, char **v, int n)
     pc_buf_free(&line); return 0;
 }
 
+static int sp_getopts_pos = 1;
+static int sp_getopts_last = -1;
+static void sp_getopts_set(int optind) { char b[32]; snprintf(b, sizeof(b), "%d", optind); var_set("OPTIND", b, 0); sp_getopts_last = optind; }
+
 static int builtin(char **v, int n, Cmd *node)
 {
     const char *c = v[0]; int rc = 0;
@@ -1541,6 +1545,50 @@ static int builtin(char **v, int n, Cmd *node)
             if (!found) { if (!tflag && !pflag) printf("%s: not found\n", v[i]); rc = 1; }
         }
         return rc;
+    }
+    if (!strcmp(c, "getopts")) {
+        if (n < 3) { sp_err(node->line, "getopts: usage: getopts optstring name [arg ...]"); return 2; }
+        const char *optstr = v[1], *name = v[2];
+        int silent = optstr[0] == ':';
+        const char *ois = var_get("OPTIND"); int optind = ois ? atoi(ois) : 1; if (optind < 1) optind = 1;
+        if (optind != sp_getopts_last) sp_getopts_pos = 1;
+        int argc = 0; char **argv = NULL;
+        if (n > 3) { argc = n - 3; argv = v + 3; } else { argc = sh.nargs; argv = sh.args; }
+        for (;;) {
+            if (optind > argc) {
+                var_set(name, "?", 0); var_unset("OPTARG"); sp_getopts_set(optind); sp_getopts_pos = 1; return 1;
+            }
+            const char *word = argv[optind - 1];
+            if (!word || sp_getopts_pos == 1) {
+                if (!word || word[0] != '-' || word[1] == '\0') { var_set(name, "?", 0); var_unset("OPTARG"); sp_getopts_set(optind); sp_getopts_pos = 1; return 1; }
+                if (!strcmp(word, "--")) { optind++; var_set(name, "?", 0); var_unset("OPTARG"); sp_getopts_set(optind); sp_getopts_pos = 1; return 1; }
+            }
+            int cidx = sp_getopts_pos;
+            char optc = word[cidx];
+            if (!optc) { optind++; sp_getopts_pos = 1; continue; }
+            const char *search = optstr + (silent ? 1 : 0);
+            const char *found = (optc == ':') ? NULL : strchr(search, optc);
+            int req = found && found[1] == ':';
+            int after = cidx + 1;
+            char ob[2] = { optc, 0 };
+            if (req) {
+                const char *argval = NULL;
+                if (word[after] != '\0') { argval = word + after; optind++; sp_getopts_pos = 1; }
+                else if (optind < argc) { argval = argv[optind]; optind += 2; sp_getopts_pos = 1; }
+                else {
+                    if (silent) { var_set(name, ":", 0); var_set("OPTARG", ob, 0); }
+                    else { sp_err(node->line, "getopts: option requires an argument -- %c", optc); var_set(name, "?", 0); var_unset("OPTARG"); }
+                    optind++; sp_getopts_set(optind); sp_getopts_pos = 1; return 0;
+                }
+                var_set(name, ob, 0); var_set("OPTARG", argval, 0); sp_getopts_set(optind); return 0;
+            }
+            if (word[after] == '\0') { optind++; sp_getopts_pos = 1; } else sp_getopts_pos = after;
+            if (found) { var_set(name, ob, 0); var_unset("OPTARG"); sp_getopts_set(optind); return 0; }
+            var_unset("OPTARG");
+            if (silent) { var_set(name, "?", 0); var_set("OPTARG", ob, 0); }
+            else { sp_err(node->line, "getopts: illegal option -- %c", optc); var_set(name, "?", 0); }
+            sp_getopts_set(optind); return 0;
+        }
     }
     if (!strcmp(c, "let")) {
         if (n < 2) return 1; long long last = 0;
