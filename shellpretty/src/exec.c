@@ -33,6 +33,7 @@ static int sp_no_split = 0;
 static int g_null_wr = -2;
 static char *g_self_path = NULL;
 static unsigned int sp_shopt_opts = 0;
+static const char *sp_shopt_names[] = { "extglob", "nullglob", "dotglob", "globstar", "failglob", "nocaseglob", "expand_aliases", "lastpipe", "checkwinsize", "cmdhist", "histappend", "sourcepath", "xpg_echo", "alias_expand", "progcomp", "nocasematch", NULL };
 static void child_exit(int c) { fflush(stdout); fflush(stderr); _exit(c); }
 #define SP_MAX_KIDS 64
 static pid_t sp_kids[SP_MAX_KIDS];
@@ -100,6 +101,15 @@ static char *sp_dyn_shellopts(void)
     for (int i = 0; sp_set_names[i]; i++) if (sp_set_is_enabled(i)) { if (!first) pc_buf_appendc(&b, ':'); first = 0; pc_buf_append(&b, sp_set_names[i], strlen(sp_set_names[i])); }
     size_t n = b.len; char *r = pc_buf_take(&b, &n); char *res = sp_dyn_store(r ? r : ""); free(r); return res;
 }
+static char *sp_dyn_bashopts(void)
+{
+    const char *sel[32]; int cnt = 0;
+    for (int i = 0; sp_shopt_names[i] && cnt < 32; i++) if ((sp_shopt_opts >> i) & 1) sel[cnt++] = sp_shopt_names[i];
+    for (int i = 1; i < cnt; i++) { const char *t = sel[i]; int j = i - 1; while (j >= 0 && strcmp(sel[j], t) > 0) { sel[j + 1] = sel[j]; j--; } sel[j + 1] = t; }
+    PcBuf b; memset(&b, 0, sizeof(b)); pc_buf_init(&b);
+    for (int i = 0; i < cnt; i++) { if (i) pc_buf_appendc(&b, ':'); pc_buf_append(&b, sel[i], strlen(sel[i])); }
+    size_t n = b.len; char *r = pc_buf_take(&b, &n); char *res = sp_dyn_store(r ? r : ""); free(r); return res;
+}
 
 static const char *sp_ro_names[256]; static int sp_ro_count = 0;
 static const char *sp_int_names[256]; static int sp_int_count = 0; static int sp_in_int_assign = 0;
@@ -137,6 +147,7 @@ char *var_get(const char *n)
     if (!strcmp(n, "PPID")) { char b[32]; snprintf(b, sizeof(b), "%ld", (long)getppid()); return (char *)sp_dyn_store(b); }
     if (!strcmp(n, "BASHPID")) { char b[32]; snprintf(b, sizeof(b), "%ld", (long)getpid()); return (char *)sp_dyn_store(b); }
     if (!strcmp(n, "BASH_SUBSHELL")) return "0";
+    if (!strcmp(n, "BASHOPTS")) return sp_dyn_bashopts();
     if (!strcmp(n, "EPOCHSECONDS")) { char b[32]; snprintf(b, sizeof(b), "%lld", (long long)time(NULL)); return (char *)sp_dyn_store(b); }
     if (!strcmp(n, "EPOCHREALTIME")) { struct timespec ts; memset(&ts, 0, sizeof(ts)); if (timespec_get(&ts, TIME_UTC) != TIME_UTC) { ts.tv_sec = time(NULL); ts.tv_nsec = 0; } char b[64]; snprintf(b, sizeof(b), "%lld.%06ld", (long long)ts.tv_sec, (long)(ts.tv_nsec / 1000)); return (char *)sp_dyn_store(b); }
     Var *v = vfind(n); if (v) return v->val;
@@ -2694,27 +2705,40 @@ static int builtin(char **v, int n, Cmd *node)
         return 0;
     }
     if (!strcmp(c, "shopt")) {
-        int quiet = 0, setf = 0, unsetf = 0, pf = 0, i = 1;
+        int quiet = 0, setf = 0, unsetf = 0, pf = 0, optmode = 0, i = 1;
         while (i < n && v[i][0] == '-' && v[i][1]) {
             if (!strcmp(v[i], "--")) { i++; break; }
             for (const char *q = v[i] + 1; *q; q++) {
-                if (*q == 'q') quiet = 1; else if (*q == 's') setf = 1; else if (*q == 'u') unsetf = 1; else if (*q == 'p') pf = 1;
+                if (*q == 'q') quiet = 1; else if (*q == 's') setf = 1; else if (*q == 'u') unsetf = 1; else if (*q == 'p') pf = 1; else if (*q == 'o') optmode = 1;
                 else { sp_err(node->line, "shopt: invalid option -%c", *q); return 2; }
             }
             i++;
         }
-        static const char *known[] = { "extglob", "nullglob", "dotglob", "globstar", "failglob", "nocaseglob", "expand_aliases", "lastpipe", "checkwinsize", "cmdhist", "histappend", "sourcepath", "xpg_echo", "alias_expand", "progcomp", "nocasematch", NULL };
+        if (optmode) {
+            int rc = 0;
+            if (i >= n) {
+                for (int k = 0; sp_set_names[k]; k++) { int on = sp_set_is_enabled(k); if (!on) rc = 1; if (!quiet) { if (pf) printf("set %co %s\n", on ? '-' : '+', sp_set_names[k]); else printf("%-15s\t%s\n", sp_set_names[k], on ? "on" : "off"); } }
+                return quiet ? rc : 0;
+            }
+            for (; i < n; i++) {
+                int idx = -1; for (int k = 0; sp_set_names[k]; k++) if (!strcmp(sp_set_names[k], v[i])) { idx = k; break; }
+                if (idx < 0) { sp_err(node->line, "shopt: %s: invalid shell option name", v[i]); return 1; }
+                if (setf) sp_set_enable(idx, 1); else if (unsetf) sp_set_enable(idx, 0);
+                else { int on = sp_set_is_enabled(idx); if (quiet) { if (!on) rc = 1; } else if (pf) { printf("set %co %s\n", on ? '-' : '+', v[i]); if (!on) rc = 1; } else { printf("%-15s\t%s\n", v[i], on ? "on" : "off"); if (!on) rc = 1; } }
+            }
+            return rc;
+        }
         if (i >= n) {
             int rc = 0;
-            for (int k = 0; known[k]; k++) { int on = (sp_shopt_opts >> k) & 1; if (!on) rc = 1; if (!quiet) { if (pf) printf("shopt -%c %s\n", on ? 's' : 'u', known[k]); else printf("%s\t%s\n", known[k], on ? "on" : "off"); } }
+            for (int k = 0; sp_shopt_names[k]; k++) { int on = (sp_shopt_opts >> k) & 1; if (!on) rc = 1; if (!quiet) { if (pf) printf("shopt -%c %s\n", on ? 's' : 'u', sp_shopt_names[k]); else printf("%s\t%s\n", sp_shopt_names[k], on ? "on" : "off"); } }
             return quiet ? rc : 0;
         }
         int rc = 0;
         for (; i < n; i++) {
-            int idx = -1; for (int k = 0; known[k]; k++) if (!strcmp(known[k], v[i])) { idx = k; break; }
+            int idx = -1; for (int k = 0; sp_shopt_names[k]; k++) if (!strcmp(sp_shopt_names[k], v[i])) { idx = k; break; }
             if (idx < 0) { sp_err(node->line, "shopt: %s: invalid shell option name", v[i]); return 1; }
             if (setf) sp_shopt_opts |= (1u << idx); else if (unsetf) sp_shopt_opts &= ~(1u << idx);
-            else { int on = (sp_shopt_opts >> idx) & 1; if (pf) { printf("shopt -%c %s\n", on ? 's' : 'u', v[i]); if (!on) rc = 1; } else if (quiet) { if (!on) rc = 1; } else printf("%s\t%s\n", v[i], on ? "on" : "off"); }
+            else { int on = (sp_shopt_opts >> idx) & 1; if (quiet) { if (!on) rc = 1; } else if (pf) { printf("shopt -%c %s\n", on ? 's' : 'u', v[i]); if (!on) rc = 1; } else printf("%s\t%s\n", v[i], on ? "on" : "off"); }
         }
         return rc;
     }
