@@ -9,6 +9,9 @@
 #include <fcntl.h>
 #include <signal.h>
 #include <stdarg.h>
+#ifdef __ANDOC_WINDOWS__
+#include <spawn.h>
+#endif
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
@@ -1276,6 +1279,110 @@ static int with_redirs(Cmd *c, int (*fn)(Cmd *), Cmd *arg)
     for (int k = 0; k < 3; k++) { dup2(save[k], k); close(save[k]); }
     return rc;
 }
+#ifdef __ANDOC_WINDOWS__
+#define SP_PIPE_MAX 16
+typedef struct { char **argv; int nstrings; char *path; } SpawnStage;
+
+static int sp_pipe_stage_ok(Cmd *st)
+{
+    if (!st || st->kind != C_SIMPLE || st->redirs || st->nw <= 0) return 0;
+    const char *w0 = st->words[0].raw;
+    if (strchr(w0, '=')) return 0;
+    return 1;
+}
+
+static int sp_pipe_stage_classify(SpawnStage *ss, const char *pb)
+{
+    char *name = ss->argv[0];
+    if (is_builtin(name) || !strcmp(name, "sh") || !strcmp(name, "bash") || !strcmp(name, "shellpretty")) return 0;
+    for (Func *fn = sh.funcs; fn; fn = fn->next) if (!strcmp(fn->name, name)) return 0;
+    if (is_applet(name)) {
+        if (!pb) return 0;
+        int n = 0; while (ss->argv[n]) n++;
+        char **av = (char **)calloc((size_t)n + 2, sizeof(char *));
+        av[0] = dupstr(pb); for (int i = 0; i < n; i++) av[i + 1] = ss->argv[i];
+        free(ss->argv); ss->argv = av; ss->nstrings = n + 1;
+        ss->path = dupstr(pb);
+        return 1;
+    }
+    char resolved[1400];
+    if (!which_file(name, resolved, sizeof(resolved))) return 0;
+    if (is_shell_script(resolved)) return 0;
+    ss->path = dupstr(resolved);
+    return 1;
+}
+
+static int native_spawn_pipeline(Cmd *c, int *handled)
+{
+    *handled = 0;
+    Cmd *todo[64]; int nt = 0; Cmd *stages[SP_PIPE_MAX]; int ns = 0;
+    todo[nt++] = c;
+    while (nt > 0) {
+        Cmd *x = todo[--nt];
+        if (x->kind == C_PIPE) {
+            if (nt + 2 > 64) return -1;
+            if (x->right) todo[nt++] = x->right;
+            if (x->left) todo[nt++] = x->left;
+        } else {
+            if (ns >= SP_PIPE_MAX) return -1;
+            stages[ns++] = x;
+        }
+    }
+    if (ns < 2) return -1;
+    SpawnStage ss[SP_PIPE_MAX]; memset(ss, 0, sizeof(ss));
+    for (int i = 0; i < ns; i++) if (!sp_pipe_stage_ok(stages[i])) return -1;
+    for (int i = 0; i < ns; i++) {
+        int n = 0; char **av = NULL;
+        n = expand_words(stages[i]->words, stages[i]->nw, &av);
+        if (sh.exit_req) { for (int j = 0; j < i; j++) { for (int k = 0; k < ss[j].nstrings; k++) free(ss[j].argv[k]); free(ss[j].argv); free(ss[j].path); } *handled = 1; return sh.exit_code; }
+        if (n <= 0 || !av || !av[0]) { for (int j = 0; j < i; j++) { for (int k = 0; k < ss[j].nstrings; k++) free(ss[j].argv[k]); free(ss[j].argv); free(ss[j].path); } return -1; }
+        ss[i].argv = (char **)calloc((size_t)n + 1, sizeof(char *));
+        for (int k = 0; k < n; k++) ss[i].argv[k] = av[k];
+        free(av); ss[i].nstrings = n;
+    }
+    char *pb = prettybox_path();
+    int ok = 1;
+    for (int i = 0; i < ns && ok; i++) if (!sp_pipe_stage_classify(&ss[i], pb)) ok = 0;
+    if (!ok) {
+        for (int i = 0; i < ns; i++) { if (ss[i].argv) { for (int k = 0; k < ss[i].nstrings; k++) free(ss[i].argv[k]); free(ss[i].argv); } free(ss[i].path); }
+        return -1;
+    }
+    var_export_all();
+    int pipes[SP_PIPE_MAX - 1][2]; int made = 0; int fail = 0;
+    for (int i = 0; i < ns - 1; i++) { if (pipe(pipes[i]) != 0) { fail = 1; break; } made++; }
+    if (fail) {
+        for (int i = 0; i < made; i++) { close(pipes[i][0]); close(pipes[i][1]); }
+        for (int i = 0; i < ns; i++) { for (int k = 0; k < ss[i].nstrings; k++) free(ss[i].argv[k]); free(ss[i].argv); free(ss[i].path); }
+        return -1;
+    }
+    pid_t pids[SP_PIPE_MAX]; int spawned = 0; int spawn_fail = 0;
+    for (int i = 0; i < ns; i++) {
+        posix_spawn_file_actions_t fa; posix_spawn_file_actions_init(&fa);
+        if (i > 0) posix_spawn_file_actions_adddup2(&fa, pipes[i - 1][0], 0);
+        if (i < ns - 1) posix_spawn_file_actions_adddup2(&fa, pipes[i][1], 1);
+        for (int j = 0; j < ns - 1; j++) { posix_spawn_file_actions_addclose(&fa, pipes[j][0]); posix_spawn_file_actions_addclose(&fa, pipes[j][1]); }
+        pid_t pid = 0; int sr = posix_spawn(&pid, ss[i].path, &fa, NULL, ss[i].argv, environ);
+        posix_spawn_file_actions_destroy(&fa);
+        if (sr != 0) { spawn_fail = 1; break; }
+        pids[spawned++] = pid; sp_add_kid(pid);
+    }
+    for (int i = 0; i < ns - 1; i++) { close(pipes[i][0]); close(pipes[i][1]); }
+    if (spawn_fail) {
+        for (int i = 0; i < spawned; i++) { kill(pids[i], SIGKILL); }
+    }
+    int r[SP_PIPE_MAX]; for (int i = 0; i < SP_PIPE_MAX; i++) r[i] = 1;
+    for (int i = 0; i < spawned; i++) {
+        int st = 0; waitpid(pids[i], &st, 0); sp_del_kid(pids[i]);
+        r[i] = WIFEXITED(st) ? WEXITSTATUS(st) : (WIFSIGNALED(st) ? 128 + WTERMSIG(st) : 1);
+    }
+    for (int i = 0; i < ns; i++) { for (int k = 0; k < ss[i].nstrings; k++) free(ss[i].argv[k]); free(ss[i].argv); free(ss[i].path); }
+    *handled = 1;
+    if (spawn_fail) { sp_err(c->line, "pipeline: cannot start process"); return 126; }
+    if (sh.pipefail) { for (int i = ns - 1; i >= 0; i--) if (r[i] != 0) return r[i]; return 0; }
+    return r[ns - 1];
+}
+#endif
+
 static int sp_loop_step(void)
 {
     if (sh.cont > 0) { sh.cont--; return sh.cont == 0 ? 1 : 2; }
@@ -1293,7 +1400,8 @@ static int eval_inner(Cmd *c)
     case C_OR: { sh.no_errexit++; int r = eval_cmd(c->left); sh.no_errexit--; if (sh.exit_req || sh.brk || sh.cont || sh.ret_flag) return r; if (r != 0) return eval_cmd(c->right); return r; }
     case C_PIPE: {
 #ifdef __ANDOC_WINDOWS__
-        /* Native BP fallback: native pipe/dup2 across fork does not carry data.
+        { int p_handled = 0; int p_rc = native_spawn_pipeline(c, &p_handled); if (p_handled) return p_rc; }
+        /* Native BP fallback for stages that are not plain external/applet commands: sequential temp file.
          * Connect stages sequentially through a private temp file in the
          * current directory, redirecting this process's fds around each stage. */
         static unsigned long pseq = 0;
