@@ -22,6 +22,40 @@ static int sp_last_subst_status = -1;
 static int sp_no_split = 0;
 static int g_null_wr = -2;
 static void child_exit(int c) { fflush(stdout); fflush(stderr); _exit(c); }
+#define SP_MAX_KIDS 64
+static pid_t sp_kids[SP_MAX_KIDS];
+static volatile sig_atomic_t sp_nkids = 0;
+#ifndef __ANDOC_WINDOWS__
+static int sp_child_proc = 0;
+static void sp_enter_child(void) { if (!sp_child_proc) { setpgid(0, 0); } sp_child_proc = 1; }
+#else
+static void sp_enter_child(void) { }
+#endif
+static void sp_add_kid(pid_t p) { if (p <= 0) return; int n = (int)sp_nkids; if (n < SP_MAX_KIDS) {
+#ifndef __ANDOC_WINDOWS__
+    if (!sp_child_proc) setpgid(p, p);
+#endif
+    sp_kids[n] = p; sp_nkids = n + 1; } }
+static void sp_del_kid(pid_t p) { int n = (int)sp_nkids; for (int i = 0; i < n; i++) if (sp_kids[i] == p) { sp_kids[i] = sp_kids[n - 1]; sp_kids[n - 1] = 0; sp_nkids = n - 1; return; } }
+static void sp_signal_cleanup(int sig)
+{
+    int n = (int)sp_nkids;
+    for (int i = 0; i < n; i++) if (sp_kids[i] > 0) {
+#ifndef __ANDOC_WINDOWS__
+        kill(-sp_kids[i], SIGKILL);
+#endif
+        kill(sp_kids[i], SIGKILL);
+    }
+    _exit(128 + sig);
+}
+static void sp_install_handlers(void)
+{
+    signal(SIGINT, sp_signal_cleanup);
+    signal(SIGTERM, sp_signal_cleanup);
+#ifdef SIGHUP
+    signal(SIGHUP, sp_signal_cleanup);
+#endif
+}
 
 static char *dupstr(const char *s) { return pc_strdup(s ? s : ""); }
 char *trim_crlf(char *s) { size_t n = strlen(s); while (n > 0 && (s[n - 1] == '\n' || s[n - 1] == '\r')) s[--n] = 0; return s; }
@@ -417,10 +451,10 @@ static char *command_subst(const char *code)
 #else
     int pp[2]; if (pipe(pp) != 0) return dupstr("");
     fflush(stdout); pid_t pid = fork();
-    if (pid == 0) { close(pp[0]); dup2(pp[1], 1); close(pp[1]); sp_no_split = 0; Shell saved = sh; saved.exit_req = 0; saved.exit_code = 0; saved.ret_flag = 0; Cmd *root = NULL; char err[400]; if (parse_script(code, &root, err, sizeof(err)) != 0) { fprintf(stderr, "shellpretty: %s\n", err); _exit(2); } int rc = eval_cmd(root); child_exit(saved.exit_req ? saved.exit_code : rc); }
-    close(pp[1]); PcBuf b; memset(&b, 0, sizeof(b)); pc_buf_init(&b); char buf[4096]; ssize_t n;
+    if (pid == 0) { sp_enter_child(); close(pp[0]); dup2(pp[1], 1); close(pp[1]); sp_no_split = 0; Shell saved = sh; saved.exit_req = 0; saved.exit_code = 0; saved.ret_flag = 0; Cmd *root = NULL; char err[400]; if (parse_script(code, &root, err, sizeof(err)) != 0) { fprintf(stderr, "shellpretty: %s\n", err); _exit(2); } int rc = eval_cmd(root); child_exit(saved.exit_req ? saved.exit_code : rc); }
+    sp_add_kid(pid); close(pp[1]); PcBuf b; memset(&b, 0, sizeof(b)); pc_buf_init(&b); char buf[4096]; ssize_t n;
     while ((n = read(pp[0], buf, sizeof(buf))) > 0) pc_buf_append(&b, buf, (size_t)n);
-    close(pp[0]); int st = 0; waitpid(pid, &st, 0);
+    close(pp[0]); int st = 0; waitpid(pid, &st, 0); sp_del_kid(pid);
     sp_last_subst_status = WIFEXITED(st) ? WEXITSTATUS(st) : (WIFSIGNALED(st) ? 128 + WTERMSIG(st) : 1);
     if (b.len) { while (b.len && (b.s[b.len - 1] == '\n' || b.s[b.len - 1] == '\r')) b.len--; b.s[b.len] = 0; }
     size_t l = b.len; char *r = pc_buf_take(&b, &l); return r ? r : dupstr("");
@@ -933,6 +967,7 @@ static int eval_simple(Cmd *c)
     }
     int line = c->line; fflush(stdout); fflush(stderr); pid_t pid = fork();
     if (pid == 0) {
+        sp_enter_child();
         if (apply_redirs(c->redirs) != 0) { sp_err(line, "redirection failed: %s", strerror(errno)); _exit(1); }
         for (int k = 0; k < np; k++) { var_set(prefix_names[k], prefix_vals[k], 1); setenv(prefix_names[k], prefix_vals[k], 1); }
         for (Var *v = sh.vars; v; v = v->next) if (v->exported) setenv(v->name, v->val, 1);
@@ -959,7 +994,7 @@ static int eval_simple(Cmd *c)
         }
         sp_err(line, "%s: command not found", argv0); _exit(127);
     }
-    int st = 0; waitpid(pid, &st, 0);
+    sp_add_kid(pid); int st = 0; waitpid(pid, &st, 0); sp_del_kid(pid);
     for (int i = 0; i < nw_exp; i++) free(words[i]); free(words);
     if (WIFEXITED(st)) return WEXITSTATUS(st);
     if (WIFSIGNALED(st)) return 128 + WTERMSIG(st);
@@ -1006,10 +1041,10 @@ static int eval_inner(Cmd *c)
 #else
         int p[2]; if (pipe(p) != 0) return 1; fflush(stdout); fflush(stderr);
         pid_t l = fork();
-        if (l == 0) { close(p[0]); dup2(p[1], 1); close(p[1]); int r = eval_cmd(c->left); child_exit(sh.exit_req ? sh.exit_code : r); }
+        if (l == 0) { sp_enter_child(); close(p[0]); dup2(p[1], 1); close(p[1]); int r = eval_cmd(c->left); child_exit(sh.exit_req ? sh.exit_code : r); }
         pid_t rpid = fork();
-        if (rpid == 0) { close(p[1]); dup2(p[0], 0); close(p[0]); int r = eval_cmd(c->right); child_exit(sh.exit_req ? sh.exit_code : r); }
-        close(p[0]); close(p[1]); int s1 = 0, s2 = 0; waitpid(l, &s1, 0); waitpid(rpid, &s2, 0);
+        if (rpid == 0) { sp_enter_child(); close(p[1]); dup2(p[0], 0); close(p[0]); int r = eval_cmd(c->right); child_exit(sh.exit_req ? sh.exit_code : r); }
+        sp_add_kid(l); sp_add_kid(rpid); close(p[0]); close(p[1]); int s1 = 0, s2 = 0; waitpid(l, &s1, 0); waitpid(rpid, &s2, 0); sp_del_kid(l); sp_del_kid(rpid);
         int r1 = WIFEXITED(s1) ? WEXITSTATUS(s1) : 128 + WTERMSIG(s1); int r2 = WIFEXITED(s2) ? WEXITSTATUS(s2) : 128 + WTERMSIG(s2);
         if (sh.pipefail) return r2 ? r2 : r1; return r2;
 #endif
@@ -1017,8 +1052,8 @@ static int eval_inner(Cmd *c)
     case C_SUBSHELL: {
         int se = sh.exit_req, sc = sh.exit_code, sbt = sh.ret_flag;
         fflush(stdout); fflush(stderr); pid_t pid = fork();
-        if (pid == 0) { int r = eval_cmd(c->left); child_exit(sh.exit_req ? sh.exit_code : r); }
-        int st = 0; waitpid(pid, &st, 0); sh.exit_req = se; sh.exit_code = sc; sh.ret_flag = sbt; sh.brk = sh.cont = 0; return WIFEXITED(st) ? WEXITSTATUS(st) : 128 + WTERMSIG(st);
+        if (pid == 0) { sp_enter_child(); int r = eval_cmd(c->left); child_exit(sh.exit_req ? sh.exit_code : r); }
+        sp_add_kid(pid); int st = 0; waitpid(pid, &st, 0); sp_del_kid(pid); sh.exit_req = se; sh.exit_code = sc; sh.ret_flag = sbt; sh.brk = sh.cont = 0; return WIFEXITED(st) ? WEXITSTATUS(st) : 128 + WTERMSIG(st);
     }
     case C_GROUP: return eval_cmd(c->left);
     case C_IF: {
@@ -1112,6 +1147,7 @@ static void help(void)
 }
 int main(int argc, char **argv)
 {
+    sp_install_handlers();
     memset(&sh, 0, sizeof(sh)); sh.args = NULL; sh.arg0 = dupstr("shellpretty");
     for (char **e = environ; e && *e; e++) {
         const char *eq = strchr(*e, '='); if (!eq) continue;
