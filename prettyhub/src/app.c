@@ -621,7 +621,13 @@ static void print_help(void)
 "                            app: id, ready|missing, binary path, category, purpose\n"
 "  --launch APP              Headless: start APP (with --file when accepted),\n"
 "                            print the command and exit 0; errors exit 1\n"
-"  --theme light|dark        GUI theme (default light)\n"
+"  --theme light|dark        GUI theme (default light, or saved preference)\n"
+"  --config FILE             Settings file path (default: PRETTYHUB_CONFIG_DIR/settings.conf,\n"
+"                            XDG_CONFIG_HOME/prettyhub/settings.conf, or HOME/.config/prettyhub/settings.conf)\n"
+"  --no-config               Do not load or save persistent settings\n"
+"  --show-settings           Headless: print config path, saved theme/select and recents\n"
+"  --list-recents            Headless: print saved recent file paths, newest first\n"
+"  --forget-recents          Headless: clear saved recent files and exit\n"
 "  --width N, --height N     GUI/render size (default 1040x720, minimum 800x560)\n"
 "  --render OUT.png          Render the current GUI state offscreen and exit\n"
 "  --version, --help         Version / this help\n"
@@ -655,10 +661,13 @@ static void print_help(void)
 "  missing status, binary path, launch command preview (quoted for shell\n"
 "  display), file argument details (accepted or ignored), docs path\n"
 "  (<suite-root>/<app>/README.md), session recent files and hints.\n"
-"  Ctrl+Q or window close quits. No files are written except --render PNGs;\n"
-"  launched apps run detached. Recent files are in memory only (up to 8).\n"
-"  Prettybox mode launcher, persistent recent/install status, icons and\n"
-"  Open-with association changes are not implemented in this version.\n"
+"  Ctrl+Q or window close quits. Launching apps runs them detached. A real GUI\n"
+"  session saves the current theme, selected app and up to 8 recent files to\n"
+"  the settings file on exit and restores them next launch (--theme/--select\n"
+"  override saved values for that run; --render is side-effect free). Recent\n"
+"  files persist across sessions; --forget-recents clears them. --no-config\n"
+"  disables all reading/writing. Prettybox mode launcher, clickable docs links,\n"
+"  install/update status and OS Open-with association changes remain backlog.\n"
 "\n"
 "CLI exit codes: 0 success, 1 launch/runtime error, 2 bad usage.\n"
 "Headless --launch rejects --filter/--select/--render and unknown apps (2),\n"
@@ -687,7 +696,9 @@ int main(int argc, char **argv)
     const char *select_arg = NULL;
     const char *file_arg = NULL;
     const char *launch_arg = NULL;
-    int list_apps = 0;
+    const char *config_arg = NULL;
+    int list_apps = 0, no_config = 0, theme_set = 0;
+    int show_settings = 0, list_recents = 0, forget_recents = 0;
     int dark = 0;
     const char *render_out = NULL;
     int width = 1040, height = 720;
@@ -697,9 +708,14 @@ int main(int argc, char **argv)
         if (!strcmp(a, "--help") || !strcmp(a, "-h")) { print_help(); return 0; }
         if (!strcmp(a, "--version")) { printf("prettyhub 1.0\n"); return 0; }
         if (!strcmp(a, "--list-apps")) { list_apps = 1; continue; }
+        if (!strcmp(a, "--no-config")) { no_config = 1; continue; }
+        if (!strcmp(a, "--show-settings")) { show_settings = 1; continue; }
+        if (!strcmp(a, "--list-recents")) { list_recents = 1; continue; }
+        if (!strcmp(a, "--forget-recents")) { forget_recents = 1; continue; }
         if (!strcmp(a, "--suite-root") || !strcmp(a, "--filter") || !strcmp(a, "--select") ||
             !strcmp(a, "--file") || !strcmp(a, "--launch") || !strcmp(a, "--theme") ||
-            !strcmp(a, "--render") || !strcmp(a, "--width") || !strcmp(a, "--height")) {
+            !strcmp(a, "--render") || !strcmp(a, "--width") || !strcmp(a, "--height") ||
+            !strcmp(a, "--config")) {
             if (i + 1 >= argc) { fprintf(stderr, "prettyhub: %s needs a value\n", a); return 2; }
             const char *v = argv[++i];
             if (!strcmp(a, "--suite-root")) suite_arg = v;
@@ -707,7 +723,9 @@ int main(int argc, char **argv)
             else if (!strcmp(a, "--select")) select_arg = v;
             else if (!strcmp(a, "--file")) file_arg = v;
             else if (!strcmp(a, "--launch")) launch_arg = v;
+            else if (!strcmp(a, "--config")) config_arg = v;
             else if (!strcmp(a, "--theme")) {
+                theme_set = 1;
                 if (!strcmp(v, "dark")) dark = 1;
                 else if (!strcmp(v, "light")) dark = 0;
                 else { fprintf(stderr, "prettyhub: --theme must be light or dark\n"); return 2; }
@@ -729,11 +747,13 @@ int main(int argc, char **argv)
         if (!strncmp(a, "--file=", 7)) { file_arg = a + 7; continue; }
         if (!strncmp(a, "--launch=", 9)) { launch_arg = a + 9; continue; }
         if (!strncmp(a, "--theme=", 8)) {
+            theme_set = 1;
             if (!strcmp(a + 8, "dark")) dark = 1;
             else if (!strcmp(a + 8, "light")) dark = 0;
             else { fprintf(stderr, "prettyhub: --theme must be light or dark\n"); return 2; }
             continue;
         }
+        if (!strncmp(a, "--config=", 9)) { config_arg = a + 9; continue; }
         if (!strncmp(a, "--render=", 9)) { render_out = a + 9; continue; }
         if (!strncmp(a, "--width=", 8)) {
             if (parse_size_arg(a + 8, 800, 8192, &width) != 0) {
@@ -770,6 +790,57 @@ int main(int argc, char **argv)
         fprintf(stderr, "prettyhub: suite root not found: %s\n", suite_arg);
         return 2;
     }
+    if (no_config && config_arg) {
+        fprintf(stderr, "prettyhub: --no-config cannot be combined with --config\n");
+        return 2;
+    }
+    int mgmt = show_settings + list_recents + forget_recents;
+    if (mgmt > 1) {
+        fprintf(stderr, "prettyhub: choose only one of --show-settings/--list-recents/--forget-recents\n");
+        return 2;
+    }
+    if (mgmt && (list_apps || launch_arg || render_out || file_arg || select_arg || filter_arg || suite_arg || theme_set || width != 1040 || height != 720)) {
+        fprintf(stderr, "prettyhub: settings commands cannot be combined with app/launch/render options\n");
+        return 2;
+    }
+    HubSettings cfg;
+    hub_settings_init(&cfg);
+    char cfg_path[HUB_SETTINGS_PATH_MAX] = "";
+    int cfg_on = 0;
+    if (!no_config) {
+        if (config_arg) {
+            if (!config_arg[0] || strlen(config_arg) >= sizeof(cfg_path)) {
+                fprintf(stderr, "prettyhub: invalid --config path\n");
+                return 2;
+            }
+            snprintf(cfg_path, sizeof(cfg_path), "%s", config_arg);
+            cfg_on = 1;
+        } else if (hub_config_default_path(cfg_path, sizeof(cfg_path)) == 0) cfg_on = 1;
+        if (cfg_on) hub_settings_load(cfg_path, &cfg);
+    }
+    if (show_settings) {
+        printf("config=%s\n", cfg_on ? cfg_path : "(disabled)");
+        printf("theme=%s\n", cfg.theme[0] ? cfg.theme : "light");
+        printf("select=%s\n", cfg.select_id);
+        for (int i = 0; i < cfg.nrecents; i++) printf("recent=%s\n", cfg.recents[i]);
+        return 0;
+    }
+    if (list_recents) {
+        for (int i = 0; i < cfg.nrecents; i++) printf("%s\n", cfg.recents[i]);
+        return 0;
+    }
+    if (forget_recents) {
+        if (!cfg_on) { fprintf(stderr, "prettyhub: no config location available\n"); return 1; }
+        cfg.nrecents = 0;
+        char ferr[200] = "";
+        if (hub_settings_save(cfg_path, &cfg, ferr, sizeof(ferr)) != 0) {
+            fprintf(stderr, "prettyhub: cannot clear recents: %s\n", ferr[0] ? ferr : "write failed");
+            return 1;
+        }
+        printf("recents cleared\n");
+        return 0;
+    }
+    if (!theme_set && !strcmp(cfg.theme, "dark")) dark = 1;
     char root[HUB_PATH_MAX];
     int found = 0;
     hub_default_suite_root(suite_arg, argv[0], root, sizeof(root), &found);
@@ -822,13 +893,16 @@ int main(int argc, char **argv)
         return 0;
     }
 
-    int select_idx = -1;
+    int select_idx = -1, select_strict = 0;
     if (select_arg) {
         select_idx = hub_find_app(select_arg);
         if (select_idx < 0) {
             fprintf(stderr, "prettyhub: unknown app '%s'\n", select_arg);
             return 2;
         }
+        select_strict = 1;
+    } else if (cfg.select_id[0]) {
+        select_idx = hub_find_app(cfg.select_id);
     }
     char file_full[HUB_PATH_MAX] = "";
     if (file_arg) {
@@ -845,6 +919,9 @@ int main(int argc, char **argv)
     if (!s) { fprintf(stderr, "prettyhub: out of memory\n"); return 1; }
     snprintf(s->suite_root, sizeof(s->suite_root), "%s", root);
     s->dark = dark;
+    for (int i = 0; i < cfg.nrecents && i < HUB_RECENT_MAX; i++)
+        snprintf(s->recents[i], sizeof(s->recents[i]), "%s", cfg.recents[i]);
+    s->nrecents = cfg.nrecents < HUB_RECENT_MAX ? cfg.nrecents : HUB_RECENT_MAX;
     s->sel = -1;
     s->filter_focus = 0;
     if (filter_arg) {
@@ -856,12 +933,12 @@ int main(int argc, char **argv)
     if (select_idx >= 0) {
         int row = -1;
         for (int i = 0; i < s->nfilt; i++) if (s->filt[i] == select_idx) { row = i; break; }
-        if (row < 0) {
+        if (row < 0 && select_strict) {
             fprintf(stderr, "prettyhub: selected app '%s' is hidden by the filter\n", select_arg);
             app_free(s); free(s);
             return 2;
         }
-        s->sel = row;
+        if (row >= 0) s->sel = row;
     }
     if (file_full[0]) set_file(s, file_full, NULL, 1);
 
@@ -917,6 +994,20 @@ int main(int argc, char **argv)
         rc = pui_render_png(&ui, render_out) == 0 ? 0 : 1;
     } else {
         rc = pui_run(&ui);
+    }
+    /* Persist settings and recents after a real GUI session (not --render). */
+    if (!render_out && cfg_on) {
+        HubSettings out;
+        hub_settings_init(&out);
+        snprintf(out.theme, sizeof(out.theme), "%s", ui.dark ? "dark" : "light");
+        int si = selected_app(s);
+        const HubApp *sa = (si >= 0) ? hub_app_at(si) : NULL;
+        if (sa) snprintf(out.select_id, sizeof(out.select_id), "%s", sa->id);
+        out.nrecents = s->nrecents < HUB_SETTINGS_RECENT_MAX ? s->nrecents : HUB_SETTINGS_RECENT_MAX;
+        for (int i = 0; i < out.nrecents; i++) snprintf(out.recents[i], sizeof(out.recents[i]), "%s", s->recents[i]);
+        char serr[200] = "";
+        if (hub_settings_save(cfg_path, &out, serr, sizeof(serr)) != 0)
+            fprintf(stderr, "prettyhub: warning: could not save settings to %s: %s\n", cfg_path, serr[0] ? serr : "write failed");
     }
     pui_app_shutdown(&ui);
     app_free(s);

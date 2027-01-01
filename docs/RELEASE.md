@@ -99,7 +99,9 @@ Get-FileHash * -Algorithm SHA256         # PowerShell (compare with SHA256SUMS)
   stb_image_write), and slidepretty's PPTX export/import plus offscreen PNG
   offscreen PNG slide export, PPTX picture embedding/extraction and pipe-table
   reconstruction (mdpretty AST, docpretty HTML converter, shrinkpretty
-  ZIP/DEFLATE, stb_image/stb_image_write). No GPL utilities,
+  ZIP/DEFLATE, stb_image/stb_image_write). Prettyhub persistent settings and
+  recents use shared prettycore file/path helpers with no external config
+  library. No GPL utilities,
   zlib/libarchive/OpenSSL or third-party GUI toolkits are linked for applet
   behaviour.
 - **Safe extraction/overwrite behaviour:** archive importers skip absolute and

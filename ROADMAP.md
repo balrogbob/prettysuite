@@ -326,9 +326,29 @@ Migration status:
   shortcuts use the installed `.ico`; WSL/Linux desktop entries use the `.png`.
   Verification: 177 icon checks (unique files, dimensions, RGBA/ICO sizes,
   transparent corners, gradient, white glyph ink) plus installer checks.
-- [ ] Advanced prettyhub features: persistent recent files/settings, OS
-  "Open with" integration, prettybox mode launcher, icon set, install/update
-  status, and clickable docs links (v1 hub is shipped).
+- [x] Prettyhub persistent recent files and settings (round 44): XDG-style
+  `prettyhub/settings.conf` (or `PRETTYHUB_CONFIG_DIR`/`--config`, disabled by
+  `--no-config`) stores theme, selected app id and up to 8 deduplicated recent
+  absolute paths; real GUI sessions save on exit and restore on launch while
+  explicit `--theme`/`--select` override for the run; `--render` neither writes
+  config nor alters saved state; malformed lines/invalid ids/duplicates/over-cap
+  recents are sanitized on load; saves create nested parent directories and
+  write atomically; blocked paths report an error. Headless diagnostics
+  `--show-settings` prints config path/theme/select/recents, `--list-recents`
+  prints newest-first paths, `--forget-recents` clears only recents while
+  keeping theme/select. Verified: 18-check `HubSettings` engine C test under
+  gcc `-Wall -Wextra` and ASan/UBSan + LeakSanitizer clean; 24-check ELF CLI +
+  render suite; 16-check native Windows CLI + Pillow render suite; 9-check native real-GUI
+  WM_CLOSE persistence suite (fresh session saves theme/select/file recent;
+  relaunch restores them and prepends a newer recent; no-override relaunch
+  keeps saved state; explicit theme/select overrides persist with recents
+  retained; `--no-config` session writes no config; clean exit 0); existing
+  27-check engine and 44-check native CLI/render/window suites re-run pass.
+  Final sizes native `prettyhub.exe` 1,227,264 bytes, Linux ELF 351,312 bytes.
+- [ ] Advanced prettyhub features: OS "Open with" integration, prettybox mode
+  launcher, install/update status, clickable docs links, custom per-app icons
+  and per-app launcher presets (v1 hub plus persistent settings/recents are
+  shipped).
 - [x] Uninstall/update scripts that do not delete user documents or settings:
   `uninstall.ps1` and `uninstall.sh` remove only manifest-listed installed
   files (including copied brand icons and docs), Windows shortcut `.lnk` paths
@@ -1151,10 +1171,13 @@ opening, install/update status) remain in the roadmap.
   with file + child-process verification; selected/file/missing/filtered/
   no-match/dark/minimum renders; window). Native `prettyhub.exe` about 1.06 MB,
   Linux ELF about 393 KB.
-- [ ] v2 backlog: persistent recent files/config, OS file associations and
-  desktop "Open with" registration, prettybox mode launcher, custom icons,
-  clickable docs opening, install/update status, multi-file/per-app arguments,
-  installer integration.
+- [x] Round 44 persistent settings/recents (details above): XDG-style config
+  (`theme`, `select`, up to 8 `recent` paths), GUI restore + save on exit,
+  `--config`/`--no-config`/`--show-settings`/`--list-recents`/`--forget-recents`,
+  atomic writes, sanitizing loader, tests and sizes above.
+- [ ] v2 backlog: OS file associations and desktop "Open with" registration,
+  prettybox mode launcher, custom per-app icons, clickable docs opening,
+  install/update status, multi-file/per-app arguments, installer integration.
 
 ### docpretty (shipped v1 + v2 DOCX export/import)
 
@@ -1899,12 +1922,13 @@ APIs should be part of `prettyui` so all apps get them consistently.
    **logpretty** (shipped), **toppretty** (shipped), **sedpretty** (shipped),
    **jsonpretty** (shipped), **datepretty** (shipped; covers calpretty),
    **bcpretty** (shipped; covers unitspretty), **netpretty** (shipped),
-   **prettyhub** (v1 shipped), **docpretty** (v1 shipped) and **slidepretty**
+   **prettyhub** (v1 plus persistent settings/recents shipped round 44), **docpretty** (v1 shipped) and **slidepretty**
    (v1 shipped) are complete; next are docpretty/slidepretty v2 features and
    prettybox v2.
 5. **prettybox v2** CLI filter modes; logpretty split-pane view and other
    optional app backlogs (ODS/richer xlsx features remain optional).
-6. docpretty/slidepretty v2, **editpretty** IDE integrations, prettyhub v2,
+6. docpretty/slidepretty v2, **editpretty** IDE integrations, remaining
+   prettyhub v2 features (persistent settings/recents shipped round 44),
    full pretty-only install profile.
 7. **All planned fill-in apps shipped** (`bcpretty/unitspretty`,
    `datepretty/calpretty`, `netpretty`); reassess scope based on real usage.

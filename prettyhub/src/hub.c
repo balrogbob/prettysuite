@@ -348,3 +348,116 @@ int hub_launch(const char *binary, const char *file, int accepts_file, char *err
     }
     return 0;
 }
+
+/* ------------------------------------------------------------------ */
+/* Persistent GUI settings and recent files                           */
+/* ------------------------------------------------------------------ */
+
+void hub_settings_init(HubSettings *s)
+{
+    if (!s) return;
+    memset(s, 0, sizeof(*s));
+    snprintf(s->theme, sizeof(s->theme), "light");
+}
+
+static char *hub_trim(char *s)
+{
+    if (!s) return s;
+    size_t n = strlen(s);
+    while (n > 0 && (s[n - 1] == '\n' || s[n - 1] == '\r' || s[n - 1] == ' ' || s[n - 1] == '\t')) s[--n] = '\0';
+    while (*s == ' ' || *s == '\t') s++;
+    return s;
+}
+
+int hub_config_default_path(char *out, size_t cap)
+{
+    if (!out || cap == 0) return -1;
+    out[0] = '\0';
+    const char *d = getenv("PRETTYHUB_CONFIG_DIR");
+    if (d && d[0]) {
+        snprintf(out, cap, "%s/settings.conf", d);
+        pc_path_slashes(out);
+        return 0;
+    }
+    const char *xdg = getenv("XDG_CONFIG_HOME");
+    if (xdg && xdg[0]) {
+        snprintf(out, cap, "%s/prettyhub/settings.conf", xdg);
+        pc_path_slashes(out);
+        return 0;
+    }
+    const char *home = getenv("HOME");
+    if (!home || !home[0]) home = getenv("USERPROFILE");
+    if (home && home[0]) {
+        snprintf(out, cap, "%s/.config/prettyhub/settings.conf", home);
+        pc_path_slashes(out);
+        return 0;
+    }
+    return -1;
+}
+
+int hub_settings_load(const char *path, HubSettings *s)
+{
+    if (!path || !path[0] || !s) return -1;
+    FILE *f = fopen(path, "rb");
+    if (!f) return 0;
+    HubSettings tmp;
+    hub_settings_init(&tmp);
+    char line[4096];
+    while (fgets(line, sizeof(line), f)) {
+        char *t = hub_trim(line);
+        if (!t[0] || t[0] == '#') continue;
+        char *eq = strchr(t, '=');
+        if (!eq) continue;
+        *eq = '\0';
+        char *key = hub_trim(t);
+        char *val = hub_trim(eq + 1);
+        if (!strcmp(key, "theme")) {
+            if (!strcmp(val, "dark") || !strcmp(val, "light")) snprintf(tmp.theme, sizeof(tmp.theme), "%s", val);
+        } else if (!strcmp(key, "select")) {
+            if (val[0] && hub_find_app(val) >= 0) snprintf(tmp.select_id, sizeof(tmp.select_id), "%s", val);
+        } else if (!strcmp(key, "recent")) {
+            if (!val[0] || strlen(val) >= HUB_SETTINGS_PATH_MAX) continue;
+            int dup = 0;
+            for (int i = 0; i < tmp.nrecents; i++) if (!strcmp(tmp.recents[i], val)) { dup = 1; break; }
+            if (dup || tmp.nrecents >= HUB_SETTINGS_RECENT_MAX) continue;
+            snprintf(tmp.recents[tmp.nrecents], HUB_SETTINGS_PATH_MAX, "%s", val);
+            tmp.nrecents++;
+        }
+    }
+    fclose(f);
+    *s = tmp;
+    return 1;
+}
+
+int hub_settings_save(const char *path, const HubSettings *s, char *err, size_t errcap)
+{
+    if (err && errcap) err[0] = '\0';
+    if (!path || !path[0] || !s) {
+        if (err && errcap) snprintf(err, errcap, "settings path is empty");
+        return -1;
+    }
+    char dir[HUB_SETTINGS_PATH_MAX];
+    snprintf(dir, sizeof(dir), "%s", path);
+    pc_path_slashes(dir);
+    char *slash = strrchr(dir, '/');
+    if (slash) {
+        if (slash == dir) dir[1] = '\0';
+        else *slash = '\0';
+        if (dir[0] && strcmp(dir, ".") && pc_mkdir_p(dir) != 0) {
+            if (err && errcap) snprintf(err, errcap, "cannot create config directory %s", dir);
+            return -1;
+        }
+    }
+    PcBuf b;
+    memset(&b, 0, sizeof(b));
+    pc_buf_init(&b);
+    pc_buf_append(&b, "prettyhub-config 1\n", strlen("prettyhub-config 1\n"));
+    pc_buf_appendf(&b, "theme=%s\n", (s->theme[0] == 'd') ? "dark" : "light");
+    if (s->select_id[0] && hub_find_app(s->select_id) >= 0) pc_buf_appendf(&b, "select=%s\n", s->select_id);
+    for (int i = 0; i < s->nrecents && i < HUB_SETTINGS_RECENT_MAX; i++) {
+        if (s->recents[i][0]) pc_buf_appendf(&b, "recent=%s\n", s->recents[i]);
+    }
+    int rc = pc_write_file_atomic(path, b.s ? b.s : "", b.len, err, errcap);
+    pc_buf_free(&b);
+    return rc == 0 ? 0 : -1;
+}
