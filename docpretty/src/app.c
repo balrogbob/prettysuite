@@ -306,11 +306,95 @@ static int save_to(DocApp *a, PuiApp *ui, const char *path)
     return 0;
 }
 
+#ifndef XK_F3
+#define XK_F3 0xFFC0u
+#endif
+
+static void prompt_cb(PuiApp *ui, const char *text);
+
+static void do_find(DocApp *a, PuiApp *ui, int backward)
+{
+    if (!a->find_text[0]) {
+        doc_status(ui, 2.5, "No search text (Ctrl+F opens Find)");
+        return;
+    }
+    size_t start = 0, mlen = 0;
+    int r = doc_find(&a->doc, a->find_text, strlen(a->find_text), DOC_FIND_WRAP, backward, &start, &mlen);
+    if (r < 0) {
+        doc_status(ui, 2.5, "Invalid search text");
+        return;
+    }
+    if (r == 0) {
+        doc_status(ui, 3.0, "No matches for \"%s\"", a->find_text);
+        return;
+    }
+    refresh_after_change(a, ui, 1);
+    int line = 1, col = 1;
+    doc_cursor_line_col(&a->doc, &line, &col);
+    doc_status(ui, 3.5, "%s \"%s\" \xC2\xB7 line %d \xC2\xB7 F3 next / Shift+F3 previous",
+               backward ? "Previous match" : "Found", a->find_text, line);
+}
+
+static void do_replace_all(DocApp *a, PuiApp *ui)
+{
+    if (!a->find_text[0]) {
+        doc_status(ui, 2.5, "No search text (Ctrl+H opens Replace all)");
+        return;
+    }
+    size_t count = 0;
+    int rc = doc_replace_all(&a->doc, a->find_text, strlen(a->find_text),
+                             a->replace_text, strlen(a->replace_text), 0, &count);
+    if (rc != 0) {
+        doc_status(ui, 3.5, "Replace all failed: document would exceed the 2 MiB limit");
+        return;
+    }
+    if (count == 0) {
+        doc_status(ui, 3.0, "No replaceable matches for \"%s\"", a->find_text);
+        return;
+    }
+    refresh_after_change(a, ui, 1);
+    doc_status(ui, 3.5, "Replaced %zu occurrence%s of \"%s\" (Ctrl+Z undoes all)", count,
+               count == 1 ? "" : "s", a->find_text);
+}
+
+static void find_prompt(DocApp *a, PuiApp *ui)
+{
+    a->prompt_mode = DOC_PROMPT_FIND;
+    pui_prompt_open(ui, "Find in document", a->find_text,
+                    "Literal text (case-insensitive; wraps); Enter finds next, F3/Shift+F3 repeat", prompt_cb);
+}
+
+static void replace_prompt(DocApp *a, PuiApp *ui)
+{
+    a->prompt_mode = DOC_PROMPT_REPLACE_FIND;
+    pui_prompt_open(ui, "Replace all: find text", a->find_text,
+                    "Literal text to replace everywhere (case-insensitive); next prompt asks for the replacement", prompt_cb);
+}
+
 static void prompt_cb(PuiApp *ui, const char *text)
 {
     DocApp *a = (DocApp *)ui->user;
     int mode = a->prompt_mode;
     a->prompt_mode = DOC_PROMPT_NONE;
+    if (mode == DOC_PROMPT_FIND) {
+        if (!text || !text[0]) { doc_status(ui, 2.5, "No search text entered"); return; }
+        snprintf(a->find_text, sizeof(a->find_text), "%s", text);
+        do_find(a, ui, 0);
+        return;
+    }
+    if (mode == DOC_PROMPT_REPLACE_FIND) {
+        if (!text || !text[0]) { doc_status(ui, 2.5, "No search text entered"); return; }
+        snprintf(a->find_text, sizeof(a->find_text), "%s", text);
+        a->prompt_mode = DOC_PROMPT_REPLACE_WITH;
+        pui_prompt_open(ui, "Replace all: replacement", a->replace_text,
+                        "Replacement text (may be empty to delete matches); Enter replaces every occurrence", prompt_cb);
+        return;
+    }
+    if (mode == DOC_PROMPT_REPLACE_WITH) {
+        snprintf(a->replace_text, sizeof(a->replace_text), "%s", text ? text : "");
+        do_replace_all(a, ui);
+        return;
+    }
     if (!text || !text[0]) {
         doc_status(ui, 2.5, "No path entered");
         return;
@@ -665,6 +749,8 @@ static void cb_key(PuiApp *ui, unsigned int ks, unsigned int state)
         }
         if (ks == 'o' || ks == 'O') { open_dialog(a, ui); return; }
         if (ks == 'e' || ks == 'E') { export_prompt(a, ui); return; }
+        if (ks == 'f' || ks == 'F') { find_prompt(a, ui); return; }
+        if (ks == 'h' || ks == 'H') { replace_prompt(a, ui); return; }
         if (ks == 'n' || ks == 'N') { request_new(a, ui); return; }
         if (ks == 'q' || ks == 'Q') { request_quit(a, ui); return; }
         if (ks == 'a' || ks == 'A') {
@@ -690,6 +776,10 @@ static void cb_key(PuiApp *ui, unsigned int ks, unsigned int state)
             refresh_after_change(a, ui, 1);
             pui_mark_dirty(ui);
         }
+        return;
+    }
+    if (ks == XK_F3) {
+        do_find(a, ui, shift);
         return;
     }
     if (ks == XK_Escape) {
@@ -880,6 +970,10 @@ static void print_help(void)
     puts("  mdpretty engine. Arrow/Home/End/Page keys move; Shift+movement and mouse");
     puts("  drag select; Ctrl+A selects all; Ctrl+C/X/V copy/cut/paste; Tab inserts");
     puts("  two spaces; Ctrl+Z undo, Ctrl+Y or Ctrl+Shift+Z redo.");
+    puts("  Ctrl+F find (literal, case-insensitive, wraps; Enter selects next match);");
+    puts("  F3 next match, Shift+F3 previous match; Ctrl+H replace all occurrences");
+    puts("  (asks for find text then replacement; empty replacement deletes matches;");
+    puts("  a single Ctrl+Z undoes the whole replacement).");
     puts("  Ctrl+O open (.md or .docx import); Ctrl+S save; Ctrl+Shift+S save as;");
     puts("  Ctrl+E export HTML or DOCX; Ctrl+N new; Ctrl+Q quit. Unsaved documents");
     puts("  prompt before close/open/new. Mouse wheel scrolls the source or preview.");

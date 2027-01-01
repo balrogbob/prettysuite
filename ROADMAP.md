@@ -1338,8 +1338,27 @@ Split Markdown document editor/preview, standalone HTML export and Word
   Markdown export 51 Linux + 23 native, DOCX import 48 Linux + 24 native,
   DOCX export 58 Linux + 18 native regressions pass. Final sizes native
   `docpretty.exe` 1,674,240 bytes, Linux ELF 866,848 bytes, 16 sources.
+- [x] Find/replace (round 42): engine `doc_find`/`doc_replace_all` in doc.c/h:
+  forward/backward literal search from selection end/start (or cursor),
+  ASCII case-insensitive default or DOC_FIND_MATCH_CASE, optional
+  DOC_FIND_WRAP boundary handling, UTF-8 byte-exact matches, match selection
+  and returned start/length; replace-all non-overlapping mixed-case matches,
+  empty deletion/expansion/shrink, identical/absent no-op without undo,
+  atomic DOC_MAX_FILE check, one undo snapshot/redo, dirty/saved baseline
+  semantics. GUI in app.c: Ctrl+F Find prompt (prefilled), F3 next/Shift+F3
+  previous, typing replaces selected match, Ctrl+H two-prompt Replace all
+  (find then replacement, may be empty), status messages, `--help` and
+  docs updated. Verified: 50-check Linux engine suite (`-Wall -Wextra`) and
+  ASan/UBSan + LeakSanitizer run clean, 50-check native Windows AndoC harness,
+  synthetic X11 GUI flow exercising all shortcuts/replace-all/undo/redo/save
+  (9 interactions across runs; later whole-driver reruns hit a WSLg synthetic
+  input stall affecting the pre-existing GUI driver too). Existing DOCX
+  export 58 Linux + 18 native, DOCX import 48 Linux + 24 native, Markdown
+  export 51 Linux + 23 native, issue3 15 Linux + 13 native, engine 78 and
+  native CLI suites pass. Final sizes native `docpretty.exe` 1,680,384 bytes,
+  Linux ELF 874,216 bytes, 16 sources.
 - [ ] v2 backlog: WYSIWYG rich-text formatting and direct block editing,
-  print/PDF, find/replace, spell-check, footnote/comment editing, soft-wrap
+  print/PDF, spell-check, footnote/comment editing, soft-wrap
   source, multiple tabs, embedded images in HTML/DOCX export and image
   extraction during interactive import, DOCX macro/VBA or encrypted package
   support, table cell editing UI; Markdown export further converters (ODT,
@@ -1487,6 +1506,20 @@ transitions/animations, speaker notes) stay in the roadmap.
   pass. Native `slidepretty.exe` 1,665,536 bytes (~1.67 MB), Linux ELF
   851,032 bytes (~851 KB), 16 sources (adds pptx_import.c and keeps
   shrinkpretty archive.c/deflate.c).
+- [x] Issue #4 fix (round 42): removed the same XML parser double-free in
+  `pptx_import.c` attribute-loop error paths (element name freed once after
+  the loop); malformed attribute values/names or truncated tags in
+  presentation/slide/relationships/master XML now return clean exit 4
+  damaged with parser detail for `--import-pptx` and `--export-images`,
+  without native heap corruption or any output. Verified: 10-check Linux ELF
+  issue4 suite, 17-check native Windows issue4 suite (five damaged fixtures
+  through import and image export plus valid regressions), 7-run gcc
+  ASan/UBSan+LeakSanitizer importer clean and 150 deterministic damaged-PPTX
+  fuzz variants with zero sanitizer/crash/hang findings. Remaining round-trip
+  fidelity notes from #4 (tables as text rows, image alt placeholders, no
+  media part) are documented v2 backlog limitations below. Final sizes native
+  `slidepretty.exe` 1,668,608 bytes (~1.67 MB), Linux ELF 854,536 bytes
+  (~855 KB), 16 sources.
 - [ ] v2 backlog: direct slide-object editing and arbitrary/movable shapes,
   embedded images as native pictures in PPTX, real PowerPoint tables (currently
   text rows), SmartArt/charts, templates/themes beyond app light/dark/PPTX

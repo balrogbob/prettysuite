@@ -8,6 +8,7 @@
 #include "pc.h"
 
 #include <ctype.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -465,6 +466,138 @@ int doc_replace_selection(Doc *d, const char *text, size_t len)
     return 0;
 }
 
+/* ------------------------------------------------------------------ */
+/* Find / replace (literal, optional ASCII case folding)              */
+/* ------------------------------------------------------------------ */
+
+static int find_byte_fold(unsigned char c, int match_case)
+{
+    if (match_case) return c;
+    return (c >= 'A' && c <= 'Z') ? (int)(c + ('a' - 'A')) : (int)c;
+}
+
+static int find_match_at(const char *text, size_t len, size_t pos,
+                         const char *needle, size_t nlen, int match_case)
+{
+    if (!text || !needle || pos > len || nlen > len - pos) return 0;
+    if (match_case) return memcmp(text + pos, needle, nlen) == 0;
+    for (size_t k = 0; k < nlen; k++) {
+        if (find_byte_fold((unsigned char)text[pos + k], 0) !=
+            find_byte_fold((unsigned char)needle[k], 0)) return 0;
+    }
+    return 1;
+}
+
+int doc_find(Doc *d, const char *needle, size_t needle_len, int flags,
+             int backward, size_t *out_start, size_t *out_len)
+{
+    if (out_start) *out_start = 0;
+    if (out_len) *out_len = 0;
+    if (!d || !d->text || !needle || needle_len == 0) return -1;
+    int match_case = (flags & DOC_FIND_MATCH_CASE) != 0;
+    int wrap = (flags & DOC_FIND_WRAP) != 0;
+    size_t len = d->len, nlen = needle_len;
+    if (nlen > len) return 0;
+    int has_sel = doc_has_selection(d);
+    size_t sel_s = has_sel ? doc_sel_start(d) : d->cursor;
+    size_t sel_e = has_sel ? doc_sel_end(d) : d->cursor;
+    size_t found = SIZE_MAX;
+    if (!backward) {
+        /* Forward: begin after a selection, or at the cursor without one. */
+        size_t from = has_sel ? sel_e : d->cursor;
+        if (from > len) from = len;
+        for (size_t p = from; p + nlen <= len; p++) {
+            if (find_match_at(d->text, len, p, needle, nlen, match_case)) { found = p; break; }
+        }
+        if (found == SIZE_MAX && wrap && from > 0) {
+            for (size_t p = 0; p < from && p + nlen <= len; p++) {
+                if (find_match_at(d->text, len, p, needle, nlen, match_case)) { found = p; break; }
+            }
+        }
+    } else {
+        /* Backward: begin before a selection, or before the cursor without one. */
+        size_t to = has_sel ? sel_s : d->cursor;
+        if (to > len) to = len;
+        if (to >= nlen) {
+            size_t p = to - nlen;
+            for (;;) {
+                if (find_match_at(d->text, len, p, needle, nlen, match_case)) { found = p; break; }
+                if (p == 0) break;
+                p--;
+            }
+        }
+        if (found == SIZE_MAX && wrap) {
+            /* Wrap to the end; allow the same occurrence again when it is the only one. */
+            size_t low = to;
+            if (len >= nlen) {
+                size_t p = len - nlen;
+                for (;;) {
+                    if (p < low) break;
+                    if (find_match_at(d->text, len, p, needle, nlen, match_case)) { found = p; break; }
+                    if (p == 0) break;
+                    p--;
+                }
+            }
+        }
+    }
+    if (found == SIZE_MAX) return 0;
+    d->anchor = found;
+    d->cursor = found + nlen;
+    d->goal_x = -1;
+    d->undo_coalesce = 0;
+    if (out_start) *out_start = found;
+    if (out_len) *out_len = nlen;
+    return 1;
+}
+
+int doc_replace_all(Doc *d, const char *needle, size_t needle_len,
+                    const char *repl, size_t repl_len, int flags,
+                    size_t *out_count)
+{
+    if (out_count) *out_count = 0;
+    if (!d || !d->text || !needle || needle_len == 0) return -1;
+    if (repl_len > 0 && !repl) return -1;
+    int match_case = (flags & DOC_FIND_MATCH_CASE) != 0;
+    size_t len = d->len, nlen = needle_len, count = 0;
+    for (size_t i = 0; i + nlen <= len; ) {
+        if (find_match_at(d->text, len, i, needle, nlen, match_case)) { count++; i += nlen; }
+        else i++;
+    }
+    if (count == 0) return 0;
+    if (repl_len > nlen && count > (DOC_MAX_FILE - len) / (repl_len - nlen)) return -1;
+    size_t new_len = len;
+    if (repl_len >= nlen) new_len += count * (repl_len - nlen);
+    else new_len -= count * (nlen - repl_len);
+    if (new_len > DOC_MAX_FILE) return -1;
+    char *nt = (char *)malloc(new_len + 1);
+    if (!nt) return -1;
+    size_t w = 0;
+    for (size_t i = 0; i < len; ) {
+        if (i + nlen <= len && find_match_at(d->text, len, i, needle, nlen, match_case)) {
+            if (repl_len) memcpy(nt + w, repl, repl_len);
+            w += repl_len;
+            i += nlen;
+        } else {
+            nt[w++] = d->text[i++];
+        }
+    }
+    nt[w] = '\0';
+    if (w == len && memcmp(nt, d->text, len) == 0) {
+        free(nt);
+        return 0;
+    }
+    if (push_undo(d, 0) != 0) { free(nt); return -1; }
+    free(d->text);
+    d->text = nt;
+    d->len = w;
+    d->cap = w + 1;
+    d->cursor = 0;
+    d->anchor = 0;
+    d->goal_x = -1;
+    d->undo_coalesce = 0;
+    if (out_count) *out_count = count;
+    return 0;
+}
 int doc_copy_selection(const Doc *d, char **out, size_t *out_len)
 {
     if (out) *out = NULL;

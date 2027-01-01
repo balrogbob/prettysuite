@@ -40,11 +40,13 @@ typedef struct {
     char pending_path[DOC_PATH_MAX];
     char last_error[300];
     int dark;
+    char find_text[512];        /* last Ctrl+F / Ctrl+H literal search */
+    char replace_text[512];     /* last replace-all replacement */
     DocLayout L;
 } DocApp;
 
 enum { DOC_BTN_OPEN = 1, DOC_BTN_SAVE = 2, DOC_BTN_EXPORT = 3 };
-enum { DOC_PROMPT_NONE = 0, DOC_PROMPT_SAVE_AS = 1, DOC_PROMPT_EXPORT = 2 };
+enum { DOC_PROMPT_NONE = 0, DOC_PROMPT_SAVE_AS = 1, DOC_PROMPT_EXPORT = 2, DOC_PROMPT_FIND = 3, DOC_PROMPT_REPLACE_FIND = 4, DOC_PROMPT_REPLACE_WITH = 5 };
 enum { DOC_PENDING_NONE = 0, DOC_PENDING_NEW = 1, DOC_PENDING_OPEN = 2, DOC_PENDING_QUIT = 3 };
 
 void doc_app_layout(DocApp *a, PuiApp *ui);

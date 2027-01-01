@@ -229,18 +229,18 @@ static XNode *xml_parse(const char *s, size_t n, char *err, size_t errcap)
         int selfclose = 0;
         for (;;) {
             p_ws(&p);
-            if (p.pos >= p.n) { free(raw); x_free(node); node = NULL; p_fail(&p, "unterminated XML start tag"); break; }
+            if (p.pos >= p.n) { x_free(node); node = NULL; p_fail(&p, "unterminated XML start tag"); break; }
             if (s[p.pos] == '>') { p.pos++; break; }
             if (s[p.pos] == '/' && p.pos + 1 < p.n && s[p.pos + 1] == '>') { p.pos += 2; selfclose = 1; break; }
             char *an = p_name(&p);
-            if (!an) { free(raw); x_free(node); node = NULL; p_fail(&p, "malformed XML attribute"); break; }
+            if (!an) { x_free(node); node = NULL; p_fail(&p, "malformed XML attribute"); break; }
             p_ws(&p);
-            if (p.pos >= p.n || s[p.pos] != '=') { free(an); free(raw); x_free(node); node = NULL; p_fail(&p, "XML attribute lacks value"); break; }
+            if (p.pos >= p.n || s[p.pos] != '=') { free(an); x_free(node); node = NULL; p_fail(&p, "XML attribute lacks value"); break; }
             p.pos++;
             char *av = p_attrval(&p);
-            if (!av) { free(an); free(raw); x_free(node); node = NULL; p_fail(&p, "malformed XML attribute value"); break; }
+            if (!av) { free(an); x_free(node); node = NULL; p_fail(&p, "malformed XML attribute value"); break; }
             XAttr *a = (XAttr *)calloc(1, sizeof(XAttr));
-            if (!a) { free(an); free(av); free(raw); x_free(node); node = NULL; p_fail(&p, "out of memory parsing XML"); break; }
+            if (!a) { free(an); free(av); x_free(node); node = NULL; p_fail(&p, "out of memory parsing XML"); break; }
             a->name = an; a->value = av; a->next = node->attrs; node->attrs = a;
         }
         free(raw);

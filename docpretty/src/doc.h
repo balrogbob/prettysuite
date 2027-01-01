@@ -55,6 +55,25 @@ int doc_backspace(Doc *d);
 int doc_delete(Doc *d);
 int doc_replace_selection(Doc *d, const char *text, size_t len);
 int doc_copy_selection(const Doc *d, char **out, size_t *out_len);
+
+/* Literal search/replace (find/replace v2). Flags: DOC_FIND_MATCH_CASE makes
+ * matching case-sensitive (default folds ASCII A-Z/a-z; non-ASCII bytes match
+ * exactly); DOC_FIND_WRAP allows search to wrap around document ends. */
+#define DOC_FIND_MATCH_CASE 1u
+#define DOC_FIND_WRAP 2u
+/* Search for needle from the current selection (after its end forward, before
+ * its start backward) or from the cursor when there is no selection. On a
+ * match selects it (anchor=start, cursor=end) and returns 1 with start/len;
+ * returns 0 for no match, -1 for empty/invalid needle or bad arguments. */
+int doc_find(Doc *d, const char *needle, size_t needle_len, int flags,
+             int backward, size_t *out_start, size_t *out_len);
+/* Replace every non-overlapping literal occurrence of needle with repl as a
+ * single undoable edit. Returns 0 on success (out_count set to replacements
+ * made, 0 when none or when text would not change), -1 on invalid arguments,
+ * allocation failure or when the result would exceed DOC_MAX_FILE. */
+int doc_replace_all(Doc *d, const char *needle, size_t needle_len,
+                    const char *repl, size_t repl_len, int flags,
+                    size_t *out_count);
 int doc_cut_selection(Doc *d, char **out, size_t *out_len);
 
 void doc_move_left(Doc *d, int extend);
