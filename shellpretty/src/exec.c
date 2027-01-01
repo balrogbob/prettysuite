@@ -1409,7 +1409,7 @@ static int apply_redirs(Redir *r)
 
 static int is_builtin(const char *n)
 {
-    static const char *b[] = { ":", "true", "false", "echo", "printf", "cd", "pwd", "test", "[", "read", "export", "unset", "set", "shift", "exit", "eval", "source", ".", "command", "type", "trap", "break", "continue", "return", "local", "shopt", "umask", "wait", "let", "getopts", "alias", "unalias", "declare", "typeset", "readonly", "pushd", "popd", "dirs", NULL };
+    static const char *b[] = { ":", "true", "false", "echo", "printf", "cd", "pwd", "test", "[", "read", "export", "unset", "set", "shift", "exit", "eval", "source", ".", "command", "type", "trap", "break", "continue", "return", "local", "shopt", "umask", "wait", "let", "getopts", "alias", "unalias", "declare", "typeset", "readonly", "pushd", "popd", "dirs", "hash", "jobs", NULL };
     for (int i = 0; b[i]; i++) if (!strcmp(b[i], n)) return 1;
     return 0;
 }
@@ -1852,12 +1852,56 @@ static int sp_print_decl(const char *name, const char *kw)
     if (!vfind(name)) { sp_err(sp_line, "%s: %s: not found", kw, name); return 1; }
     sp_print_var_decl(name, kw); return 0;
 }
-static void sp_list_decl(const char *kw, int only_ro)
+static void sp_list_decl(const char *kw, int only_ro, int only_exp)
 {
     const char *names[512]; int n = 0;
-    for (Var *v = sh.vars; v && n < 512; v = v->next) if (!only_ro || sp_is_readonly(v->name)) names[n++] = v->name;
+    for (Var *v = sh.vars; v && n < 512; v = v->next) if ((!only_ro || sp_is_readonly(v->name)) && (!only_exp || v->exported)) names[n++] = v->name;
     qsort(names, (size_t)n, sizeof(names[0]), sp_alias_cmp);
     for (int i = 0; i < n; i++) sp_print_var_decl(names[i], kw);
+}
+static void sp_list_exported(void) { sp_list_decl("declare", 0, 1); }
+typedef struct SpHash { char *name, *path; struct SpHash *next; } SpHash;
+static SpHash *sp_hashes = NULL;
+static SpHash *sp_hash_find(const char *name) { for (SpHash *h = sp_hashes; h; h = h->next) if (!strcmp(h->name, name)) return h; return NULL; }
+static void sp_hash_set(const char *name, const char *path) { SpHash *h = sp_hash_find(name); if (h) { free(h->path); h->path = dupstr(path); return; } h = (SpHash *)calloc(1, sizeof(SpHash)); h->name = dupstr(name); h->path = dupstr(path); h->next = sp_hashes; sp_hashes = h; }
+static int sp_hash_remove(const char *name) { SpHash **pp = &sp_hashes; for (; *pp; pp = &(*pp)->next) if (!strcmp((*pp)->name, name)) { SpHash *h = *pp; *pp = h->next; free(h->name); free(h->path); free(h); return 1; } return 0; }
+static void sp_hash_clear(void) { while (sp_hashes) sp_hash_remove(sp_hashes->name); }
+static void sp_hash_list(void)
+{
+    const char *names[256]; int n = 0; for (SpHash *h = sp_hashes; h && n < 256; h = h->next) names[n++] = h->name;
+    qsort(names, (size_t)n, sizeof(names[0]), sp_alias_cmp);
+    for (int i = 0; i < n; i++) { SpHash *h = sp_hash_find(names[i]); printf("builtin hash -p %s %s\n", h->path, h->name); }
+}
+static int sp_do_hash(Cmd *node, char **v, int n)
+{
+    int reset = 0, listf = 0, tflag = 0, pflag = 0, dflag = 0, i = 1;
+    while (i < n && v[i][0] == '-' && v[i][1]) {
+        if (!strcmp(v[i], "--")) { i++; break; }
+        for (const char *q = v[i] + 1; *q; q++) {
+            if (*q == 'r') reset = 1; else if (*q == 'l') listf = 1; else if (*q == 't') tflag = 1; else if (*q == 'p') pflag = 1; else if (*q == 'd') dflag = 1;
+            else { sp_err(node->line, "hash: -%c: invalid option", *q); return 2; }
+        }
+        i++;
+    }
+    if (reset) { sp_hash_clear(); if (i >= n) return 0; }
+    if (pflag) { if (i + 1 >= n) { sp_err(node->line, "hash: -p: option requires a pathname and name"); return 2; } sp_hash_set(v[i + 1], v[i]); return 0; }
+    if (dflag) {
+        int rc = 0; for (; i < n; i++) if (!sp_hash_remove(v[i])) { sp_err(node->line, "hash: %s: not found", v[i]); rc = 1; } return rc;
+    }
+    if (tflag) {
+        int rc = 0; for (; i < n; i++) { SpHash *h = sp_hash_find(v[i]); if (h) printf("%s\n", h->path); else { sp_err(node->line, "hash: %s: not found", v[i]); rc = 1; } } return rc;
+    }
+    if (listf) { sp_hash_list(); return 0; }
+    if (i >= n) { sp_hash_list(); return 0; }
+    int rc = 0;
+    for (; i < n; i++) {
+        SpHash *h = sp_hash_find(v[i]); if (h) continue;
+        char res[1400];
+        if (which_file(v[i], res, sizeof(res))) sp_hash_set(v[i], res);
+        else if (is_applet(v[i]) && prettybox_path()) sp_hash_set(v[i], prettybox_path());
+        else { sp_err(node->line, "hash: %s: not found", v[i]); rc = 1; }
+    }
+    return rc;
 }
 static int sp_do_decl(Cmd *node, char **v, int n, int readonly_mode)
 {
@@ -1884,8 +1928,8 @@ static int sp_do_decl(Cmd *node, char **v, int n, int readonly_mode)
     } else if (i < n && !strcmp(v[i], "-p")) { pf = 1; i++; }
     if (uf && lf) { uf = 0; lf = 0; }
     if (i >= n) {
-        if (pf || readonly_mode) { sp_list_decl(outkw, readonly_mode); return 0; }
-        sp_list_decl(outkw, 0); return 0;
+        if (pf || readonly_mode) { sp_list_decl(outkw, readonly_mode, (pf && xf) ? 1 : 0); return 0; }
+        sp_list_decl(outkw, 0, xf ? 1 : 0); return 0;
     }
     int rc = 0;
     for (; i < n; i++) {
@@ -2153,21 +2197,24 @@ static int builtin(char **v, int n, Cmd *node)
     if (!strcmp(c, "test")) return do_test(v + 1, n - 1);
     if (!strcmp(c, "[")) return do_test(v, n);
     if (!strcmp(c, "export")) {
-        int noexp = 0, funcs = 0, i = 1;
+        int noexp = 0, funcs = 0, pf = 0, i = 1;
         while (i < n && v[i][0] == '-' && v[i][1]) {
             if (!strcmp(v[i], "--")) { i++; break; }
             if (!strcmp(v[i], "-n")) { noexp = 1; i++; continue; }
             if (!strcmp(v[i], "-f")) { funcs = 1; i++; continue; }
-            if (!strcmp(v[i], "-p")) { i++; continue; }
+            if (!strcmp(v[i], "-p")) { pf = 1; i++; continue; }
             sp_err(node->line, "export: %s: invalid option", v[i]); return 2;
         }
+        if (i >= n && pf && !funcs && !noexp) { sp_list_exported(); return 0; }
+        if (i >= n && !funcs && !noexp) { sp_list_exported(); return 0; }
         int rc = 0;
         for (; i < n; i++) {
             if (funcs) { if (!sp_find_func(v[i])) { sp_err(node->line, "export: %s: not a function", v[i]); rc = 1; } continue; }
-            if (noexp) { Var *va = vfind(v[i]); if (va) va->exported = 0; unsetenv(v[i]); continue; }
+            const char *etn = sp_is_ref(v[i]) ? sp_ref_resolve(v[i]) : v[i];
+            if (noexp) { Var *va = vfind(etn); if (va) va->exported = 0; unsetenv(etn); continue; }
             char *eq = strchr(v[i], '=');
             if (eq) { char *nm = strndup(v[i], (size_t)(eq - v[i])); var_set(nm, eq + 1, 1); free(nm); }
-            else { Var *va = vfind(v[i]); char *cv = dupstr(va && va->val ? va->val : ""); var_set(v[i], cv, 1); free(cv); }
+            else { Var *va = vfind(etn); if (va) va->exported = 1; else { char *cv = dupstr(""); var_set(etn, cv, 1); free(cv); } }
         }
         return rc;
     }
@@ -2289,6 +2336,8 @@ static int builtin(char **v, int n, Cmd *node)
         return rc;
     }
     if (!strcmp(c, "pushd") || !strcmp(c, "popd") || !strcmp(c, "dirs")) return sp_do_dir_builtin(node, v, n, c);
+    if (!strcmp(c, "hash")) return sp_do_hash(node, v, n);
+    if (!strcmp(c, "jobs")) return 0;
     if (!strcmp(c, "declare") || !strcmp(c, "typeset") || !strcmp(c, "readonly")) return sp_do_decl(node, v, n, !strcmp(c, "readonly"));
     if (!strcmp(c, "alias")) {
         int rc = 0;
