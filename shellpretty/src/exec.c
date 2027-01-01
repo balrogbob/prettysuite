@@ -2433,6 +2433,7 @@ static const SpHelp sp_helps[] = {
     { "builtin", "builtin [shell-builtin [arg ...]]", "Execute shell builtins." },
     { "help", "help [-dms] [pattern ...]", "Display information about builtin commands." },
     { "enable", "enable [-a] [-dnps] [name ...]", "Enable and disable shell builtins." },
+    { "caller", "caller [expr]", "Return the context of any active subroutine call." },
     { NULL, NULL, NULL }
 };
 static const SpHelp *sp_help_lookup(const char *name) { for (int i = 0; sp_helps[i].name; i++) if (!strcmp(sp_helps[i].name, name)) return &sp_helps[i]; return NULL; }
@@ -2773,6 +2774,7 @@ static int builtin(char **v, int n, Cmd *node)
         if (optind != sp_getopts_last) sp_getopts_pos = 1;
         int argc = 0; char **argv = NULL;
         if (n > 3) { argc = n - 3; argv = v + 3; } else { argc = sh.nargs; argv = sh.args; }
+        if (optind > argc) optind = argc + 1;
         for (;;) {
             if (optind > argc) {
                 var_set(name, "?", 0); var_unset("OPTARG"); sp_getopts_set(optind); sp_getopts_pos = 1; return 1;
