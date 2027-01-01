@@ -2738,10 +2738,31 @@ static int builtin(char **v, int n, Cmd *node)
                 else if (!pflag) printf("%s is a shell builtin\n", v[i]);
                 if (!aflag) continue;
             }
-            int tyhashed = sp_hash_lookup(v[i], b, sizeof(b));
-            if (tyhashed || which_file(v[i], b, sizeof(b))) {
+            int tyhashed = aflag ? 0 : sp_hash_lookup(v[i], b, sizeof(b));
+            if (tyhashed) {
                 found = 1;
-                if (tflag) printf("file\n"); else if (pflag) printf("%s\n", b); else if (tyhashed) printf("%s is hashed (%s)\n", v[i], b); else printf("%s is %s\n", v[i], b);
+                if (tflag) printf("file\n"); else if (pflag) printf("%s\n", b); else printf("%s is hashed (%s)\n", v[i], b);
+                if (!aflag) continue;
+            }
+            if (aflag) {
+                int pathcount = 0;
+                if (!strchr(v[i], '/')) {
+                    struct stat st; char cand[1400]; const char *path = getenv("PATH"); if (!path) path = "";
+                    const char *seps = strchr(path, ';') ? ";" : ":"; const char *pp = path;
+                    while (*pp) {
+                        const char *pe = pp; while (*pe && !strchr(seps, *pe)) pe++;
+                        size_t dl = (size_t)(pe - pp);
+                        int hit = 0;
+                        if (!strchr(v[i], '.')) { snprintf(cand, sizeof(cand), "%.*s/%s.exe", dl ? (int)dl : 1, dl ? pp : ".", v[i]); for (char *cq = cand; *cq; cq++) if (*cq == '\\') *cq = '/'; if (stat(cand, &st) == 0 && S_ISREG(st.st_mode)) hit = 1; }
+                        if (!hit) { if (dl == 0) snprintf(cand, sizeof(cand), "./%s", v[i]); else snprintf(cand, sizeof(cand), "%.*s/%s", (int)dl, pp, v[i]); for (char *cq = cand; *cq; cq++) if (*cq == '\\') *cq = '/'; if (stat(cand, &st) == 0 && S_ISREG(st.st_mode)) hit = 1; }
+                        if (hit) { pathcount++; found = 1; if (tflag) printf("file\n"); else if (pflag) printf("%s\n", cand); else printf("%s is %s\n", v[i], cand); }
+                        pp = *pe ? pe + 1 : pe;
+                    }
+                } else if (which_file(v[i], b, sizeof(b))) { pathcount++; found = 1; if (tflag) printf("file\n"); else if (pflag) printf("%s\n", b); else printf("%s is %s\n", v[i], b); }
+                if (pathcount > 0) continue;
+            } else if (!tyhashed && which_file(v[i], b, sizeof(b))) {
+                found = 1;
+                if (tflag) printf("file\n"); else if (pflag) printf("%s\n", b); else printf("%s is %s\n", v[i], b);
                 if (!aflag) continue;
             }
             if (is_applet(v[i]) && prettybox_path()) {
@@ -2751,7 +2772,7 @@ static int builtin(char **v, int n, Cmd *node)
                 else printf("%s is a prettybox applet\n", v[i]);
                 if (!aflag) continue;
             }
-            if (!found) { if (!tflag && !pflag) printf("%s: not found\n", v[i]); rc = 1; }
+            if (!found) { if (!tflag && !pflag) sp_err(node->line, "type: %s: not found", v[i]); rc = 1; }
         }
         return rc;
     }
