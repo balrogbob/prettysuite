@@ -506,7 +506,10 @@ static Cmd *parse_cmd(void)
                             if (!(vi + 1 == e && *vi == ']')) okref = 0;
                             versinfo_ref = okref;
                         }
-                        if (!pattern_bracket && !versinfo_ref) arr = 1;
+                        int pipestatus_ref = 0;
+                        { const char *psnm = nm; int plen = 0; if (*psnm == '#') { plen = 1; psnm++; }
+                          if (!strncmp(psnm, "PIPESTATUS[", 11)) { const char *pi = psnm + 11; if (plen) { if (pi + 2 == e && (pi[0] == '@' || pi[0] == '*') && pi[1] == ']') pipestatus_ref = 1; } else if (pi + 2 == e && (pi[0] == '@' || pi[0] == '*') && pi[1] == ']') pipestatus_ref = 1; else { const char *pd = pi; if (*pd == '-') pd++; int dig = 0; while (*pd >= '0' && *pd <= '9') { pd++; dig++; } if (dig > 0 && pd + 1 == e && *pd == ']') pipestatus_ref = 1; } } }
+                        if (!pattern_bracket && !versinfo_ref && !pipestatus_ref) arr = 1;
                     }
                     int special = (elen == 1 && (nm[0] == '@' || nm[0] == '*')) || (elen == 2 && nm[0] == '#' && (nm[1] == '@' || nm[1] == '*'));
                     if (!special) {

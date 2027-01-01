@@ -34,6 +34,15 @@ static int g_null_wr = -2;
 static char *g_self_path = NULL;
 static unsigned int sp_shopt_opts = 0;
 static const char *sp_shopt_names[] = { "extglob", "nullglob", "dotglob", "globstar", "failglob", "nocaseglob", "expand_aliases", "lastpipe", "checkwinsize", "cmdhist", "histappend", "sourcepath", "xpg_echo", "alias_expand", "progcomp", "nocasematch", NULL };
+static int sp_pipe_status[64] = { 0 }; static int sp_pipe_status_n = 1;
+static void sp_set_pipestatus(const int *v, int n) { if (n < 1) n = 1; if (n > 64) n = 64; for (int i = 0; i < n; i++) sp_pipe_status[i] = v[i]; sp_pipe_status_n = n; }
+static int sp_pipe_collect(Cmd *c, Cmd **st, int *n)
+{
+    if (!c) return 0;
+    if (c->kind == C_PIPE && c->neg == 0 && !c->redirs) { if (!sp_pipe_collect(c->left, st, n)) return 0; if (!sp_pipe_collect(c->right, st, n)) return 0; return 1; }
+    if (c->kind == C_PIPE) return 0;
+    if (*n >= 32) return 0; st[(*n)++] = c; return 1;
+}
 static void child_exit(int c) { fflush(stdout); fflush(stderr); _exit(c); }
 #define SP_MAX_KIDS 64
 static pid_t sp_kids[SP_MAX_KIDS];
@@ -147,6 +156,7 @@ char *var_get(const char *n)
     if (!strcmp(n, "PPID")) { char b[32]; snprintf(b, sizeof(b), "%ld", (long)getppid()); return (char *)sp_dyn_store(b); }
     if (!strcmp(n, "BASHPID")) { char b[32]; snprintf(b, sizeof(b), "%ld", (long)getpid()); return (char *)sp_dyn_store(b); }
     if (!strcmp(n, "BASH_SUBSHELL")) return "0";
+    if (!strcmp(n, "PIPESTATUS")) { char b[32]; snprintf(b, sizeof(b), "%d", sp_pipe_status[0]); return sp_dyn_store(b); }
     if (!strcmp(n, "BASHOPTS")) return sp_dyn_bashopts();
     if (!strcmp(n, "EPOCHSECONDS")) { char b[32]; snprintf(b, sizeof(b), "%lld", (long long)time(NULL)); return (char *)sp_dyn_store(b); }
     if (!strcmp(n, "EPOCHREALTIME")) { struct timespec ts; memset(&ts, 0, sizeof(ts)); if (timespec_get(&ts, TIME_UTC) != TIME_UTC) { ts.tv_sec = time(NULL); ts.tv_nsec = 0; } char b[64]; snprintf(b, sizeof(b), "%lld.%06ld", (long long)ts.tv_sec, (long)(ts.tv_nsec / 1000)); return (char *)sp_dyn_store(b); }
@@ -680,6 +690,15 @@ static char *param_expand(const char *raw, size_t *used, int *quoted)
         if (!strcmp(expr, "?")) { snprintf(scratch, sizeof(scratch), "%d", sh.status); return dupstr(scratch); }
         if (!strcmp(expr, "#")) { snprintf(scratch, sizeof(scratch), "%d", sh.nargs); return dupstr(scratch); }
         if (!strcmp(expr, "$")) { snprintf(scratch, sizeof(scratch), "%ld", (long)getpid()); return dupstr(scratch); }
+        if (!strcmp(expr, "#PIPESTATUS[@]") || !strcmp(expr, "#PIPESTATUS[*]")) { snprintf(scratch, sizeof(scratch), "%d", sp_pipe_status_n); return dupstr(scratch); }
+        if (!strncmp(expr, "PIPESTATUS[", 11)) {
+            const char *pi = expr + 11;
+            if (!strcmp(pi, "@]") || !strcmp(pi, "*]")) { PcBuf pb; memset(&pb, 0, sizeof(pb)); pc_buf_init(&pb); for (int k = 0; k < sp_pipe_status_n; k++) { char nb[24]; snprintf(nb, sizeof(nb), "%d", sp_pipe_status[k]); if (k) pc_buf_appendc(&pb, ' '); pc_buf_append(&pb, nb, strlen(nb)); } size_t pn = pb.len; char *pr = pc_buf_take(&pb, &pn); return pr ? pr : dupstr(""); }
+            int pneg = 0; if (*pi == '-') { pneg = 1; pi++; }
+            int pidx = 0; int pok = pi[0] >= '0' && pi[0] <= '9';
+            while (*pi >= '0' && *pi <= '9') { pidx = pidx * 10 + (*pi - '0'); pi++; }
+            if (pok && pi[0] == ']' && pi[1] == 0) { if (pneg) pidx = sp_pipe_status_n - pidx; char nb[24]; if (pidx >= 0 && pidx < sp_pipe_status_n) { snprintf(nb, sizeof(nb), "%d", sp_pipe_status[pidx]); return dupstr(nb); } return dupstr(""); }
+        }
         if (!strncmp(expr, "BASH_VERSINFO[", 14)) {
             const char *vi = expr + 14; int idx = 0; int okref = vi[0] >= '0' && vi[0] <= '9';
             while (*vi >= '0' && *vi <= '9') { idx = idx * 10 + (*vi - '0'); vi++; }
@@ -3379,6 +3398,7 @@ static int native_spawn_pipeline(Cmd *c, int *handled)
     sp_pipe_free(ss, ns);
     *handled = 1;
     if (spawn_fail) { sp_err(c->line, "pipeline: cannot start process"); return 126; }
+    sp_set_pipestatus(r, ns);
     if (sh.pipefail) { for (int i = ns - 1; i >= 0; i--) if (r[i] != 0) return r[i]; return 0; }
     return r[ns - 1];
 }
@@ -3420,8 +3440,37 @@ static int eval_inner(Cmd *c)
         if (fd >= 0) { dup2(fd, 0); if (fd > 0) close(fd); Cmd *rcnode = c->right; if (rcnode && !rcnode->redirs && (rcnode->kind == C_SUBSHELL || rcnode->kind == C_GROUP)) rcnode = rcnode->left; NativeSnap ns2 = sp_ns_begin(); int raw2 = eval_cmd(rcnode); r2 = sp_ns_end(&ns2, raw2); fflush(stdout); if (save0 >= 0) { dup2(save0, 0); close(save0); } }
         else if (save0 >= 0) close(save0);
         unlink(tpath);
+        { int pv[2] = { r1, r2 }; sp_set_pipestatus(pv, 2); }
         if (sh.pipefail) return r2 ? r2 : r1; return r2;
 #else
+        Cmd *pstages[32]; int pns = 0;
+        if (sp_pipe_collect(c, pstages, &pns) && pns >= 2) {
+            int pfd[31][2]; int pmade = 0, pfail = 0;
+            for (int pi = 0; pi < pns - 1; pi++) { if (pipe(pfd[pi]) != 0) { pfail = 1; break; } pmade++; }
+            if (!pfail) {
+                fflush(stdout); fflush(stderr);
+                pid_t cpids[32]; int cfail = 0;
+                for (int pi = 0; pi < pns; pi++) {
+                    pid_t cp = fork();
+                    if (cp == 0) {
+                        sp_enter_child();
+                        if (pi > 0) dup2(pfd[pi - 1][0], 0);
+                        if (pi < pns - 1) dup2(pfd[pi][1], 1);
+                        for (int pj = 0; pj < pmade; pj++) { close(pfd[pj][0]); close(pfd[pj][1]); }
+                        int rr = eval_cmd(pstages[pi]); child_exit(sh.exit_req ? sh.exit_code : rr);
+                    }
+                    if (cp < 0) { cfail = 1; break; }
+                    cpids[pi] = cp; sp_add_kid(cp);
+                }
+                for (int pj = 0; pj < pmade; pj++) { close(pfd[pj][0]); close(pfd[pj][1]); }
+                int pv[32]; for (int pi = 0; pi < pns; pi++) pv[pi] = 1;
+                for (int pi = 0; pi < pns; pi++) if (cfail && pi >= 1) break; else { int st = 0; waitpid(cpids[pi], &st, 0); sp_del_kid(cpids[pi]); pv[pi] = WIFEXITED(st) ? WEXITSTATUS(st) : (WIFSIGNALED(st) ? 128 + WTERMSIG(st) : 1); }
+                sp_set_pipestatus(pv, pns);
+                if (sh.pipefail) { for (int pi = pns - 1; pi >= 0; pi--) if (pv[pi] != 0) return pv[pi]; return 0; }
+                return pv[pns - 1];
+            }
+            for (int pj = 0; pj < pmade; pj++) { close(pfd[pj][0]); close(pfd[pj][1]); }
+        }
         int p[2]; if (pipe(p) != 0) return 1; fflush(stdout); fflush(stderr);
         pid_t l = fork();
         if (l == 0) { sp_enter_child(); close(p[0]); dup2(p[1], 1); close(p[1]); int r = eval_cmd(c->left); child_exit(sh.exit_req ? sh.exit_code : r); }
@@ -3429,6 +3478,7 @@ static int eval_inner(Cmd *c)
         if (rpid == 0) { sp_enter_child(); close(p[1]); dup2(p[0], 0); close(p[0]); int r = eval_cmd(c->right); child_exit(sh.exit_req ? sh.exit_code : r); }
         sp_add_kid(l); sp_add_kid(rpid); close(p[0]); close(p[1]); int s1 = 0, s2 = 0; waitpid(l, &s1, 0); waitpid(rpid, &s2, 0); sp_del_kid(l); sp_del_kid(rpid);
         int r1 = WIFEXITED(s1) ? WEXITSTATUS(s1) : 128 + WTERMSIG(s1); int r2 = WIFEXITED(s2) ? WEXITSTATUS(s2) : 128 + WTERMSIG(s2);
+        { int pv[2] = { r1, r2 }; sp_set_pipestatus(pv, 2); }
         if (sh.pipefail) return r2 ? r2 : r1; return r2;
 #endif
     }
@@ -3561,6 +3611,7 @@ int eval_cmd(Cmd *c)
         sp_in_err_trap = 0; free(tc);
     }
     if (sh.opt_e && !sh.no_errexit && rc != 0 && c->kind != C_LIST && c->kind != C_AND && c->kind != C_OR && c->kind != C_IF && c->kind != C_WHILE) sh.exit_req = 1, sh.exit_code = rc;
+    if (c->kind != C_PIPE) { int pv[1] = { rc }; sp_set_pipestatus(pv, 1); }
     sp_eval_depth--; if (sp_eval_depth == 0) sp_err_trap_ran = 0;
     return rc;
 }
