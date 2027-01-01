@@ -19,6 +19,7 @@ typedef struct Cmd {
     struct Cmd *left, *right, *third;
     char *name;
     char *a1, *a2, *a3;
+    int has_in;
     CaseItem *cases;
 } Cmd;
 

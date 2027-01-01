@@ -340,8 +340,10 @@ static void brace_expand_raw(const char *raw, SV *out, int depth)
                 char *dots = strstr(content, ".."); if (dots) {
                     *dots = 0; char *stepstr = strstr(dots + 2, ".."); long step = 1; if (stepstr) { *stepstr = 0; step = atol(stepstr + 2); if (!step) step = 1; if (step < 0) step = -step; }
                     long start = atol(content), end = atol(dots + 2);
-                    if (start <= end) { for (long v = start; v <= end && np < 200; v += step) { char b[32]; snprintf(b, sizeof(b), "%ld", v); parts[np++] = pc_strdup(b); } }
-                    else { for (long v = start; v >= end && np < 200; v -= step) { char b[32]; snprintf(b, sizeof(b), "%ld", v); parts[np++] = pc_strdup(b); } }
+                    int pad = (content[0] == '0' && content[1]) || ((dots + 2)[0] == '0' && (dots + 2)[1]);
+                    int width = 0; if (pad) { size_t l1 = strlen(content), l2 = strlen(dots + 2); width = (int)(l1 > l2 ? l1 : l2); }
+                    if (start <= end) { for (long v = start; v <= end && np < 200; v += step) { char b[32]; if (pad) snprintf(b, sizeof(b), "%0*ld", width, v); else snprintf(b, sizeof(b), "%ld", v); parts[np++] = pc_strdup(b); } }
+                    else { for (long v = start; v >= end && np < 200; v -= step) { char b[32]; if (pad) snprintf(b, sizeof(b), "%0*ld", width, v); else snprintf(b, sizeof(b), "%ld", v); parts[np++] = pc_strdup(b); } }
                 }
             }
             for (int k = 0; k < np; k++) {
@@ -1015,7 +1017,7 @@ static int eval_inner(Cmd *c)
     case C_FOR: {
         char **vals = NULL; int nv = 0;
         if (c->nw > 0) nv = expand_words(c->words, c->nw, &vals);
-        else if (sh.nargs > 0) { vals = malloc(sizeof(char *) * (size_t)sh.nargs); for (int i = 0; i < sh.nargs; i++) vals[i] = dupstr(sh.args[i]); nv = sh.nargs; }
+        else if (!c->has_in && sh.nargs > 0) { vals = malloc(sizeof(char *) * (size_t)sh.nargs); for (int i = 0; i < sh.nargs; i++) vals[i] = dupstr(sh.args[i]); nv = sh.nargs; }
         int rc = 0; sh.loop_depth++;
         for (int i = 0; i < nv; i++) { var_set(c->name, vals[i], 0); rc = eval_cmd(c->right); if (sh.exit_req || sh.ret_flag) break; if (sh.cont) { sh.cont = 0; continue; } if (sh.brk) { sh.brk = 0; break; } }
         sh.loop_depth--; for (int i = 0; i < nv; i++) free(vals[i]); free(vals); return rc;

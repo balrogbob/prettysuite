@@ -257,7 +257,7 @@ static Cmd *parse_cmd(void)
         }
         if (tv[tp].type != TW) { seterr("for: missing variable", line); return NULL; }
         Cmd *n = ncmd(C_FOR, line); n->name = pc_strdup(tv[tp].s); tp++;
-        if (wd("in")) { tp++; while (tv[tp].type == TW) { addw(n, tv[tp].s, tv[tp].line); tp++; } }
+        if (wd("in")) { n->has_in = 1; tp++; while (tv[tp].type == TW) { addw(n, tv[tp].s, tv[tp].line); tp++; } }
         while (tv[tp].type == TNL || opp(";")) tp++;
         if (!wd("do")) { seterr("for: expected 'do'", tv[tp].line); return NULL; } tp++;
         n->right = parse_list(3); if (!n->right) { seterr("for: missing body", line); return NULL; }
