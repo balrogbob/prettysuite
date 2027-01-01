@@ -121,7 +121,7 @@ static long long ar_assign(Ar *a)
     a->p = save; return ar_lor(a);
 }
 static long long ar_expr(Ar *a) { return ar_assign(a); }
-static long long arith(const char *s, int *bad) { Ar a = { s, 0 }; long long v = ar_expr(&a); if (bad) *bad = a.bad; return v; }
+static long long arith(const char *s, int *bad) { Ar a = { s, 0 }; long long v = ar_expr(&a); ar_ws(&a); if (*a.p) a.bad = 1; if (bad) *bad = a.bad; return v; }
 
 /* ----------------------------- expansion ----------------------------- */
 typedef struct { char **v; int n, cap; } SV;
@@ -181,6 +181,7 @@ static char *param_expand(const char *raw, size_t *used, int *quoted)
             }
             size_t ol = o.len; char *r = pc_buf_take(&o, &ol); return r ? r : dupstr("");
         }
+        for (const char *q = expr; *q; q++) if (!isalnum((unsigned char)*q) && *q != '_') { sp_err(sp_line, "unsupported parameter expansion: ${%s}", expr); sh.exit_req = 1; sh.exit_code = 2; return dupstr(""); }
         char *v = var_get(expr); return dupstr(v ? v : "");
     }
     if (*p == '?') { snprintf(scratch, sizeof(scratch), "%d", sh.status); *used = 1; return dupstr(scratch); }
@@ -190,7 +191,14 @@ static char *param_expand(const char *raw, size_t *used, int *quoted)
     if (*p == '@' || *p == '*') { *used = 1; PcBuf b; memset(&b, 0, sizeof(b)); pc_buf_init(&b); for (int i = 0; i < sh.nargs; i++) { if (i) pc_buf_appendc(&b, *p == '*' ? ' ' : '\x1f'); pc_buf_append(&b, sh.args[i], strlen(sh.args[i])); } size_t n = b.len; char *r = pc_buf_take(&b, &n); return r ? r : dupstr(""); }
     if (*p == '(' ) {
         int depth = 1; const char *q = p + 1;
-        if (*q == '(') { const char *s = q + 2; int d = 2; while (*s && d > 0) { if (*s == '(') d++; else if (*s == ')') d--; if (d > 0) s++; } size_t n = (size_t)(s - (q + 1)); char a[512]; if (n >= sizeof(a)) n = sizeof(a) - 1; memcpy(a, q + 1, n); a[n] = 0; char *ea = expand_one(a); int bad = 0; long long v = arith(ea, &bad); free(ea); snprintf(scratch, sizeof(scratch), "%lld", v); *used = (size_t)(s - p + 1); return dupstr(scratch); }
+        if (*q == '(') {
+            const char *s = p + 2; int depth2 = 0;
+            while (*s) { if (*s == '(') depth2++; else if (*s == ')') { if (depth2 == 0) break; depth2--; } s++; }
+            size_t n = (size_t)(s - (p + 2)); char a[512]; if (n >= sizeof(a)) n = sizeof(a) - 1; memcpy(a, p + 2, n); a[n] = 0;
+            char *ea = expand_one(a); int bad = 0; long long v = arith(ea, &bad); free(ea);
+            if (bad) { sp_err(sp_line, "arithmetic syntax error: %s", a); sh.exit_req = 1; sh.exit_code = 2; return dupstr(""); }
+            snprintf(scratch, sizeof(scratch), "%lld", v); *used = (size_t)((s - p) + 2); return dupstr(scratch);
+        }
         q = p + 1; depth = 1; while (*q && depth > 0) { if (*q == '(') depth++; else if (*q == ')') depth--; if (depth > 0) q++; }
         size_t n = (size_t)(q - (p + 1)); char *code = malloc(n + 1); memcpy(code, p + 1, n); code[n] = 0; char *r = command_subst(code); free(code); *used = (size_t)(q - p + 1); return r;
     }
@@ -1049,6 +1057,11 @@ static int eval_inner(Cmd *c)
     case C_FUNC: { Func *f = calloc(1, sizeof(Func)); f->name = dupstr(c->name); f->body = c->left; f->next = sh.funcs; sh.funcs = f; return 0; }
     case C_TEST2: {
         char **v = NULL; int n = expand_words(c->words, c->nw, &v); int r = test2_expr(v, n); for (int i = 0; i < n; i++) free(v[i]); free(v); return r;
+    }
+    case C_ARITH_CMD: {
+        int bad = 0; long long v = arith(c->a1 ? c->a1 : "", &bad);
+        if (bad) { sp_err(c->line, "arithmetic syntax error: %s", c->a1 ? c->a1 : ""); return 2; }
+        return v ? 0 : 1;
     }
     }
     return 0;

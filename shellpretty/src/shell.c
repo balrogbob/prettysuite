@@ -66,6 +66,7 @@ static int lex_all(const char *src, char *err, size_t ec)
         if (c == '#') { while (i < n && src[i] != '\n') i++; continue; }
         int sl = line;
         if ((c == '<' || c == '>') && src[i + 1] == '(') { snprintf(err, ec, "line %d: process substitution is not supported", sl); return -1; }
+        if (c == '(' && src[i + 1] == '(') { tok(TOP, "((", 2, sl); i += 2; continue; }
         /* here-doc introducers consume their delimiter */
         if (!strncmp(src + i, "<<<", 3)) { tok(TOP, "<<<", 3, sl); i += 3; continue; }
         if (!strncmp(src + i, "<<", 2)) {
@@ -237,8 +238,8 @@ static Cmd *parse_cmd(void)
     }
     if (wd("for")) {
         tp++;
-        if (opp("(") && tp + 1 < tn && tv[tp + 1].type == TOP && !strcmp(tv[tp + 1].s, "(")) {
-            tp += 2; PcBuf part[3]; for (int q = 0; q < 3; q++) { memset(&part[q], 0, sizeof(PcBuf)); pc_buf_init(&part[q]); }
+        if (opp("((") || (opp("(") && tp + 1 < tn && tv[tp + 1].type == TOP && !strcmp(tv[tp + 1].s, "("))) {
+            tp += opp("((") ? 1 : 2; PcBuf part[3]; for (int q = 0; q < 3; q++) { memset(&part[q], 0, sizeof(PcBuf)); pc_buf_init(&part[q]); }
             int which = 0, depth = 0, closed = 0;
             while (!eofp()) {
                 if (opp(")") && depth == 0 && tp + 1 < tn && tv[tp + 1].type == TOP && !strcmp(tv[tp + 1].s, ")")) { tp += 2; closed = 1; break; }
@@ -293,6 +294,19 @@ static Cmd *parse_cmd(void)
         if (!wd("esac")) { seterr("case: missing 'esac'", tv[tp].line); return NULL; } tp++; trailing_redirs(n); return n;
     }
     if (opp("{")) { tp++; Cmd *n = ncmd(C_GROUP, line); n->left = parse_list(0); if (!opp("}")) { seterr("expected '}'", tv[tp].line); return NULL; } tp++; trailing_redirs(n); return n; }
+    if (opp("((")) {
+        tp++; Cmd *n = ncmd(C_ARITH_CMD, line); PcBuf ex; memset(&ex, 0, sizeof(ex)); pc_buf_init(&ex);
+        int depth = 0, closed = 0;
+        while (!eofp()) {
+            if (opp(")") && depth == 0 && tp + 1 < tn && tv[tp + 1].type == TOP && !strcmp(tv[tp + 1].s, ")")) { tp += 2; closed = 1; break; }
+            if (opp("(")) { depth++; pc_buf_appendc(&ex, '('); tp++; continue; }
+            if (opp(")")) { if (depth > 0) { depth--; pc_buf_appendc(&ex, ')'); tp++; continue; } seterr("((...)): unbalanced parentheses", tv[tp].line); pc_buf_free(&ex); return NULL; }
+            pc_buf_appendc(&ex, ' '); pc_buf_append(&ex, tv[tp].s, strlen(tv[tp].s)); tp++;
+        }
+        if (!closed) { seterr("((...)): missing '))'", line); pc_buf_free(&ex); return NULL; }
+        size_t el = ex.len; n->a1 = pc_buf_take(&ex, &el); if (!n->a1) n->a1 = pc_strdup("");
+        trailing_redirs(n); return n;
+    }
     if (opp("(")) { tp++; Cmd *n = ncmd(C_SUBSHELL, line); n->left = parse_list(0); if (!opp(")")) { seterr("expected ')'", tv[tp].line); return NULL; } tp++; trailing_redirs(n); return n; }
     if (wd("[[")) {
         tp++; Cmd *n = ncmd(C_TEST2, line);
@@ -317,7 +331,15 @@ static Cmd *parse_cmd(void)
             {
                 int arr = 0; const char *eq = strchr(s, '=');
                 if (eq && eq > s && !saw) { for (const char *q = s; q < eq; q++) if (*q == '[' || *q == ']') arr = 1; }
-                for (const char *q = s; (q = strstr(q, "${")) != NULL; q += 2) { const char *e = strchr(q, '}'); if (e && memchr(q, '[', (size_t)(e - q))) arr = 1; }
+                for (const char *q = s; (q = strstr(q, "${")) != NULL; q += 2) {
+                    const char *e = strchr(q, '}'); if (!e) continue;
+                    if (memchr(q, '[', (size_t)(e - q))) arr = 1;
+                    const char *nm = q + 2;
+                    if (nm < e && (*nm == '!' || *nm == '^' || *nm == ',' || *nm == '@' || *nm == '*')) { seterr(*nm == '!' ? "indirect parameter expansion is not supported" : "parameter expansion operators ^ , @ are not supported", tv[tp].line); return NULL; }
+                    if (nm < e && (*nm == '#' || *nm == '!')) nm++;
+                    while (nm < e && (isalnum((unsigned char)*nm) || *nm == '_')) nm++;
+                    if (nm < e && (*nm == '^' || *nm == ',' || *nm == '@' || *nm == '*')) { seterr("parameter expansion operators ^ , @ are not supported", tv[tp].line); return NULL; }
+                }
                 for (const char *q = s; (q = strstr(q, "$((")) != NULL; q += 3) { const char *e = strstr(q, "))"); if (e && memchr(q, '[', (size_t)(e - q))) arr = 1; }
                 if (arr) { seterr("arrays are not supported", tv[tp].line); return NULL; }
             }
