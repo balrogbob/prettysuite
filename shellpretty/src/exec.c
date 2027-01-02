@@ -2108,17 +2108,30 @@ static int sp_do_read(Cmd *node, char **v, int n)
         if (!strcmp(v[i], "-r")) { raw = 1; i++; continue; }
         if (!strcmp(v[i], "-s") || !strcmp(v[i], "-e")) { i++; continue; }
         if (!strcmp(v[i], "-p")) { if (i + 1 >= n) { sp_err(node->line, "read: -p: option requires an argument"); return 2; } prompt = v[i + 1]; i += 2; continue; }
-        if (!strcmp(v[i], "-t")) { if (i + 1 >= n) { sp_err(node->line, "read: -t: option requires an argument"); return 2; } char *tend = NULL; timeout_val = strtod(v[i + 1], &tend); if (tend == v[i + 1] || (tend && *tend)) { sp_err(node->line, "read: %s: invalid timeout specification", v[i + 1]); return 1; } timeout_given = 1; i += 2; continue; }
-        if (!strncmp(v[i], "-t", 2) && v[i][2]) { char *tend = NULL; timeout_val = strtod(v[i] + 2, &tend); if (tend == v[i] + 2 || (tend && *tend)) { sp_err(node->line, "read: %s: invalid timeout specification", v[i] + 2); return 1; } timeout_given = 1; i++; continue; }
+        if (!strcmp(v[i], "-t")) { if (i + 1 >= n) { sp_err(node->line, "read: -t: option requires an argument"); return 2; } char *tend = NULL; timeout_val = strtod(v[i + 1], &tend); if (tend == v[i + 1] || (tend && *tend) || timeout_val < 0) { sp_err(node->line, "read: %s: invalid timeout specification", v[i + 1]); return 1; } timeout_given = 1; i += 2; continue; }
+        if (!strncmp(v[i], "-t", 2) && v[i][2]) { char *tend = NULL; timeout_val = strtod(v[i] + 2, &tend); if (tend == v[i] + 2 || (tend && *tend) || timeout_val < 0) { sp_err(node->line, "read: %s: invalid timeout specification", v[i] + 2); return 1; } timeout_given = 1; i++; continue; }
         if (!strcmp(v[i], "-u")) { if (i + 1 >= n) { sp_err(node->line, "read: -u: option requires an argument"); return 2; } rfd = atoi(v[i + 1]); i += 2; continue; }
         if (!strcmp(v[i], "-d")) { if (i + 1 >= n) { sp_err(node->line, "read: -d: option requires an argument"); return 2; } i++; delim = v[i][0] ? (unsigned char)v[i][0] : '\0'; i++; continue; }
-        if (!strcmp(v[i], "-n")) { if (i + 1 >= n) { sp_err(node->line, "read: -n: option requires an argument"); return 2; } i++; nchars = atoi(v[i]); if (nchars < 0) nchars = 0; exact_n = 0; i++; continue; }
-        if (!strcmp(v[i], "-N")) { if (i + 1 >= n) { sp_err(node->line, "read: -N: option requires an argument"); return 2; } i++; nchars = atoi(v[i]); if (nchars < 0) nchars = 0; exact_n = 1; i++; continue; }
+        if (!strcmp(v[i], "-n") || !strcmp(v[i], "-N")) {
+            int isexact = !strcmp(v[i], "-N");
+            if (i + 1 >= n) { sp_err(node->line, "read: %s: option requires an argument", v[i]); return 2; }
+            i++; char *nend = NULL; errno = 0; long nv = strtol(v[i], &nend, 10);
+            if (nend == v[i] || (nend && *nend) || nv < 0) { sp_err(node->line, "read: %s: invalid number", v[i]); return 1; }
+            nchars = nv > 2147483647L ? 2147483647 : (int)nv; exact_n = isexact; i++; continue;
+        }
         if (!strcmp(v[i], "-")) break;
         sp_err(node->line, "read: unsupported option %s", v[i]); return 2;
     }
     for (int vk = i; vk < n; vk++) { const char *vn = v[vk]; int okn = vn && (isalpha((unsigned char)vn[0]) || vn[0] == '_'); if (okn) for (const char *vq = vn + 1; *vq; vq++) if (!isalnum((unsigned char)*vq) && *vq != '_') { okn = 0; break; } if (!okn) { sp_err(node->line, "read: `%s': not a valid identifier", vn ? vn : ""); return 1; } }
-    if (rfd < 0 || fcntl(rfd, F_GETFD) < 0) { sp_err(node->line, "read: %d: invalid file descriptor: %s", rfd, strerror(errno)); return 1; }
+    int rfd_bad = (rfd < 0 || fcntl(rfd, F_GETFD) < 0); int rfd_errno = errno;
+    if (nchars == 0) {
+        int znv = n - i;
+        if (znv <= 0) var_set("REPLY", "", 0);
+        else for (int zk = 0; zk < znv; zk++) var_set(v[i + zk], "", 0);
+        if (rfd_bad) { sp_err(node->line, "read: %d: invalid file descriptor: %s", rfd, strerror(rfd_errno)); return 1; }
+        return 0;
+    }
+    if (rfd_bad) { sp_err(node->line, "read: %d: invalid file descriptor: %s", rfd, strerror(rfd_errno)); return 1; }
     double deadline = 0;
     if (timeout_given) {
         struct timespec ts0; memset(&ts0, 0, sizeof(ts0)); timespec_get(&ts0, TIME_UTC); double now0 = (double)ts0.tv_sec + (double)ts0.tv_nsec / 1e9;
