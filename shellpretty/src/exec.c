@@ -2533,6 +2533,13 @@ static void sp_dirs_print(int mode, int longf)
     else if (mode == 2) { for (int i = 0; i < sp_dirs_count; i++) { printf("%2d  ", i); sp_dirs_emit_raw(sp_dirs_stack[i], longf); putchar('\n'); } }
     else { for (int i = 0; i < sp_dirs_count; i++) { if (i) putchar(' '); sp_dirs_emit_raw(sp_dirs_stack[i], longf); } putchar('\n'); }
 }
+static void sp_dirs_rotate_left(int k)
+{
+    if (k <= 0 || k >= sp_dirs_count) return;
+    char *tmp[64];
+    for (int i = 0; i < sp_dirs_count; i++) tmp[i] = sp_dirs_stack[i];
+    for (int i = 0; i < sp_dirs_count; i++) sp_dirs_stack[i] = tmp[(i + k) % sp_dirs_count];
+}
 static int sp_do_dir_builtin(Cmd *node, char **v, int n, const char *c)
 {
     if (!strcmp(c, "dirs")) {
@@ -2548,22 +2555,42 @@ static int sp_do_dir_builtin(Cmd *node, char **v, int n, const char *c)
         if (clear) { while (sp_dirs_count > 0) sp_dirs_remove_top(); sp_dirs_init(); return 0; }
         sp_dirs_init(); sp_dirs_print(mode, longf); return 0;
     }
-    int no_cd = 0, i = 1;
-    while (i < n && v[i][0] == '-' && v[i][1]) {
-        if (!strcmp(v[i], "-n")) { no_cd = 1; i++; continue; }
-        if (!strcmp(v[i], "--")) { i++; break; }
-        break;
+    int no_cd = 0, endopt = 0, op_endopt = 0, nops = 0, allrot = 1; const char *ops[4]; memset(ops, 0, sizeof(ops));
+    for (int ai = 1; ai < n; ai++) {
+        const char *a = v[ai];
+        if (!endopt && !strcmp(a, "--")) { endopt = 1; continue; }
+        if (!endopt && !strcmp(a, "-n")) { no_cd = 1; continue; }
+        if (!(a[0] == '+' || (a[0] == '-' && a[1]))) allrot = 0;
+        ops[0] = a; op_endopt = endopt; nops++;
     }
+    if (nops > 1 && !allrot) { sp_err(node->line, "%s: too many arguments", c); return 1; }
     if (!strcmp(c, "pushd")) {
         sp_dirs_init();
-        if (i >= n) {
+        if (nops == 0) {
+            if (no_cd) { return 0; }
             if (sp_dirs_count < 2) { sp_err(node->line, "pushd: no other directory"); return 1; }
             char *t = sp_dirs_stack[0]; sp_dirs_stack[0] = sp_dirs_stack[1]; sp_dirs_stack[1] = t;
-            if (!no_cd && sp_dirs_chdir(sp_dirs_stack[0], "pushd") != 0) return 1;
+            if (sp_dirs_chdir(sp_dirs_stack[0], "pushd") != 0) return 1;
             sp_dirs_print(0, 0); return 0;
         }
-        if (i + 1 < n) { sp_err(node->line, "pushd: too many arguments"); return 1; }
-        const char *arg = v[i];
+        const char *arg = ops[0];
+        int isrot = (arg[0] == '+') || (arg[0] == '-' && arg[1] && (!op_endopt || isdigit((unsigned char)arg[1])));
+        if (isrot) {
+            for (const char *q = arg + 1; *q; q++) if (!isdigit((unsigned char)*q)) { sp_err(node->line, "pushd: %s: invalid number", arg); return 2; }
+            int num = atoi(arg + 1); int idx = arg[0] == '+' ? num : sp_dirs_count - 1 - num;
+            if (num < 0 || idx < 0 || idx >= sp_dirs_count) { sp_err(node->line, "pushd: %s: directory stack index out of range", arg); return 1; }
+            if (no_cd) { char *oldtop = dupstr(sp_dirs_stack[0]); sp_dirs_rotate_left(idx); free(sp_dirs_stack[0]); sp_dirs_stack[0] = oldtop; return 0; }
+            while (idx < sp_dirs_count) {
+                if (sp_dirs_chdir(sp_dirs_stack[idx], "pushd") == 0) break;
+                free(sp_dirs_stack[idx]);
+                for (int sj = idx; sj + 1 < sp_dirs_count; sj++) sp_dirs_stack[sj] = sp_dirs_stack[sj + 1];
+                sp_dirs_count--;
+                if (idx >= sp_dirs_count && idx > 0) idx = sp_dirs_count - 1;
+            }
+            if (sp_dirs_count <= 0 || idx < 0 || idx >= sp_dirs_count) return 1;
+            sp_dirs_rotate_left(idx);
+            sp_dirs_print(0, 0); return 0;
+        }
         if (!no_cd) {
             if (sp_dirs_chdir(arg, "pushd") != 0) return 1;
             char nb[1200]; if (!getcwd(nb, sizeof(nb))) { strncpy(nb, arg, sizeof(nb) - 1); nb[sizeof(nb) - 1] = 0; }
@@ -2577,26 +2604,30 @@ static int sp_do_dir_builtin(Cmd *node, char **v, int n, const char *c)
     }
     /* popd */
     sp_dirs_init();
-    if (no_cd && i >= n) {
-        if (sp_dirs_count <= 1) { sp_err(node->line, "popd: directory stack empty"); return 1; }
-        free(sp_dirs_stack[1]); for (int sj = 1; sj + 1 < sp_dirs_count; sj++) sp_dirs_stack[sj] = sp_dirs_stack[sj + 1]; sp_dirs_count--;
-        sp_dirs_print(0, 0); return 0;
-    }
-    if (i + 1 < n) { sp_err(node->line, "popd: too many arguments"); return 1; }
-    if (i < n) {
-        if (v[i][0] == '+' || v[i][0] == '-') {
-            int k = atoi(v[i] + 1); int idx = v[i][0] == '+' ? k : sp_dirs_count - 1 - k;
-            if (k < 0 || idx < 0 || idx >= sp_dirs_count) { sp_err(node->line, "popd: %s: directory stack index out of range", v[i]); return 1; }
-            if (idx == 0) { if (sp_dirs_count <= 1) { sp_err(node->line, "popd: directory stack empty"); return 1; } sp_dirs_remove_top(); if (!no_cd && sp_dirs_chdir(sp_dirs_stack[0], "popd") != 0) return 1; }
-            else { free(sp_dirs_stack[idx]); for (int j = idx; j + 1 < sp_dirs_count; j++) sp_dirs_stack[j] = sp_dirs_stack[j + 1]; sp_dirs_count--; }
+    if (op_endopt && nops && !strcmp(ops[0], "-n")) nops = 0;
+    if (nops == 0) {
+        if (no_cd) {
+            if (sp_dirs_count <= 1) { sp_err(node->line, "popd: directory stack empty"); return 1; }
+            free(sp_dirs_stack[1]); for (int sj = 1; sj + 1 < sp_dirs_count; sj++) sp_dirs_stack[sj] = sp_dirs_stack[sj + 1]; sp_dirs_count--;
             sp_dirs_print(0, 0); return 0;
         }
-        sp_err(node->line, "popd: %s: invalid argument", v[i]); return 1;
+        if (sp_dirs_count <= 1) { sp_err(node->line, "popd: directory stack empty"); return 1; }
+        sp_dirs_remove_top();
+        if (sp_dirs_chdir(sp_dirs_stack[0], "popd") != 0) return 1;
+        sp_dirs_print(0, 0); return 0;
     }
-    if (sp_dirs_count <= 1) { sp_err(node->line, "popd: directory stack empty"); return 1; }
-    sp_dirs_remove_top();
-    if (!no_cd && sp_dirs_chdir(sp_dirs_stack[0], "popd") != 0) return 1;
-    sp_dirs_print(0, 0); return 0;
+    const char *arg = ops[0];
+    if (arg[0] == '+' || arg[0] == '-') {
+        if (!arg[1]) { sp_err(node->line, "popd: %s: invalid number", arg); return 2; }
+        for (const char *q = arg + 1; *q; q++) if (!isdigit((unsigned char)*q)) { sp_err(node->line, "popd: %s: invalid number", arg); return 2; }
+        int num = atoi(arg + 1); int idx = arg[0] == '+' ? num : sp_dirs_count - 1 - num;
+        if (num < 0 || idx < 0 || idx >= sp_dirs_count) { sp_err(node->line, "popd: %s: directory stack index out of range", arg); return 1; }
+        if (no_cd && idx == 0) idx = 1;
+        if (idx == 0) { if (sp_dirs_count <= 1) { sp_err(node->line, "popd: directory stack empty"); return 1; } sp_dirs_remove_top(); if (sp_dirs_chdir(sp_dirs_stack[0], "popd") != 0) return 1; }
+        else { free(sp_dirs_stack[idx]); for (int j = idx; j + 1 < sp_dirs_count; j++) sp_dirs_stack[j] = sp_dirs_stack[j + 1]; sp_dirs_count--; }
+        sp_dirs_print(0, 0); return 0;
+    }
+    sp_err(node->line, "popd: %s: invalid argument", arg); return 1;
 }
 typedef struct { const char *name, *usage, *desc; } SpHelp;
 static const SpHelp sp_helps[] = {
