@@ -3942,6 +3942,25 @@ static void sp_trace_emit_line(const char *body)
     else if (b.s && b.len) { const char *bp = b.s; size_t left = b.len; while (left) { ssize_t wr = write(fd, bp, left); if (wr <= 0) break; bp += wr; left -= (size_t)wr; } }
     pc_buf_free(&b); free(px);
 }
+static int sp_exec_target_resolvable(Cmd *sub)
+{
+    if (!sub || sub->kind != C_SIMPLE) return 1;
+    int wi = 0;
+    for (; wi < sub->nw; wi++) {
+        const char *r = sub->words[wi].raw; const char *eq = strchr(r, '=');
+        if (eq && eq > r) { continue; }
+        break;
+    }
+    if (wi >= sub->nw) return 1;
+    char *nm = expand_one(sub->words[wi].raw);
+    if (!nm || !*nm) { free(nm); return 1; }
+    int ok = 0; char bp[1400];
+    if (strchr(nm, '/')) { if (access(nm, X_OK) == 0) ok = 1; }
+    else if (is_builtin(nm) || sp_find_func(nm)) ok = 1;
+    else if (sp_hash_resolve(nm, bp, sizeof(bp)) || which_file(nm, bp, sizeof(bp))) ok = 1;
+    else if (is_applet(nm) && prettybox_path()) ok = 1;
+    free(nm); return ok;
+}
 static int eval_simple(Cmd *c)
 {
     sp_line = c->line;
@@ -4006,9 +4025,12 @@ static int eval_simple(Cmd *c)
         for (int i = p; i < c->nw; i++) tw[k++] = c->words[i];
         sub.words = tw; sub.nw = subn;
         char *old_on = sp_exec_argv0_override; int old_lg = sp_exec_login_flag, old_cl = sp_exec_clear_env_flag;
+        int execfail_on = (sp_shopt_opts & (1ULL << 42)) != 0;
+        int target_ok = execfail_on ? sp_exec_target_resolvable(&sub) : 1;
         sp_exec_argv0_override = aname; sp_exec_login_flag = loginl; sp_exec_clear_env_flag = clr;
         int erc = eval_simple(&sub);
         sp_exec_argv0_override = old_on; sp_exec_login_flag = old_lg; sp_exec_clear_env_flag = old_cl; free(aname); free(tw);
+        if (execfail_on && sp_subshell_depth == 0 && !target_ok && (erc == 127 || erc == 126)) return erc;
         if (sh.trap_exit) { free(sh.trap_exit); sh.trap_exit = NULL; }
         sh.exit_req = 1; sh.exit_code = erc; return erc;
     }
