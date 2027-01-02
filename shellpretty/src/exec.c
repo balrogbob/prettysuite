@@ -2935,15 +2935,98 @@ static void sp_pretty_inline(Cmd *c)
         printf("((%s))", c->a1 ? c->a1 : "");
     }
 }
+static int sp_pretty_supported(Cmd *c);
+static int sp_pretty_suppress_depth = -1; static int sp_pretty_skip_lead = 0;
+static void sp_pretty_indent(int depth);
+static void sp_pretty_stmt(Cmd *c, int depth, int semi);
+static void sp_pretty_list_collect(Cmd *c, Cmd **parts, int *n)
+{
+    if (c && c->kind == C_LIST) { sp_pretty_list_collect(c->left, parts, n); sp_pretty_list_collect(c->right, parts, n); }
+    else if (c && *n < 64) parts[(*n)++] = c;
+}
+static int sp_pretty_subshell_multi_ok(Cmd *c)
+{
+    if (!c || c->kind != C_SUBSHELL || c->neg || !sp_pretty_redirs_ok(c) || sp_pretty_inline_ok(c)) return 0;
+    Cmd *parts[64]; int n = 0; sp_pretty_list_collect(c->left, parts, &n);
+    if (n < 2) return 0;
+    for (int i = 0; i < n; i++) if (!sp_pretty_inline_ok(parts[i])) return 0;
+    return 1;
+}
+static void sp_pretty_subshell_multi(Cmd *c, int depth)
+{
+    Cmd *parts[64]; int n = 0; sp_pretty_list_collect(c->left, parts, &n);
+    printf("( ");
+    for (int i = 0; i < n; i++) {
+        if (i) sp_pretty_indent(depth);
+        sp_pretty_inline(parts[i]);
+        if (i + 1 < n) printf(";\n"); else { printf(" )"); sp_pretty_redirs(c); }
+    }
+}
+static int sp_pretty_pipe_group_ok(Cmd *c, int *hasgroup)
+{
+    if (!c) return 0;
+    if (c->kind == C_PIPE) {
+        if (c->neg) return 0;
+        return sp_pretty_pipe_group_ok(c->left, hasgroup) && sp_pretty_pipe_group_ok(c->right, hasgroup);
+    }
+    if (c->kind == C_GROUP) {
+        if (c->neg || !sp_pretty_redirs_ok(c) || !sp_pretty_supported(c->left)) return 0;
+        *hasgroup = 1;
+        return 1;
+    }
+    if (sp_pretty_subshell_multi_ok(c)) { *hasgroup = 1; return 1; }
+    if (c->kind == C_IF || c->kind == C_FOR || c->kind == C_FOR_ARITH || c->kind == C_WHILE || c->kind == C_CASE) {
+        if (c->neg || !sp_pretty_supported(c)) return 0;
+        *hasgroup = 1;
+        return 1;
+    }
+    return sp_pretty_inline_ok(c);
+}
+static int sp_pretty_is_managed_compound(Cmd *c)
+{
+    return c->kind == C_IF || c->kind == C_FOR || c->kind == C_FOR_ARITH || c->kind == C_WHILE || c->kind == C_CASE;
+}
+static void sp_pretty_pipe_collect(Cmd *c, Cmd **parts, int *n)
+{
+    if (c->kind == C_PIPE) { sp_pretty_pipe_collect(c->left, parts, n); sp_pretty_pipe_collect(c->right, parts, n); }
+    else parts[(*n)++] = c;
+}
+static void sp_pretty_pipe_groups(Cmd *c, int depth, int semi)
+{
+    Cmd *parts[64]; int n = 0;
+    sp_pretty_pipe_collect(c, parts, &n);
+    if (n > 0 && !sp_pretty_is_managed_compound(parts[0])) sp_pretty_indent(depth);
+    if (c->neg) printf("! ");
+    for (int i = 0; i < n; i++) {
+        Cmd *seg = parts[i];
+        if (i) printf(" | ");
+        if (seg->kind == C_GROUP) {
+            printf("{ \n");
+            sp_pretty_stmt(seg->left, depth + 1, 0);
+            sp_pretty_indent(depth); printf("}"); sp_pretty_redirs(seg);
+        } else if (seg->kind == C_SUBSHELL && sp_pretty_subshell_multi_ok(seg)) {
+            sp_pretty_subshell_multi(seg, depth);
+        } else if (sp_pretty_is_managed_compound(seg)) {
+            if (i > 0) sp_pretty_skip_lead = 1;
+            int sd = sp_pretty_suppress_depth; sp_pretty_suppress_depth = depth;
+            sp_pretty_stmt(seg, depth, 0);
+            sp_pretty_suppress_depth = sd; sp_pretty_skip_lead = 0;
+        } else {
+            sp_pretty_inline(seg);
+        }
+    }
+    if (semi) putchar(';'); putchar('\n');
+}
 static int sp_pretty_supported(Cmd *c)
 {
     if (!c) return 0;
     switch (c->kind) {
         case C_SIMPLE: return c->nw > 0 && sp_pretty_redirs_ok(c);
         case C_LIST: return sp_pretty_supported(c->left) && sp_pretty_supported(c->right);
-        case C_PIPE: case C_AND: case C_OR: return sp_pretty_inline_ok(c);
-        case C_GROUP: return !c->redirs && sp_pretty_supported(c->left);
-        case C_SUBSHELL: return sp_pretty_inline_ok(c);
+        case C_PIPE: { int hg = 0; return sp_pretty_inline_ok(c) || (sp_pretty_pipe_group_ok(c, &hg) && hg); }
+        case C_AND: case C_OR: return sp_pretty_inline_ok(c);
+        case C_GROUP: return sp_pretty_redirs_ok(c) && sp_pretty_supported(c->left);
+        case C_SUBSHELL: return sp_pretty_inline_ok(c) || sp_pretty_subshell_multi_ok(c);
         case C_TEST2: case C_ARITH_CMD: return 1;
         case C_IF: return sp_pretty_redirs_ok(c) && sp_pretty_inline_ok(c->left) && sp_pretty_supported(c->right) && (!c->third || sp_pretty_supported(c->third));
         case C_FOR: return c->neg != 3 && sp_pretty_redirs_ok(c) && sp_pretty_supported(c->right);
@@ -2957,7 +3040,7 @@ static int sp_pretty_supported(Cmd *c)
         default: return 0;
     }
 }
-static void sp_pretty_indent(int depth) { for (int k = 0; k < depth; k++) printf("    "); }
+static void sp_pretty_indent(int depth) { if (sp_pretty_skip_lead) { sp_pretty_skip_lead = 0; return; } for (int k = 0; k < depth; k++) printf("    "); }
 static void sp_pretty_stmt(Cmd *c, int depth, int semi)
 {
     if (c->kind == C_LIST) { sp_pretty_stmt(c->left, depth, 1); sp_pretty_stmt(c->right, depth, semi); return; }
@@ -2965,7 +3048,7 @@ static void sp_pretty_stmt(Cmd *c, int depth, int semi)
         sp_pretty_indent(depth); printf("if "); sp_pretty_inline(c->left); printf("; then\n");
         sp_pretty_stmt(c->right, depth + 1, 1);
         if (c->third) { sp_pretty_indent(depth); printf("else\n"); sp_pretty_stmt(c->third, depth + 1, 1); }
-        sp_pretty_indent(depth); printf("fi"); sp_pretty_redirs(c); if (semi) putchar(';'); putchar('\n'); return;
+        sp_pretty_indent(depth); printf("fi"); sp_pretty_redirs(c); if (semi) putchar(';'); if (!(sp_pretty_suppress_depth == depth && !semi)) putchar('\n'); return;
     }
     if (c->kind == C_FOR) {
         sp_pretty_indent(depth); printf("for %s", c->name ? c->name : "");
@@ -2973,7 +3056,7 @@ static void sp_pretty_stmt(Cmd *c, int depth, int semi)
         else { printf(" in"); for (int wi = 0; wi < c->nw; wi++) { putchar(' '); fputs(c->words[wi].raw, stdout); } }
         printf(";\n");
         sp_pretty_indent(depth); printf("do\n"); sp_pretty_stmt(c->right, depth + 1, 1);
-        sp_pretty_indent(depth); printf("done"); sp_pretty_redirs(c); if (semi) putchar(';'); putchar('\n'); return;
+        sp_pretty_indent(depth); printf("done"); sp_pretty_redirs(c); if (semi) putchar(';'); if (!(sp_pretty_suppress_depth == depth && !semi)) putchar('\n'); return;
     }
     if (c->kind == C_FOR_ARITH) {
         sp_pretty_indent(depth); printf("for ((");
@@ -2982,12 +3065,12 @@ static void sp_pretty_stmt(Cmd *c, int depth, int semi)
         for (int ai = 0; ai < 3; ai++) { if (ai) printf("; "); const char *q = a[ai]; while (*q && isspace((unsigned char)*q)) q++; const char *e = q + strlen(q); while (e > q && isspace((unsigned char)e[-1])) e--; if (e == q) putchar('1'); else fwrite(q, 1, (size_t)(e - q), stdout); }
         printf("))\n");
         sp_pretty_indent(depth); printf("do\n"); sp_pretty_stmt(c->right, depth + 1, 1);
-        sp_pretty_indent(depth); printf("done"); sp_pretty_redirs(c); if (semi) putchar(';'); putchar('\n'); return;
+        sp_pretty_indent(depth); printf("done"); sp_pretty_redirs(c); if (semi) putchar(';'); if (!(sp_pretty_suppress_depth == depth && !semi)) putchar('\n'); return;
     }
     if (c->kind == C_WHILE) {
         sp_pretty_indent(depth); printf("%s ", c->neg == 2 ? "until" : "while"); sp_pretty_inline(c->left); printf("; do\n");
         sp_pretty_stmt(c->right, depth + 1, 1);
-        sp_pretty_indent(depth); printf("done"); sp_pretty_redirs(c); if (semi) putchar(';'); putchar('\n'); return;
+        sp_pretty_indent(depth); printf("done"); sp_pretty_redirs(c); if (semi) putchar(';'); if (!(sp_pretty_suppress_depth == depth && !semi)) putchar('\n'); return;
     }
     if (c->kind == C_CASE) {
         sp_pretty_indent(depth); printf("case %s in \n", c->words[0].raw);
@@ -2998,7 +3081,14 @@ static void sp_pretty_stmt(Cmd *c, int depth, int semi)
             if (ci->body) sp_pretty_stmt(ci->body, depth + 2, 0); else putchar('\n');
             sp_pretty_indent(depth + 1); printf(";;\n");
         }
-        sp_pretty_indent(depth); printf("esac"); sp_pretty_redirs(c); if (semi) putchar(';'); putchar('\n'); return;
+        sp_pretty_indent(depth); printf("esac"); sp_pretty_redirs(c); if (semi) putchar(';'); if (!(sp_pretty_suppress_depth == depth && !semi)) putchar('\n'); return;
+    }
+    if (c->kind == C_PIPE) {
+        int hg = 0;
+        if (!sp_pretty_inline_ok(c) && sp_pretty_pipe_group_ok(c, &hg) && hg) { sp_pretty_pipe_groups(c, depth, semi); return; }
+    }
+    if (c->kind == C_SUBSHELL && sp_pretty_subshell_multi_ok(c)) {
+        sp_pretty_indent(depth); sp_pretty_subshell_multi(c, depth); if (semi) putchar(';'); putchar('\n'); return;
     }
     if (c->kind == C_GROUP) {
         sp_pretty_indent(depth); printf("{ \n");
