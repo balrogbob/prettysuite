@@ -2891,9 +2891,24 @@ static int sp_do_ulimit(Cmd *node, char **v, int n)
     if (!winit[idx]) { wsoft[idx] = whard[idx] = inf; winit[idx] = 1; }
     int usehard = hard && !soft;
     if (aflag) {
-        for (const char *dq = "cdfilmnqRstuvx"; *dq; dq++) { unsigned char di = (unsigned char)*dq; if (!winit[di]) { wsoft[di] = whard[di] = inf; winit[di] = 1; } }
-        for (int k = 0; k < 128; k++) if (winit[k] && (k == 'c' || k == 'd' || k == 'f' || k == 'l' || k == 'm' || k == 'n' || k == 's' || k == 't' || k == 'u' || k == 'v' || k == 'R')) {
-            unsigned long long v = usehard ? whard[k] : wsoft[k]; if (v == inf) printf("ulimit -%c unlimited\n", k); else printf("ulimit -%c %llu\n", k, v);
+        static const struct { char opt; const char *label; const char *unit; } wl[] = {
+            { 'R', "real-time non-blocking time", "microseconds" }, { 'c', "core file size", "blocks" }, { 'd', "data seg size", "kbytes" },
+            { 'e', "scheduling priority", "" }, { 'f', "file size", "blocks" }, { 'i', "pending signals", "" }, { 'l', "max locked memory", "kbytes" },
+            { 'm', "max memory size", "kbytes" }, { 'n', "open files", "" }, { 'p', "pipe size", "512 bytes" }, { 'q', "POSIX message queues", "bytes" },
+            { 'r', "real-time priority", "" }, { 's', "stack size", "kbytes" }, { 't', "cpu time", "seconds" }, { 'u', "max user processes", "" },
+            { 'v', "virtual memory", "kbytes" }, { 'x', "file locks", "" }, { 0, NULL, NULL }
+        };
+        for (int k = 0; wl[k].opt; k++) {
+            char oc = wl[k].opt; unsigned char idx = (unsigned char)oc;
+            if (!winit[idx]) { wsoft[idx] = whard[idx] = inf; winit[idx] = 1; }
+            char vb[64]; unsigned long long v = usehard ? whard[idx] : wsoft[idx];
+            if (oc == 'p') snprintf(vb, sizeof(vb), "8");
+            else if (v == inf) snprintf(vb, sizeof(vb), "unlimited"); else snprintf(vb, sizeof(vb), "%llu", v);
+            if (oc == 'e' || oc == 'i' || oc == 'n' || oc == 'r' || oc == 'u' || oc == 'x') printf("%-36s(-%c) %s\n", wl[k].label, oc, vb);
+            else if (oc == 't') printf("%-27s(%s, -%c) %s\n", wl[k].label, wl[k].unit, oc, vb);
+            else if (oc == 'q' || oc == 'R') printf("%-28s (%s, -%c) %s\n", wl[k].label, wl[k].unit, oc, vb);
+            else if (oc == 'p') printf("%-24s (%s, -%c) %s\n", wl[k].label, wl[k].unit, oc, vb);
+            else printf("%-27s (%s, -%c) %s\n", wl[k].label, wl[k].unit, oc, vb);
         }
         return 0;
     }
@@ -2911,6 +2926,7 @@ static int sp_do_ulimit(Cmd *node, char **v, int n)
     return 0;
 #else
     static const struct { char opt; int res; unsigned long long scale; const char *label; const char *unit; } lim[] = {
+        { 'R', RLIMIT_RTTIME, 1, "real-time non-blocking time", "microseconds" },
         { 'c', RLIMIT_CORE, 1024, "core file size", "blocks" },
         { 'd', RLIMIT_DATA, 1024, "data seg size", "kbytes" },
         { 'e', RLIMIT_NICE, 1, "scheduling priority", "" },
@@ -2919,9 +2935,9 @@ static int sp_do_ulimit(Cmd *node, char **v, int n)
         { 'l', RLIMIT_MEMLOCK, 1024, "max locked memory", "kbytes" },
         { 'm', RLIMIT_RSS, 1024, "max memory size", "kbytes" },
         { 'n', RLIMIT_NOFILE, 1, "open files", "" },
+        { 'p', -1, 1, "pipe size", "512 bytes" },
         { 'q', RLIMIT_MSGQUEUE, 1, "POSIX message queues", "bytes" },
         { 'r', RLIMIT_RTPRIO, 1, "real-time priority", "" },
-        { 'R', RLIMIT_RTTIME, 1, "real-time non-blocking time", "microseconds" },
         { 's', RLIMIT_STACK, 1024, "stack size", "kbytes" },
         { 't', RLIMIT_CPU, 1, "cpu time", "seconds" },
         { 'u', RLIMIT_NPROC, 1, "max user processes", "" },
@@ -2932,10 +2948,19 @@ static int sp_do_ulimit(Cmd *node, char **v, int n)
     if (aflag) {
         int usehard = hard && !soft;
         for (int k = 0; lim[k].opt; k++) {
-            struct rlimit rl; if (getrlimit(lim[k].res, &rl) != 0) continue;
-            rlim_t val = usehard ? rl.rlim_max : rl.rlim_cur; char vb[64];
-            if (val == RLIM_INFINITY) snprintf(vb, sizeof(vb), "unlimited"); else snprintf(vb, sizeof(vb), "%llu", (unsigned long long)(val / lim[k].scale));
-            printf("%-27s (%-8s, -%c) %s\n", lim[k].label, lim[k].unit, lim[k].opt, vb);
+            char vb[64];
+            if (lim[k].res < 0) snprintf(vb, sizeof(vb), "8");
+            else {
+                struct rlimit rl; if (getrlimit(lim[k].res, &rl) != 0) continue;
+                rlim_t val = usehard ? rl.rlim_max : rl.rlim_cur;
+                if (val == RLIM_INFINITY) snprintf(vb, sizeof(vb), "unlimited"); else snprintf(vb, sizeof(vb), "%llu", (unsigned long long)(val / lim[k].scale));
+            }
+            char oc = lim[k].opt;
+            if (oc == 'e' || oc == 'i' || oc == 'n' || oc == 'r' || oc == 'u' || oc == 'x') printf("%-36s(-%c) %s\n", lim[k].label, oc, vb);
+            else if (oc == 't') printf("%-27s(%s, -%c) %s\n", lim[k].label, lim[k].unit, oc, vb);
+            else if (oc == 'q' || oc == 'R') printf("%-28s (%s, -%c) %s\n", lim[k].label, lim[k].unit, oc, vb);
+            else if (oc == 'p') printf("%-24s (%s, -%c) %s\n", lim[k].label, lim[k].unit, oc, vb);
+            else printf("%-27s (%s, -%c) %s\n", lim[k].label, lim[k].unit, oc, vb);
         }
         return 0;
     }
