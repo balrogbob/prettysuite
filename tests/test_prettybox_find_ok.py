@@ -66,9 +66,27 @@ def main() -> int:
         got, out, err = run((".", "-ok", PY, "-c", REPORT, "{}"))
         c.ok(got.returncode == 1 and out == "" and b"missing ';' after -ok" in got.stderr,
              "missing -ok terminator")
-        got, out, err = run((".", "-okdir", PY, "-c", REPORT, "{}", ";"))
-        c.ok(got.returncode == 1 and out == "" and len(got.stderr) > 0,
-             "-okdir remains unsupported")
+        okdir = ("-okdir", PY, "-c", REPORT, "{}", ";")
+        got, out, err = run((".", "-name", "c.txt", *okdir), b"y\n")
+        c.eq((got.returncode, out), (0, "sub :: ./c.txt\n"),
+             "-okdir accepted prompt runs from containing directory with ./basename")
+        c.ok(err.endswith("./c.txt ?...\n") and "sub/c.txt ?..." not in err,
+             "-okdir prompt displays per-directory ./basename argument")
+        got, out, err = run((".", "-name", "*.txt", *okdir), b"y\nn\ny\n")
+        c.eq((got.returncode, out), (0, "work :: ./a.txt\nsub :: ./c.txt\n"),
+             "-okdir selective execution across root/sub directories")
+        c.eq(len(err.splitlines()), 3, "-okdir prompts each candidate once")
+        got, out, err = run((".", "-name", "*.txt", *okdir), b"n\ny\nn\n")
+        c.eq((got.returncode, out), (0, "work :: ./b.txt\n"), "-okdir declines selected entries")
+        got, out, err = run((".", "-name", "a.txt", "-okdir", PY, "-c", REPORT, "{}", "+"), b"y\n")
+        c.ok(got.returncode == 1 and out == "" and b"-okdir ... + is not supported" in got.stderr,
+             "-okdir plus rejected")
+        got, out, err = run((".", "-okdir", ";"))
+        c.ok(got.returncode == 1 and b"missing command after -okdir" in got.stderr,
+             "missing -okdir command")
+        got, out, err = run((".", "-okdir", PY, "-c", REPORT, "{}"))
+        c.ok(got.returncode == 1 and b"missing ';' after -okdir" in got.stderr,
+             "missing -okdir terminator")
 
         got, out, err = run((".", "-name", "a.txt", "-ok", PY, "-c", "import sys;sys.exit(4)", "{}", ";"), b"y\n")
         c.ok(got.returncode == 0 and out == "" and err.endswith(" ?...\n") and "./a.txt" in err,

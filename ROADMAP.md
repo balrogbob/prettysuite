@@ -722,8 +722,9 @@ verified; see [`prettybox/README.md`](prettybox/README.md).
   binary-file options, extended `sed` commands/backrefs/options,
   remaining find/xargs options
   (`find -user`/`-group`/`-perm`/`-empty`/`-depth`; find
-  `-printf`/`-newer`/`-exec ... +`/single-action `-execdir ... ;`, and
-  `xargs -a/-E/-s/-x/-p` already ship; `-execdir ... +` remains backlog),
+  `-printf`/`-newer`/`-exec ... +`/single-action `-execdir ... ;`/`-ok ... ;`/
+  `-okdir ... ;`, and `xargs -a/-E/-s/-x/-p` already ship;
+  `-execdir/-ok/-okdir ... +` remain backlog),
   and extended archive options (tar append/update/delete or bzip2/xz, encrypted
   ZIP). *(Recursive `diff -r` with directory traversal,
   only-in reports, normal/unified/brief/binary modes and clustered flags is
@@ -743,7 +744,9 @@ verified; see [`prettybox/README.md`](prettybox/README.md).
   Round 256. xargs `-p`/`--interactive` confirmation for explicit, echo,
   replacement and batched invocations with serial prompting is implemented and
   tested, Round 257. find `-ok ... ';'` interactive per-match confirmation
-  with substitution-preserving prompts is implemented and tested, Round 259.)*
+  with substitution-preserving prompts is implemented and tested, Round 259.
+  `-okdir ... ';'` combines that prompt with per-directory `./basename`
+  execution and cwd restoration, tested Round 260.)*
 - [x] Installer/profile alias symlinks/wrappers for a pretty-only PATH (suite
   root `install.ps1`/`install.sh` create `.cmd` wrappers or relative symlinks
   for all 69 modes, plus `env-pretty` private PATH profiles); natural-language/
