@@ -2757,6 +2757,31 @@ static int sp_do_hash(Cmd *node, char **v, int n)
 static char *sp_ro_funcs[256]; static int sp_ro_func_count = 0;
 static int sp_is_ro_func(const char *name) { for (int i = 0; i < sp_ro_func_count; i++) if (!strcmp(sp_ro_funcs[i], name)) return 1; return 0; }
 static void sp_mark_ro_func(const char *name) { if (!sp_is_ro_func(name) && sp_ro_func_count < 256) sp_ro_funcs[sp_ro_func_count++] = dupstr(name); }
+static int sp_pretty_supported(Cmd *c)
+{
+    if (!c) return 0;
+    if (c->redirs) return 0;
+    if (c->kind == C_SIMPLE) return c->nw > 0;
+    if (c->kind == C_LIST) return sp_pretty_supported(c->left) && sp_pretty_supported(c->right);
+    return 0;
+}
+static void sp_pretty_stmt(Cmd *c, int depth, int semi)
+{
+    if (c->kind == C_LIST) { sp_pretty_stmt(c->left, depth, 1); sp_pretty_stmt(c->right, depth, semi); return; }
+    for (int k = 0; k < depth; k++) printf("    ");
+    for (int j = 0; j < c->nw; j++) { if (j) putchar(' '); fputs(c->words[j].raw, stdout); }
+    if (c->kind == C_SIMPLE && c->neg) { /* printed leading ! as word normally */ }
+    if (semi) putchar(';');
+    putchar('\n');
+}
+static void sp_print_func_def(Func *f)
+{
+    Cmd *b = f->body;
+    while (b && !b->redirs && (b->kind == C_GROUP || b->kind == C_SUBSHELL)) b = b->left;
+    printf("%s () \n{ \n", f->name);
+    if (b && sp_pretty_supported(b)) sp_pretty_stmt(b, 1, 0);
+    printf("}\n");
+}
 static int sp_do_decl(Cmd *node, char **v, int n, int readonly_mode)
 {
     const char *kw = readonly_mode ? "readonly" : ((!strcmp(v[0], "typeset")) ? "typeset" : "declare");
@@ -2799,6 +2824,17 @@ static int sp_do_decl(Cmd *node, char **v, int n, int readonly_mode)
         }
     }
     if (uf && lf) { uf = 0; lf = 0; }
+    if (lfflag && !tf && !unmark_trace) {
+        if (i >= n) {
+            const char *fnames[256]; int fn = 0; for (Func *f = sh.funcs; f && fn < 256; f = f->next) fnames[fn++] = f->name;
+            qsort(fnames, (size_t)fn, sizeof(fnames[0]), sp_alias_cmp);
+            for (int k = 0; k < fn; k++) { Func *ff = sp_find_func(fnames[k]); if (ff) sp_print_func_def(ff); }
+            return 0;
+        }
+        int frc = 0;
+        for (; i < n; i++) { Func *ff = sp_find_func(v[i]); if (!ff) { sp_err(node->line, "%s: %s: not found", kw, v[i]); frc = 1; } else sp_print_func_def(ff); }
+        return frc;
+    }
     if (Fflag) {
         if (i >= n) {
             const char *fnames[256]; int fn = 0; for (Func *f = sh.funcs; f && fn < 256; f = f->next) fnames[fn++] = f->name;
@@ -3066,11 +3102,13 @@ static const SpHelp sp_helps[] = {
 static const SpHelp *sp_help_lookup(const char *name) { for (int i = 0; sp_helps[i].name; i++) if (!strcmp(sp_helps[i].name, name)) return &sp_helps[i]; return NULL; }
 static int sp_do_help(Cmd *node, char **v, int n)
 {
-    int dflag = 0, sflag = 0, i = 1;
-    while (i < n && v[i][0] == '-' && v[i][1]) { if (!strcmp(v[i], "--")) { i++; break; } for (const char *q = v[i] + 1; *q; q++) { if (*q == 'd') dflag = 1; else if (*q == 's') sflag = 1; else { sp_err(node->line, "help: -%c: invalid option", *q); return 2; } } i++; }
+    int dflag = 0, sflag = 0, mflag = 0, i = 1;
+    while (i < n && v[i][0] == '-' && v[i][1]) { if (!strcmp(v[i], "--")) { i++; break; } for (const char *q = v[i] + 1; *q; q++) { if (*q == 'd') dflag = 1; else if (*q == 's') sflag = 1; else if (*q == 'm') mflag = 1; else { sp_err(node->line, "help: -%c: invalid option", *q); return 2; } } i++; }
     if (i >= n) { printf("GNU bash, version 5.3.9(1)-release (x86_64-pc-linux-gnu)\nThese shell commands are defined internally.  Type `help' to see this list.\nType `help name' to find out more about the function `name'.\n\n"); for (int k = 0; sp_helps[k].name; k++) printf("%s: %s\n    %s\n", sp_helps[k].name, sp_helps[k].usage, sp_helps[k].desc); return 0; }
     int rc = 0;
-    for (; i < n; i++) { const SpHelp *h = sp_help_lookup(v[i]); if (!h) { sp_err(node->line, "help: no help topics match `%s'.  Try `help help' or `man -k %s' or `info %s'.", v[i], v[i], v[i]); rc = 1; continue; } if (sflag) printf("%s: %s\n", h->name, h->usage); else if (dflag) printf("%s - %s\n", h->name, h->desc); else printf("%s: %s\n    %s\n", h->name, h->usage, h->desc); }
+    for (; i < n; i++) { const SpHelp *h = sp_help_lookup(v[i]); if (!h) { sp_err(node->line, "help: no help topics match `%s'.  Try `help help' or `man -k %s' or `info %s'.", v[i], v[i], v[i]); rc = 1; continue; }
+        if (mflag) printf("NAME\n    %s - %s\n\nSYNOPSIS\n    %s\n\nDESCRIPTION\n    %s\n\nSEE ALSO\n    bash(1)\n\nIMPLEMENTATION\n    GNU bash, version 5.3.9(1)-release (x86_64-pc-linux-gnu)\n    Copyright (C) 2025 Free Software Foundation, Inc.\n    License GPLv3+: GNU GPL version 3 or later <http://gnu.org/licenses/gpl.html>\n\n", h->name, h->desc, h->usage, h->desc);
+        else if (sflag) printf("%s: %s\n", h->name, h->usage); else if (dflag) printf("%s - %s\n", h->name, h->desc); else printf("%s: %s\n    %s\n", h->name, h->usage, h->desc); }
     return rc;
 }
 static int sp_do_ulimit(Cmd *node, char **v, int n)
@@ -3711,18 +3749,18 @@ static int builtin(char **v, int n, Cmd *node)
         }
         if (!lookup) return 0;
         if (pflag) sp_default_path_depth++;
-        int lrc = 0;
+        int anyfound = 0, nchecked = 0;
         for (; i < n; i++) {
-            char b[1200];
-            if (sp_find_func(v[i])) { if (verbose) printf("%s is a function\n", v[i]); else printf("%s\n", v[i]); }
-            else if (is_builtin(v[i])) { if (verbose) printf("%s is a shell builtin\n", v[i]); else printf("%s\n", v[i]); }
-            else if (sp_hash_lookup(v[i], b, sizeof(b))) { if (verbose) printf("%s is hashed (%s)\n", v[i], b); else printf("%s\n", b); }
-            else if (which_file(v[i], b, sizeof(b))) { if (verbose) printf("%s is %s\n", v[i], b); else printf("%s\n", b); }
-            else if (is_applet(v[i]) && prettybox_path()) { if (verbose) printf("%s is a prettybox applet\n", v[i]); else printf("%s\n", v[i]); }
-            else { if (verbose) sp_err(node->line, "command: %s: not found", v[i]); lrc = 1; break; }
+            char b[1200]; nchecked++;
+            if (sp_find_func(v[i])) { anyfound = 1; if (verbose) { printf("%s is a function\n", v[i]); sp_print_func_def(sp_find_func(v[i])); } else printf("%s\n", v[i]); }
+            else if (is_builtin(v[i])) { anyfound = 1; if (verbose) printf("%s is a shell builtin\n", v[i]); else printf("%s\n", v[i]); }
+            else if (sp_hash_lookup(v[i], b, sizeof(b))) { anyfound = 1; if (verbose) printf("%s is hashed (%s)\n", v[i], b); else printf("%s\n", b); }
+            else if (which_file(v[i], b, sizeof(b))) { anyfound = 1; if (verbose) printf("%s is %s\n", v[i], b); else printf("%s\n", b); }
+            else if (is_applet(v[i]) && prettybox_path()) { anyfound = 1; if (verbose) printf("%s is a prettybox applet\n", v[i]); else printf("%s\n", v[i]); }
+            else { if (verbose) sp_err(node->line, "command: %s: not found", v[i]); }
         }
         if (pflag) sp_default_path_depth--;
-        return lrc;
+        return nchecked == 0 ? 0 : (anyfound ? 0 : 1);
     }
     if (!strcmp(c, "type")) {
         int tflag = 0, pflag = 0, aflag = 0, pforce = 0, fflag = 0, i = 1;
@@ -3749,7 +3787,7 @@ static int builtin(char **v, int n, Cmd *node)
             if (!pforce && !fflag && sp_find_func(v[i])) {
                 found = 1;
                 if (tflag) printf("function\n");
-                else if (!pflag) printf("%s is a function\n", v[i]);
+                else if (!pflag) { printf("%s is a function\n", v[i]); if (!aflag) sp_print_func_def(sp_find_func(v[i])); }
                 if (!aflag) continue;
             }
             if (!pforce && is_builtin(v[i])) {
