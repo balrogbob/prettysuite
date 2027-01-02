@@ -227,7 +227,6 @@ static int lex_all(const char *src, char *err, size_t ec)
             for (int k = 0; ops[k]; k++) {
                 size_t l = strlen(ops[k]);
                 if (!strncmp(src + i, ops[k], l)) {
-                    if (!strcmp(ops[k], "&")) { snprintf(err, ec, "line %d: background jobs (&) are not supported", sl); return -1; }
                     tok(TOP, ops[k], l, sl); i += (int)l; matched = 1; break;
                 }
             }
@@ -306,7 +305,7 @@ static int eofp(void) { return tv[tp].type == TEOF; }
 static int wd(const char *s) { return tv[tp].type == TW && !strcmp(tv[tp].s, s); }
 static int opp(const char *s) { return tv[tp].type == TOP && !strcmp(tv[tp].s, s); }
 static void skipnl(void) { while (tv[tp].type == TNL) tp++; }
-static void addw(Cmd *c, const char *s, int line) { c->words = realloc(c->words, sizeof(Word) * (size_t)(c->nw + 1)); c->words[c->nw].raw = pc_strdup(s); c->words[c->nw].line = line; c->nw++; }
+static void addw(Cmd *c, const char *s, int line) { c->words = realloc(c->words, sizeof(Word) * (size_t)(c->nw + 1)); c->words[c->nw].raw = pc_strdup(s); c->words[c->nw].line = line; c->words[c->nw].is_arr = 0; c->words[c->nw].arr = NULL; c->words[c->nw].narr = 0; c->nw++; }
 static void addr(Cmd *c, Redir *r) { if (!c->redirs) c->redirs = r; else { Redir *q = c->redirs; while (q->next) q = q->next; q->next = r; } }
 static int fdvarredirop(const char *s) {
     if (s[0] != '{') return 0;
@@ -425,8 +424,11 @@ static Cmd *parse_list(int stop)
         if (opp(")") || opp("}") || opp(";;") || opp(";&") || opp(";;&")) break;
         if (tv[tp].type == TW && isstop(stop, tv[tp].s)) break;
         int line = tv[tp].line; Cmd *p = parse_andor(); if (!p) return NULL;
+        int wasbg = 0;
+        if (opp("&")) { tp++; Cmd *bg = ncmd(C_BG, line); bg->left = p; p = bg; wasbg = 1; }
         if (head) { Cmd *l = ncmd(C_LIST, line); l->left = head; l->right = p; head = l; } else head = p;
         if (tv[tp].type == TNL || opp(";")) { while (tv[tp].type == TNL || opp(";")) tp++; skipnl(); continue; }
+        if (wasbg) { skipnl(); continue; }
         break;
     }
     return head;
@@ -548,7 +550,7 @@ static Cmd *parse_cmd(void)
         if (!opp("{")) { seterr("function: expected '{'", line); return NULL; }
         n->left = parse_cmd(); if (!n->left) return NULL; return n;
     }
-    if (tv[tp].type == TW && tp + 2 < tn && tv[tp + 1].type == TOP && !strcmp(tv[tp + 1].s, "(") && tv[tp + 2].type == TOP && !strcmp(tv[tp + 2].s, ")")) {
+    if (tv[tp].type == TW && tp + 2 < tn && tv[tp + 1].type == TOP && !strcmp(tv[tp + 1].s, "(") && tv[tp + 2].type == TOP && !strcmp(tv[tp + 2].s, ")") && !strchr(tv[tp].s, '=')) {
         {
             Cmd *n = ncmd(C_FUNC, line); n->name = pc_strdup(tv[tp].s); tp += 3; skipnl(); n->left = parse_cmd(); if (!n->left) return NULL; return n;
         }
@@ -558,66 +560,32 @@ static Cmd *parse_cmd(void)
         if (tv[tp].type == TW) {
             const char *s = tv[tp].s;
             if (saw && (opp("}") || opp(")") || opp(";;"))) break;
-            if (tp + 2 < tn && tv[tp + 1].type == TOP && !strcmp(tv[tp + 1].s, "(") && tv[tp + 2].type == TOP && !strcmp(tv[tp + 2].s, ")")) { seterr("function definition not allowed here", tv[tp].line); return NULL; }
-            {
-                int arr = 0; const char *eq = strchr(s, '=');
-                if (eq && eq > s && !saw) { for (const char *q = s; q < eq; q++) if (*q == '[' || *q == ']') arr = 1; }
-                for (const char *q = s; (q = strstr(q, "${")) != NULL; q += 2) {
-                    const char *e = strchr(q, '}'); if (!e) continue;
-                    const char *nm = q + 2; size_t elen = (size_t)(e - nm);
-                    if (memchr(q, '[', (size_t)(e - q))) {
-                        const char *nb = nm; if (nb < e && (*nb == '#' || *nb == '!')) nb++;
-                        while (nb < e && (isalnum((unsigned char)*nb) || *nb == '_')) nb++;
-                        int pattern_bracket = nb < e && strchr("^,/#%:-+=?", *nb) != NULL;
-                        int versinfo_ref = (strncmp(nm, "BASH_VERSINFO[", 14) == 0 && nb == nm + 13 && nb < e && *nb == '[');
-                        if (versinfo_ref) {
-                            const char *vi = nb + 1; int okref = vi < e && *vi >= '0' && *vi <= '9';
-                            while (vi < e && *vi >= '0' && *vi <= '9') vi++;
-                            if (!(vi + 1 == e && *vi == ']')) okref = 0;
-                            versinfo_ref = okref;
-                        }
-                        int pipestatus_ref = 0;
-                        { const char *psnm = nm; int plen = 0; if (*psnm == '#') { plen = 1; psnm++; }
-                          if (!strncmp(psnm, "PIPESTATUS[", 11)) { const char *pi = psnm + 11; if (plen) { if (pi + 2 == e && (pi[0] == '@' || pi[0] == '*') && pi[1] == ']') pipestatus_ref = 1; } else if (pi + 2 == e && (pi[0] == '@' || pi[0] == '*') && pi[1] == ']') pipestatus_ref = 1; else { const char *pd = pi; if (*pd == '-') pd++; int dig = 0; while (*pd >= '0' && *pd <= '9') { pd++; dig++; } if (dig > 0 && pd + 1 == e && *pd == ']') pipestatus_ref = 1; } }
-                          if (!strncmp(psnm, "BASH_REMATCH[", 13)) { const char *ri = psnm + 13; if (plen) { if (ri + 2 == e && (ri[0] == '@' || ri[0] == '*') && ri[1] == ']') pipestatus_ref = 1; } else if (ri + 2 == e && (ri[0] == '@' || ri[0] == '*') && ri[1] == ']') pipestatus_ref = 1; else { const char *rd = ri; if (*rd == '-') rd++; int dig = 0; while (*rd >= '0' && *rd <= '9') { rd++; dig++; } if (dig > 0 && rd + 1 == e && *rd == ']') pipestatus_ref = 1; } }
-                          if (!strncmp(psnm, "FUNCNAME[", 9)) { const char *fnp = psnm + 9; if (plen) { if (fnp + 2 == e && (fnp[0] == '@' || fnp[0] == '*') && fnp[1] == ']') pipestatus_ref = 1; } else if (fnp + 2 == e && (fnp[0] == '@' || fnp[0] == '*') && fnp[1] == ']') pipestatus_ref = 1; else { const char *fd = fnp; if (*fd == '-') fd++; int dig = 0; while (*fd >= '0' && *fd <= '9') { fd++; dig++; } if (dig > 0 && fd + 1 == e && *fd == ']') pipestatus_ref = 1; } }
-                          if (!strncmp(psnm, "BASH_ALIASES[", 13)) { const char *aip = psnm + 13; if (plen) { if (aip + 2 == e && (aip[0] == '@' || aip[0] == '*') && aip[1] == ']') pipestatus_ref = 1; } else { const char *ac = strchr(aip, ']'); if (ac && ac + 1 == e && ac > aip) pipestatus_ref = 1; } }
-                          if (!strncmp(psnm, "BASH_CMDS[", 10)) { const char *cmp = psnm + 10; if (plen) { if (cmp + 2 == e && (cmp[0] == '@' || cmp[0] == '*') && cmp[1] == ']') pipestatus_ref = 1; } else { const char *cmc = strchr(cmp, ']'); if (cmc && cmc + 1 == e && cmc > cmp) pipestatus_ref = 1; } }
-                          if (!strncmp(psnm, "DIRSTACK[", 9)) { const char *dsp = psnm + 9; if (plen) { if (dsp + 2 == e && (dsp[0] == '@' || dsp[0] == '*') && dsp[1] == ']') pipestatus_ref = 1; } else if (dsp + 2 == e && (dsp[0] == '@' || dsp[0] == '*') && dsp[1] == ']') pipestatus_ref = 1; else { const char *dd = dsp; if (*dd == '-') dd++; int dig = 0; while (*dd >= '0' && *dd <= '9') { dd++; dig++; } if (dig > 0 && dd + 1 == e && *dd == ']') pipestatus_ref = 1; } }
-                          if (!strncmp(psnm, "BASH_LINENO[", 12)) { const char *lnp = psnm + 12; if (plen) { if (lnp + 2 == e && (lnp[0] == '@' || lnp[0] == '*') && lnp[1] == ']') pipestatus_ref = 1; } else if (lnp + 2 == e && (lnp[0] == '@' || lnp[0] == '*') && lnp[1] == ']') pipestatus_ref = 1; else { const char *ld = lnp; if (*ld == '-') ld++; int dig = 0; while (*ld >= '0' && *ld <= '9') { ld++; dig++; } if (dig > 0 && ld + 1 == e && *ld == ']') pipestatus_ref = 1; } }
-                          if (!strncmp(psnm, "BASH_SOURCE[", 12)) { const char *bsp = psnm + 12; if (plen) { if (bsp + 2 == e && (bsp[0] == '@' || bsp[0] == '*') && bsp[1] == ']') pipestatus_ref = 1; } else if (bsp + 2 == e && (bsp[0] == '@' || bsp[0] == '*') && bsp[1] == ']') pipestatus_ref = 1; else { const char *bd = bsp; if (*bd == '-') bd++; int dig = 0; while (*bd >= '0' && *bd <= '9') { bd++; dig++; } if (dig > 0 && bd + 1 == e && *bd == ']') pipestatus_ref = 1; } } }
-                        if (!pattern_bracket && !versinfo_ref && !pipestatus_ref) arr = 1;
-                    }
-                    int special = (elen == 1 && (nm[0] == '@' || nm[0] == '*')) || (elen == 2 && nm[0] == '#' && (nm[1] == '@' || nm[1] == '*'));
-                    if (!special) {
-                        int pos_slice = (nm + 1 < e && (nm[0] == '@' || nm[0] == '*') && nm[1] == ':');
-                        if (!pos_slice) {
-                            int indirect_ok = 0;
-                            if (nm < e && *nm == '!') {
-                                const char *nb = nm + 1;
-                                if (nb < e && (isalpha((unsigned char)*nb) || *nb == '_')) {
-                                    nb++; while (nb < e && (isalnum((unsigned char)*nb) || *nb == '_')) nb++;
-                                    if (nb == e || (nb + 1 == e && (*nb == '*' || *nb == '@'))) indirect_ok = 1;
-                                }
-                                if (!indirect_ok) { seterr("indirect parameter expansion is not supported", tv[tp].line); return NULL; }
-                            }
-                            if (!indirect_ok) {
-                                if (nm < e && (*nm == '@' || *nm == '*')) { seterr("positional/array parameter expansion is not supported", tv[tp].line); return NULL; }
-                                if (nm < e && (*nm == '#' || *nm == '!')) nm++;
-                                while (nm < e && (isalnum((unsigned char)*nm) || *nm == '_')) nm++;
-                                if (nm < e && (*nm == '@' || *nm == '*')) {
-                                    if (nm[0] == '@' && nm + 2 == e && strchr("QUuLEAaKPk", nm[1]) != NULL) { }
-                                    else { seterr("positional/array parameter expansion is not supported", tv[tp].line); return NULL; }
-                                }
-                            }
-                        }
-                    }
+            if (tp + 2 < tn && tv[tp + 1].type == TOP && !strcmp(tv[tp + 1].s, "(") && tv[tp + 2].type == TOP && !strcmp(tv[tp + 2].s, ")") && !strchr(s, '=')) { seterr("function definition not allowed here", tv[tp].line); return NULL; }
+            int allow_arrlit = !saw || (c->nw > 0 && (!strcmp(c->words[0].raw, "declare") || !strcmp(c->words[0].raw, "typeset") || !strcmp(c->words[0].raw, "local") || !strcmp(c->words[0].raw, "readonly")));
+            if (allow_arrlit && tp + 1 < tn && tv[tp + 1].type == TOP && !strcmp(tv[tp + 1].s, "(")) {
+                const char *aeq = strchr(s, '='); int islit = 0;
+                if (aeq && aeq > s && (aeq[1] == '\0' || (aeq[1] == '(' && aeq[2] == '\0'))) {
+                    const char *ane = (aeq > s + 1 && aeq[-1] == '+') ? aeq - 1 : aeq;
+                    if (ane > s && (isalpha((unsigned char)s[0]) || s[0] == '_')) { islit = 1; for (const char *aq = s + 1; aq < ane; aq++) if (!isalnum((unsigned char)*aq) && *aq != '_') { islit = 0; break; } }
                 }
-                for (const char *q = s; (q = strstr(q, "$((")) != NULL; q += 3) { const char *e = strstr(q, "))"); if (e && memchr(q, '[', (size_t)(e - q))) arr = 1; }
-                if (arr) { seterr("arrays are not supported", tv[tp].line); return NULL; }
+                if (islit) {
+                    tp += 2; int ad = 1; Word *aelems = NULL; int ane = 0; PcBuf adisp; memset(&adisp, 0, sizeof(adisp)); pc_buf_init(&adisp); pc_buf_append(&adisp, s, strlen(s)); pc_buf_appendc(&adisp, '('); int afirst = 1;
+                    while (tp < tn && ad > 0) {
+                        if (tv[tp].type == TOP && !strcmp(tv[tp].s, ")")) { ad--; if (ad == 0) { tp++; break; } }
+                        else if (tv[tp].type == TOP && !strcmp(tv[tp].s, "(")) ad++;
+                        if (tv[tp].type != TNL && ad > 0) {
+                            if (!afirst) pc_buf_appendc(&adisp, ' '); pc_buf_append(&adisp, tv[tp].s, strlen(tv[tp].s)); afirst = 0;
+                            if (ad == 1 && tv[tp].type == TW) { aelems = realloc(aelems, sizeof(Word) * (size_t)(ane + 1)); aelems[ane].raw = pc_strdup(tv[tp].s); aelems[ane].line = tv[tp].line; aelems[ane].is_arr = 0; aelems[ane].arr = NULL; aelems[ane].narr = 0; ane++; }
+                        }
+                        tp++;
+                    }
+                    if (ad != 0) { seterr("unterminated array assignment", line); pc_buf_free(&adisp); return NULL; }
+                    pc_buf_appendc(&adisp, ')'); addw(c, adisp.s ? adisp.s : s, line);
+                    c->words[c->nw - 1].is_arr = 1; c->words[c->nw - 1].arr = aelems; c->words[c->nw - 1].narr = ane;
+                    pc_buf_free(&adisp); saw = 1; continue;
+                }
             }
             addw(c, s, tv[tp].line); saw = 1; tp++;
-            if (opp("(")) { seterr("arrays are not supported", tv[tp].line); return NULL; }
             continue;
         }
         if (redirop()) { Redir *r = parseredir(); if (!r) return NULL; addr(c, r); continue; }

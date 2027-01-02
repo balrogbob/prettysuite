@@ -5,12 +5,12 @@
 #include <stdio.h>
 #include "pc.h"
 
-typedef struct Word { char *raw; int line; } Word;
+typedef struct Word { char *raw; int line; int is_arr; struct Word *arr; int narr; } Word;
 typedef struct Redir {
     int kind; /* 1 <, 2 >, 3 >>, 4 2>, 5 2>>, 6 2>&1, 7 >&2, 8 &>, 9 <<<, 10 <<, 11 <<- */
     int fd; Word *target; char *here; int here_expand; int line; struct Redir *next; char *ready; char *here_ready; char *fdvar;
 } Redir;
-typedef enum { C_SIMPLE, C_LIST, C_AND, C_OR, C_PIPE, C_IF, C_FOR, C_FOR_ARITH, C_WHILE, C_CASE, C_SUBSHELL, C_GROUP, C_FUNC, C_TEST2, C_ARITH_CMD, C_TIME } CmdKind;
+typedef enum { C_SIMPLE, C_LIST, C_AND, C_OR, C_PIPE, C_IF, C_FOR, C_FOR_ARITH, C_WHILE, C_CASE, C_SUBSHELL, C_GROUP, C_FUNC, C_TEST2, C_ARITH_CMD, C_TIME, C_BG } CmdKind;
 typedef struct CaseItem { char **pats; int np; int fallthrough; struct Cmd *body; struct CaseItem *next; } CaseItem;
 typedef struct Cmd {
     CmdKind kind; int line; int neg;
@@ -23,9 +23,10 @@ typedef struct Cmd {
     CaseItem *cases;
 } Cmd;
 
-typedef struct Var { char *name, *val; int exported; struct Var *next; } Var;
+typedef struct ArrEnt { long long idx; char *val; struct ArrEnt *next; } ArrEnt;
+typedef struct Var { char *name, *val; int exported; int is_array; ArrEnt *arr; struct Var *next; } Var;
 typedef struct Func { char *name; Cmd *body; struct Func *next; int trace; int exported; } Func;
-typedef struct Local { char *name, *val; int had; int had_int, had_ro, had_exp, had_u, had_l, had_ref; int canceled; unsigned long scope; struct Local *next; } Local;
+typedef struct Local { char *name, *val; int had; int had_int, had_ro, had_exp, had_u, had_l, had_ref; int canceled; int had_arr; ArrEnt *arr; unsigned long scope; struct Local *next; } Local;
 typedef struct Shell {
     Var *vars; Func *funcs;
     char *arg0; char **args; int nargs;
