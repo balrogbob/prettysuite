@@ -69,6 +69,8 @@ static int sp_exec_clear_env_flag = 0;
 static char *sp_trap_debug = NULL;
 static int sp_in_debug_trap = 0;
 static unsigned char sp_ret_frame_armed[128];
+static unsigned char sp_frame_traced[128];
+static void sp_run_debug_entry(const char *name);
 static int sp_return_prev_status = 0;
 #ifndef __ANDOC_WINDOWS__
 static int sp_child_proc = 0;
@@ -2498,7 +2500,7 @@ static int sp_do_decl(Cmd *node, char **v, int n, int readonly_mode)
     const char *kw = readonly_mode ? "readonly" : ((!strcmp(v[0], "typeset")) ? "typeset" : "declare");
     const char *outkw = readonly_mode ? "declare" : kw;
     int pf = 0, xf = 0, rf = readonly_mode, iflag = 0, i = 1;
-    int unmark_int = 0, unexp = 0, uf = 0, lf = 0, unmark_upper = 0, unmark_lower = 0, nf = 0, unmark_ref = 0, Fflag = 0;
+    int unmark_int = 0, unexp = 0, uf = 0, lf = 0, unmark_upper = 0, unmark_lower = 0, nf = 0, unmark_ref = 0, Fflag = 0, tf = 0, unmark_trace = 0, lfflag = 0;
     if (!readonly_mode) {
         while (i < n && (v[i][0] == '-' || v[i][0] == '+') && v[i][1]) {
             if (!strcmp(v[i], "--")) { i++; break; }
@@ -2511,6 +2513,8 @@ static int sp_do_decl(Cmd *node, char **v, int n, int readonly_mode)
                 else if (*q == 'l') { if (sign == '-') { lf = 1; unmark_lower = 0; } else { unmark_lower = 1; lf = 0; } }
                 else if (*q == 'n') { if (sign == '-') { nf = 1; unmark_ref = 0; } else { unmark_ref = 1; nf = 0; } }
                 else if (*q == 'g') { }
+                else if (*q == 'f' && sign == '-') { lfflag = 1; }
+                else if (*q == 't') { if (sign == '-') { tf = 1; unmark_trace = 0; } else { unmark_trace = 1; tf = 0; } }
                 else if (*q == 'F' && sign == '-') { Fflag = 1; }
                 else { sp_err(node->line, "%s: %c%c: invalid option", kw, sign, *q); return 2; }
             }
@@ -2541,6 +2545,16 @@ static int sp_do_decl(Cmd *node, char **v, int n, int readonly_mode)
             return 0;
         }
         int frc = 0; for (; i < n; i++) { if (sp_find_func(v[i])) printf("%s\n", v[i]); else frc = 1; } return frc;
+    }
+    if (tf || unmark_trace) {
+        if (i >= n) return 0;
+        int frc = 0;
+        for (; i < n; i++) {
+            Func *fn = sp_find_func(v[i]);
+            if (!fn) { sp_err(node->line, "%s: %s: not a function", kw, v[i]); frc = 1; }
+            else fn->trace = tf ? 1 : 0;
+        }
+        return frc;
     }
     if (i >= n) {
         if (pf || readonly_mode) { sp_list_decl(outkw, readonly_mode, (pf && xf) ? 1 : 0); return 0; }
@@ -4008,7 +4022,9 @@ static int eval_simple(Cmd *c)
         char **oldargs = sh.args; int oldn = sh.nargs; char *old0 = sh.arg0;
         char *oldfn = var_get("FUNCNAME"); char *oldfnv = oldfn ? dupstr(oldfn) : NULL; var_set("FUNCNAME", fn->name, 0);
         sh.args = words + 1; sh.nargs = nw_exp - 1; sh.arg0 = argv0; sh.func_depth++;
-        if (sh.func_depth < 128) sp_ret_frame_armed[sh.func_depth] = (unsigned char)((sh.opt_extra & (1u << 5)) != 0);
+        int frame_trace = (((sh.opt_extra & (1u << 5)) != 0) || fn->trace) ? 1 : 0;
+        if (sh.func_depth < 128) { sp_ret_frame_armed[sh.func_depth] = (unsigned char)frame_trace; sp_frame_traced[sh.func_depth] = (unsigned char)frame_trace; }
+        if (frame_trace) { int chain_tr = 1; for (int td = 1; td <= sh.func_depth && td < 128; td++) if (!sp_frame_traced[td]) { chain_tr = 0; break; } if (chain_tr) sp_run_debug_entry(argv0); }
         char *fp_old[32]; int fp_had[32], fp_exp[32];
         for (int fk = 0; fk < np && fk < 32; fk++) { char *ov = var_get(prefix_names[fk]); fp_had[fk] = ov != NULL; fp_old[fk] = ov ? dupstr(ov) : NULL; Var *fv = vfind(prefix_names[fk]); fp_exp[fk] = fv ? fv->exported : 0; var_set(prefix_names[fk], prefix_vals[fk], 1); }
         int call_pushed = 0;
@@ -4031,7 +4047,7 @@ static int eval_simple(Cmd *c)
         int rc = fredfail ? 1 : eval_cmd(fn->body);
         if (c->redirs && !fredfail) { fflush(stdout); for (int k = 0; k < 3; k++) if (fsave[k] >= 0) { dup2(fsave[k], k); close(fsave[k]); } }
         int ret_arm_here = (sh.func_depth > 0 && sh.func_depth < 128) ? sp_ret_frame_armed[sh.func_depth] : 0;
-        if (sh.func_depth > 0 && sh.func_depth < 128) sp_ret_frame_armed[sh.func_depth] = 0;
+        if (sh.func_depth > 0 && sh.func_depth < 128) { sp_ret_frame_armed[sh.func_depth] = 0; sp_frame_traced[sh.func_depth] = 0; }
         int had_explicit_ret = sh.ret_flag;
         sh.func_depth--; if (!fredfail && had_explicit_ret) { rc = sh.ret_code; sh.ret_flag = 0; }
         if (!fredfail && ret_arm_here && sh.trap_ret && sh.trap_ret[0] && !sp_in_ret_trap) {
@@ -4691,7 +4707,7 @@ static int eval_inner(Cmd *c)
         }
         free(w); return rc;
     }
-    case C_FUNC: { if (sp_is_ro_func(c->name)) { sp_err(c->line, "%s: readonly function", c->name); return 1; } Func *f = calloc(1, sizeof(Func)); f->name = dupstr(c->name); f->body = c->left; f->next = sh.funcs; sh.funcs = f; return 0; }
+    case C_FUNC: { if (sp_is_ro_func(c->name)) { sp_err(c->line, "%s: readonly function", c->name); return 1; } Func *oldf = sp_find_func(c->name); Func *f = calloc(1, sizeof(Func)); f->name = dupstr(c->name); f->body = c->left; f->next = sh.funcs; f->trace = oldf ? oldf->trace : 0; sh.funcs = f; return 0; }
     case C_TEST2: {
         int n = c->nw; char **v = (char **)calloc((size_t)(n > 0 ? n : 1), sizeof(char *));
         int want_pat = 0;
@@ -4711,9 +4727,25 @@ static int eval_inner(Cmd *c)
     }
     return 0;
 }
+static void sp_run_debug_entry(const char *name)
+{
+    if (!sp_trap_debug || !sp_trap_debug[0] || sp_in_debug_trap) return;
+    sp_in_debug_trap = 1;
+    var_set("BASH_COMMAND", name ? name : "", 0);
+    char *act = dupstr(sp_trap_debug); int sv = sh.status; char e[256]; Cmd *tr = NULL;
+    if (parse_script(act, &tr, e, sizeof(e)) == 0) eval_cmd(tr);
+    sh.status = sv;
+    free(act); sp_in_debug_trap = 0;
+}
 static void sp_run_debug_trap(Cmd *c)
 {
-    if (!sp_trap_debug || !sp_trap_debug[0] || sp_in_debug_trap || sh.func_depth != 0) return;
+    if (!sp_trap_debug || !sp_trap_debug[0] || sp_in_debug_trap) return;
+    int allow_debug = (sh.func_depth == 0);
+    if (!allow_debug && sh.func_depth > 0 && sh.func_depth < 128) {
+        allow_debug = 1;
+        for (int td = 1; td <= sh.func_depth; td++) if (!sp_frame_traced[td]) { allow_debug = 0; break; }
+    }
+    if (!allow_debug) return;
     if (!c || c->kind != C_SIMPLE) return;
     PcBuf cb; memset(&cb, 0, sizeof(cb)); pc_buf_init(&cb);
     for (int i = 0; i < c->nw; i++) { if (i) pc_buf_appendc(&cb, ' '); pc_buf_append(&cb, c->words[i].raw, strlen(c->words[i].raw)); }
