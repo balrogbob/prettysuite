@@ -1781,6 +1781,72 @@ Each item lists the GNU/Unix counterparts it replaces.
   inode mapping, BSD/macOS proc tables, packet capture. Not implemented as
   part of v1.
 
+## Planned interactive shell and terminal: `ascpretty` (not yet implemented)
+
+`ascpretty` is a new optional Pretty Suite application: a from-scratch,
+Bash-compatible interactive shell/terminal front end that ships alongside the
+windowless `shellpretty` engine and `prettybox` applets. It is the missing glue
+for launching a shellpretty session in GUI mode and getting a usable Unix-like
+terminal on Linux, macOS and Windows (AndoC BP/BX targets only). The existing
+agent-friendly script modes and direct `shellpretty`/`shellpretty.exe` launch
+paths stay untouched: `ascpretty` must never become a prerequisite for them,
+replace them, or change their windowless behaviour.
+
+- [ ] **New `ascpretty/` application.** A shared-`prettyui` (`pui`) GUI
+  terminal executable built for native Windows (BP/BX) and Linux/macOS
+  toolchains, with the standard suite layout, build scripts, installer entry,
+  docs and tests. `ascpretty` is the interactive GUI host; `shellpretty`
+  remains the reusable, headless shell engine.
+- [ ] **Shellpretty as the interactive engine.** Drive the existing
+  `shellpretty` parser, expansion, builtins, redirections, pipelines,
+  functions, traps and exit-status handling from an interactive session
+  without forking the language into a second implementation. Keep `prettybox`
+  applet fallback, PATH lookup and external-command execution consistent with
+  both existing direct launch paths.
+- [ ] **Interactive shell loop.** Prompting (`PS1`/simple default), reading
+  commands from the terminal, multiline continuation for unclosed quotes,
+  groups and compound commands, persistent history in the prettysuite config
+  location, history navigation/search, completion for builtins, commands,
+  paths and prettybox modes, and predictable `exit`/EOF/trap behaviour.
+- [ ] **Real terminal session glue.** Attach `shellpretty`/child commands to a
+  console or pseudo-terminal per platform (Windows ConPTY/BP or equivalent;
+  POSIX PTY on Linux/macOS), consume terminal output as a byte stream instead
+  of captured one-shot files, propagate terminal dimensions, UTF-8 input,
+  environment and exit status, and keep shell state inside the live session.
+  This is the bridge from the existing script-oriented engine to a usable
+  terminal and must report unsupported host facilities explicitly rather than
+  pretending success.
+- [ ] **ANSI/VT terminal emulation.** A from-scratch screen model and parser
+  covering printable Unicode/wide cells, cursor motion, erase/scroll regions,
+  SGR colors and shared light/dark palettes, alternate screen, carriage
+  return/backspace/tabs, line wrapping and resize/reflow, plus bounded main
+  scrollback. It renders in `pui` rather than delegating to a host terminal,
+  browser or PowerShell/cmd.exe.
+- [ ] **Interactive terminal UX.** Keyboard input including control keys and
+  shortcuts, bracketed-paste-safe clipboard copy/paste, mouse selection,
+  scrollback navigation, find in scrollback, title/working-directory
+  reporting, theme toggle and clean suspend/close/exit. Only the existing
+  synthetic-input hooks and local configuration are used; no telemetry,
+  network service or D-Bus dependency.
+- [ ] **Shell semantics parity for interactive use.** Cover Bash-compatible
+  quoting, variables, command substitution, pipelines/status variables,
+  functions, aliases where supported, job control basics (foreground process
+  groups, Ctrl+C interrupt, Ctrl+D EOF), and integration tests running the
+  same fixtures through `shellpretty` scripts, direct launches and interactive
+  `ascpretty` sessions. Explicitly document the supported Bash subset and any
+  intentional gaps.
+- [ ] **Optional-shell installation.** `ascpretty` can be selected as an
+  optional default/login shell on each supported platform without modifying
+  an existing user's login shell automatically. Installer aliases, profile
+  snippets and docs are opt-in; removing or declining `ascpretty` leaves every
+  current `shellpretty` script/direct invocation unchanged.
+- [ ] **Verification.** Engine/session unit tests, raw-terminal-stream parser
+  fixtures, UTF-8/wide-glyph and resize tests, synthetic GUI typing/run/
+  scroll/copy/resize scenarios, Windows BP/BX native build and Linux/macOS
+  builds where available, ASan/UBSan runs, large-output performance checks
+  and a parity suite against the existing headless launch paths. Until these
+  land, `ascpretty` is planned work only and is not advertised as shipped.
+
 ## `prettybox`: BusyBox-style CLI binary (v1 shipped)
 
 A single multi-call executable, compiled with AndoC, providing CLI-only GNU
@@ -2002,6 +2068,11 @@ APIs should be part of `prettyui` so all apps get them consistently.
    full pretty-only install profile.
 7. **All planned fill-in apps shipped** (`bcpretty/unitspretty`,
    `datepretty/calpretty`, `netpretty`); reassess scope based on real usage.
+8. **`ascpretty` optional interactive shell/terminal** (new, planned): build
+   the GUI session/terminal glue around the existing `shellpretty` engine and
+   `prettybox` applets for Linux, macOS and Windows BP/BX only. Keep the
+   existing agent-friendly scripts and direct executable launch paths
+   untouched; see the dedicated `ascpretty` roadmap section above.
 
 ## Not in scope (for now)
 
