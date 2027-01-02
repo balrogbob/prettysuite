@@ -1969,7 +1969,7 @@ static int do_cd(char **v, int n)
         if (!strcmp(v[i], "-")) break;
         int okopt = 1;
         for (const char *oq = v[i] + 1; *oq; oq++) {
-            if (*oq == 'P') lforce = 0; else if (*oq == 'L') lforce = 1; else if (*oq == 'e' || *oq == '@') { } else { okopt = 0; break; }
+            if (*oq == 'P') lforce = 0; else if (*oq == 'L') lforce = 1; else if (*oq == 'e') { } else { okopt = 0; break; }
         }
         if (!okopt) { sp_err(0, "cd: invalid option: %s", v[i]); return 2; }
         i++;
@@ -1980,12 +1980,12 @@ static int do_cd(char **v, int n)
         d = var_get("HOME");
         if (!d || !*d) { sp_err(0, "cd: HOME not set"); return 1; }
     } else if (!strcmp(v[i], "-")) {
-        if (i + 1 < n) { sp_err(0, "cd: too many arguments"); return 1; }
+        if (i + 1 < n) { sp_err(0, "cd: too many arguments"); return 2; }
         d = var_get("OLDPWD");
         if (!d || !*d) { sp_err(0, "cd: OLDPWD not set"); return 1; }
         print_new = 1;
     } else {
-        if (i + 1 < n) { sp_err(0, "cd: too many arguments"); return 1; }
+        if (i + 1 < n) { sp_err(0, "cd: too many arguments"); return 2; }
         d = v[i];
     }
     const char *orig_d_saved = d; char *cd_eff = NULL;
@@ -2925,7 +2925,12 @@ static int sp_do_dir_builtin(Cmd *node, char **v, int n, const char *c)
             if (!strcmp(v[i], "-p")) { mode = 1; continue; }
             if (!strcmp(v[i], "-v")) { mode = 2; continue; }
             if (!strcmp(v[i], "-l")) { longf = 1; continue; }
-            if (v[i][0] == '+' || v[i][0] == '-') { int k = atoi(v[i] + 1); sp_dirs_init(); if (v[i][0] == '+') { if (k >= 0 && k < sp_dirs_count) { sp_dirs_emit_raw(sp_dirs_stack[k], longf); putchar('\n'); return 0; } } else { int idx = sp_dirs_count - 1 - k; if (k >= 0 && idx >= 0) { sp_dirs_emit_raw(sp_dirs_stack[idx], longf); putchar('\n'); return 0; } } sp_err(node->line, "dirs: %s: directory stack index out of range", v[i]); return 1; }
+            if ((v[i][0] == '+' || v[i][0] == '-') && v[i][1] && isdigit((unsigned char)v[i][1])) {
+                int badnum = 0; for (const char *dq = v[i] + 1; *dq; dq++) if (!isdigit((unsigned char)*dq)) { badnum = 1; break; }
+                if (badnum) { sp_err(node->line, "dirs: %s: invalid number", v[i]); return 2; }
+                int k = atoi(v[i] + 1); sp_dirs_init(); if (v[i][0] == '+') { if (k >= 0 && k < sp_dirs_count) { sp_dirs_emit_raw(sp_dirs_stack[k], longf); putchar('\n'); return 0; } } else { int idx = sp_dirs_count - 1 - k; if (k >= 0 && idx >= 0) { sp_dirs_emit_raw(sp_dirs_stack[idx], longf); putchar('\n'); return 0; } } sp_err(node->line, "dirs: %s: directory stack index out of range", v[i]); return 1;
+            }
+            if (v[i][0] == '+' || v[i][0] == '-') { sp_err(node->line, "dirs: %s: invalid number", v[i]); return 2; }
             sp_err(node->line, "dirs: %s: invalid option", v[i]); return 2;
         }
         if (clear) { while (sp_dirs_count > 0) sp_dirs_remove_top(); sp_dirs_init(); return 0; }
@@ -2936,6 +2941,7 @@ static int sp_do_dir_builtin(Cmd *node, char **v, int n, const char *c)
         const char *a = v[ai];
         if (!endopt && !strcmp(a, "--")) { endopt = 1; continue; }
         if (!endopt && !strcmp(a, "-n")) { no_cd = 1; continue; }
+        if (!endopt && a[0] == '-' && a[1] && !isdigit((unsigned char)a[1])) { sp_err(node->line, "%s: %s: invalid option", c, a); return 2; }
         if (!(a[0] == '+' || (a[0] == '-' && a[1]))) allrot = 0;
         ops[0] = a; op_endopt = endopt; nops++;
     }
