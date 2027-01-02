@@ -717,9 +717,9 @@ verified; see [`prettybox/README.md`](prettybox/README.md).
   subscripts, ARGV/ENVIRON), grep
   binary-file options, extended `sed` commands/backrefs/options,
   remaining find/xargs options
-  (`find -execdir`/`-ok`/`-user`/`-group`/`-perm`/`-empty`/`-depth`,
-  `xargs -p`; find `-printf`/`-newer`/`-exec ... +`, and
-  `xargs -a/-E/-s/-x` already ship),
+  (`find -ok`/`-user`/`-group`/`-perm`/`-empty`/`-depth`, `xargs -p`;
+  find `-printf`/`-newer`/`-exec ... +`/single-action `-execdir ... ;`,
+  and `xargs -a/-E/-s/-x` already ship; `-execdir ... +` remains backlog),
   and extended archive options (tar append/update/delete or bzip2/xz, encrypted
   ZIP). *(Recursive `diff -r` with directory traversal,
   only-in reports, normal/unified/brief/binary modes and clustered flags is
@@ -734,7 +734,9 @@ verified; see [`prettybox/README.md`](prettybox/README.md).
   `-A/-B/-C`, long forms and legacy `-NUM` with grouping/prefixes/max-count
   is implemented and tested, Round 253; binary-file options remain backlog.
   find `-exec ... {} +` batching with traversal-order argument vectors is
-  implemented and tested, Round 255.)*
+  implemented and tested, Round 255. Per-directory `-execdir ... ';'` with
+  cwd restoration and `./basename` substitution is implemented and tested,
+  Round 256.)*
 - [x] Installer/profile alias symlinks/wrappers for a pretty-only PATH (suite
   root `install.ps1`/`install.sh` create `.cmd` wrappers or relative symlinks
   for all 69 modes, plus `env-pretty` private PATH profiles); natural-language/
