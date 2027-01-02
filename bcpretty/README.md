@@ -236,4 +236,9 @@ Calculator expressions now support exact integer bit operations and explicit bas
 
 `--precision N` (or `--precision=N`) with `--eval` or `--rpn` selects significant digits for base-10 output, 1..17 (default 12, matching prior behavior). `%g`-style formatting keeps compact fixed/scientific choice, trims insignificant trailing zeros and preserves nan/inf handling. `--precision` is rejected with exit 2 for non-decimal `--base`, `--convert`, GUI invocations or values outside 1..17/non-numeric. Integer/radix output stays exact under `--base`. Existing default and all other options are unchanged.
 
-Verification: expanded `tests/test_bcpretty_engine.py` now passes **73 checks on native Windows and Linux ELF** (14 new: custom/default decimals, trimming, high precision, RPN, bounds and context conflicts). Native Windows and Linux bcpretty rebuilt; all 23 Linux apps compile.
+Verification: expanded `tests/test_bcpretty_engine.py` now passes **78 checks on native Windows and Linux ELF** (now also covering GUI precision via offscreen renders; see Round 267). Native Windows and Linux bcpretty rebuilt; all 23 Linux apps compile.
+
+
+### GUI Calculator precision (Round 267)
+
+`--precision N` now also applies to GUI Calculator output for `--expr`, primary results, assignments/ans and history cards; Units output remains unaffected. GUI startup accepts precision 1..17 (default 12), still rejects it with `--convert`, and invalid bounds exit 2 before a window/render is created. Verification: expanded `tests/test_bcpretty_engine.py` to **78 checks on native Windows and Linux ELF**: default/custom CLI and RPN decimals, trimming/high precision/bounds/conflicts plus 900×600 offscreen GUI renders at precision 4 and 12 that are valid PNGs and visibly differ. Both builds rebuilt; all 23 Linux apps compile.

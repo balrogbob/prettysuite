@@ -95,7 +95,7 @@ void bc_update_status_right(BcApp *s, PuiApp *ui)
         pui_set_status_right(ui, "%d conversion%s", s->nuhist, s->nuhist == 1 ? "" : "s");
     } else {
         char num[80];
-        calc_format_number(s->ans, num, sizeof(num));
+    calc_format_number_precision(s->ans, s->precision, num, sizeof(num));
         pui_set_status_right(ui, "ans = %s \xC2\xB7 %d var%s", num, s->nvars, s->nvars == 1 ? "" : "s");
     }
 }
@@ -267,7 +267,7 @@ static void eval_current(BcApp *s, PuiApp *ui)
         }
         bc_layout(s, ui);
         char num[80];
-        calc_format_number(r.value, num, sizeof(num));
+    calc_format_number_precision(r.value, s->precision, num, sizeof(num));
         if (r.assigned)
             bc_status(ui, 2.8, "Result: %s = %s", r.assign_name, num);
         else
@@ -432,7 +432,7 @@ static void do_copy(BcApp *s, PuiApp *ui)
             return;
         }
         char num[80];
-        calc_format_number(s->chist[s->csel].value, num, sizeof(num));
+    calc_format_number_precision(s->chist[s->csel].value, s->precision, num, sizeof(num));
         clip_copy(ui, num, "result");
     } else {
         if (s->has_err) { bc_status(ui, 2.2, "Fix the conversion before copying"); return; }
@@ -693,7 +693,8 @@ static void print_help(void)
 "  --rpn EXPR                Headless reverse-polish Calculator (tokens separated by spaces)\n"
 "  --base N                  With --eval/--rpn: print exact-range integers in base 2..36\n"
 "                            (2/8/16 use 0b/0o/0x prefixes; default 10)\n"
-"  --precision N             Significant digits for decimal --eval/--rpn output (1..17, default 12)\n"
+"  --precision N             Significant digits for decimal --eval/--rpn and\n"
+"                            GUI Calculator output (1..17, default 12)\n"
 "  --convert EXPR            Headless Units conversion/arithmetic\n"
 "  --view calc|units         Initial GUI view (default calc)\n"
 "  --expr EXPR               Initial GUI expression for the active view (evaluated)\n"
@@ -903,8 +904,8 @@ int main(int argc, char **argv)
         fprintf(stderr, "bcpretty: --base applies only to --eval/--rpn\n");
         return 2;
     }
-    if (precision_set && (!headless || convert_expr)) {
-        fprintf(stderr, "bcpretty: --precision applies only to --eval/--rpn\n");
+    if (precision_set && convert_expr) {
+        fprintf(stderr, "bcpretty: --precision applies only to Calculator (--eval/--rpn/GUI)\n");
         return 2;
     }
     if (precision_set && out_base != 10) {
@@ -952,6 +953,7 @@ int main(int argc, char **argv)
     s->view = view;
     s->dark = dark;
     s->ans = 0.0;
+    s->precision = precision;
     s->csel = -1;
     s->usel = -1;
     s->input_focus = 1;

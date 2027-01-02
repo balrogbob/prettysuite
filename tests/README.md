@@ -58,7 +58,7 @@ release preflight. `PRETTY_TEST_PYTHON` overrides the interpreter used by the
 - `test_prettybox_gzip_ext.py` — gzip size listing, custom compression suffix and recursive directory transform on Windows and Linux (42 checks).
 - `test_prettybox_diff_r.py` — recursive directory diff reports/modes and exit codes on Windows and Linux (24 checks).
 - `test_pc_prefs.py` — compiles and runs `tests/c/pc_prefs_test.c` for shared prettycore XDG recent-list/settings persistence on Windows (AndoC BP) and Linux (gcc), 114 assertions.
-- `test_bcpretty_engine.py` — bcpretty radix literals/output, bitwise/shift/complement operators, XOR functions, RPN stack mode, configurable decimal `--precision` and error handling (73 checks, Windows + Linux).
+- `test_bcpretty_engine.py` — bcpretty radix literals/output, bitwise/shift/complement operators, XOR functions, RPN stack mode, configurable decimal `--precision` (CLI and offscreen GUI) and error handling (78 checks, Windows + Linux).
 - `test_json_sort.py` — jsonpretty recursive/stable key sorting via `--sort-keys` in format/query modes and offscreen Source/Tree renders on Windows and Linux; on WSLg it also sends real Ctrl+E / Ctrl+Shift+E / Ctrl+Shift+C to a live window and checks distinct PNG captures.
 - `test_table_visible_export.py` — tablepretty `--export-visible` matrix
   (unfiltered identity, scoped/global case-insensitive filters, numeric-aware

@@ -49,6 +49,7 @@ typedef struct {
     CalcVar vars[CALC_MAX_VARS];
     int nvars;
     double ans;
+    int precision;
     CalcHist chist[BCP_HIST_MAX];
     int nchist;
     int csel;

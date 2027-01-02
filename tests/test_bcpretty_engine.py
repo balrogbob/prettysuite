@@ -101,12 +101,26 @@ def main() -> int:
         (["--eval", "1", "--precision=18"], b"1..17"),
         (["--eval", "1", "--precision=abc"], b"1..17"),
         (["--eval", "1", "--base", "16", "--precision", "4"], b"base-10"),
-        (["--convert", "1 km", "--precision", "4"], b"applies only to --eval/--rpn"),
-        (["--view", "calc", "--precision", "4"], b"applies only to --eval/--rpn"),
+        (["--convert", "1 km", "--precision", "4"], b"applies only to Calculator"),
+        (["--view", "calc", "--precision", "0", "--render", "bad.png"], b"1..17"),
     ]:
         got = pt.run([exe, *args], timeout=15)
         c.ok(got.returncode == 2 and got.stdout == b"" and needle in got.stderr,
              f"precision validation {args}: rc={got.returncode} err={got.stderr!r}")
+    with pt.temp_dir("pretty-bcprec-", root=pt.REPO_ROOT / ".test-tmp") as tmp:
+        def render(name, prec):
+            return pt.run([exe, "--view", "calc", "--expr", "1/3", "--precision", str(prec),
+                           "--width", "900", "--height", "600", "--render", name],
+                          cwd=tmp, timeout=60)
+        g4 = render("p4.png", 4)
+        g12 = render("p12.png", 12)
+        c.eq((g4.returncode, g4.stderr), (0, b""), "GUI render with precision 4 succeeds")
+        c.eq((g12.returncode, g12.stderr), (0, b""), "GUI render with precision 12 succeeds")
+        if g4.returncode == 0 and g12.returncode == 0:
+            c.eq(pt.assert_png(tmp / "p4.png"), (900, 600), "precision 4 PNG dimensions")
+            c.eq(pt.assert_png(tmp / "p12.png"), (900, 600), "precision 12 PNG dimensions")
+            c.ok((tmp / "p4.png").read_bytes() != (tmp / "p12.png").read_bytes(),
+                 "GUI Calculator reflects different precision values")
     return c.report()
 
 
