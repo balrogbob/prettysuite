@@ -306,7 +306,7 @@ before expecting a macOS `.dmg`/`.pkg`.
 
 ## Testing
 
-Shared headless checks live under [`tests/`](tests/README.md): `python tests/run_all.py` (or [`scripts/test-all.ps1`](scripts/test-all.ps1) / [`scripts/test-all.sh`](scripts/test-all.sh)) discovers fixture, CLI, compile and raw-X11 tests. Python is a test-time tool only; shipped apps remain pure C. Release CI runs this preflight before packaging (Round 239).
+Shared headless checks live under [`tests/`](tests/README.md): `python tests/run_all.py` (or [`scripts/test-all.ps1`](scripts/test-all.ps1) / [`scripts/test-all.sh`](scripts/test-all.sh)) discovers fixture, CLI, compile, manifest-interoperability and raw-X11 tests. Python is a test-time tool only; shipped apps remain pure C. Release CI runs this preflight before packaging (Rounds 239–240).
 
 The projects were developed and exercised on Windows 11, first under WSLg and then as native Windows executables with AndoC's BP/BX layers:
 

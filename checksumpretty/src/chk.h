@@ -72,7 +72,8 @@ int chk_list_add_target(ChkList *l, const char *raw_path, int *added, char *err,
 /* GNU-style checksum manifests: "<hex>  <path>" (also accepts " *" binary
  * marker). Paths are stored relative to the target manifest's directory when
  * inside it, else absolute. Loading resolves relative entries against the
- * manifest's directory. */
+ * manifest's directory. GNU escaped filenames are supported: a leading '\'
+ * marks a path whose backslash/newline/CR bytes are written as \\, \n, \r. */
 int chk_manifest_load(ChkList *l, const char *path, char *err, size_t errcap);
 char *chk_manifest_build(const ChkList *l, const char *target_path, size_t *out_len,
                          char *err, size_t errcap);

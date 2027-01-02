@@ -57,14 +57,15 @@ int chk_is_abs_path(const char *s)
     return isalpha((unsigned char)s[0]) && s[1] == ':';
 }
 
-int chk_resolve_path(const char *in, char *out, size_t cap, char *err, size_t errcap)
+static int resolve_path_impl(const char *in, int trim_ws, int literal_posix,
+                             char *out, size_t cap, char *err, size_t errcap)
 {
     if (!out || cap == 0) return -1;
     out[0] = '\0';
     if (!in) in = "";
-    while (*in && isspace((unsigned char)*in)) in++;
+    if (trim_ws) while (*in && isspace((unsigned char)*in)) in++;
     size_t inlen = strlen(in);
-    while (inlen > 0 && isspace((unsigned char)in[inlen - 1])) inlen--;
+    if (trim_ws) while (inlen > 0 && isspace((unsigned char)in[inlen - 1])) inlen--;
     if (inlen == 0) { set_err(err, errcap, "path is empty"); return -1; }
     if (inlen >= CHK_PATH_MAX * 2) { set_err(err, errcap, "path is too long"); return -1; }
     char tmp[CHK_PATH_MAX * 2];
@@ -90,10 +91,17 @@ int chk_resolve_path(const char *in, char *out, size_t cap, char *err, size_t er
         set_err(err, errcap, "path is too long");
         return -1;
     }
-    pc_path_slashes(abs);
+    /* An escaped GNU manifest filename on a POSIX host may contain a literal
+       backslash; do not turn it into a directory separator there. Windows
+       cannot represent such names and still normalizes its separators. */
+    int normalize = 1;
+#if !defined(__ANDOC_WINDOWS__) && !defined(_WIN32)
+    if (literal_posix) normalize = 0;
+#endif
+    if (normalize) pc_path_slashes(abs);
     char real[CHK_PATH_MAX * 2];
     if (realpath(abs, real)) {
-        pc_path_slashes(real);
+        if (normalize) pc_path_slashes(real);
         if (strlen(real) >= cap) { set_err(err, errcap, "path is too long"); return -1; }
         snprintf(out, cap, "%s", real);
     } else {
@@ -101,6 +109,16 @@ int chk_resolve_path(const char *in, char *out, size_t cap, char *err, size_t er
         snprintf(out, cap, "%s", abs);
     }
     return 0;
+}
+
+int chk_resolve_path(const char *in, char *out, size_t cap, char *err, size_t errcap)
+{
+#if defined(__ANDOC_WINDOWS__) || defined(_WIN32)
+    return resolve_path_impl(in, 1, 0, out, cap, err, errcap);
+#else
+    /* POSIX filenames may contain a literal backslash. */
+    return resolve_path_impl(in, 1, 1, out, cap, err, errcap);
+#endif
 }
 
 int chk_make_relative(const char *base_dir, const char *path, char *out, size_t cap)
@@ -472,11 +490,10 @@ int chk_manifest_load(ChkList *l, const char *path, char *err, size_t errcap)
         while (ls < end && (data[ls] == ' ' || data[ls] == '\t')) ls++;
         if (ls >= end) continue;
         if (data[ls] == '#') continue;
-        if (data[ls] == '\\') {
-            set_err(err, errcap, "line %d: escaped manifest filenames are not supported", lineno);
-            rc = -1;
-            break;
-        }
+        /* GNU coreutils prefixes the digest with '\' when the filename needed
+           escaping, then encodes backslash/newline/CR as \\, \n and \r. */
+        int escaped = 0;
+        if (data[ls] == '\\') { escaped = 1; ls++; }
         size_t hs = ls;
         size_t he = hs;
         while (he < end && isxdigit((unsigned char)data[he])) he++;
@@ -500,15 +517,46 @@ int chk_manifest_load(ChkList *l, const char *path, char *err, size_t errcap)
             rc = -1;
             break;
         }
-        size_t plen = end - ps;
-        if (plen >= CHK_PATH_MAX) {
-            set_err(err, errcap, "line %d: path is too long", lineno);
-            rc = -1;
-            break;
-        }
         char pbuf[CHK_PATH_MAX];
-        memcpy(pbuf, data + ps, plen);
-        pbuf[plen] = '\0';
+        size_t plen = 0;
+        if (!escaped) {
+            plen = end - ps;
+            if (plen >= CHK_PATH_MAX) {
+                set_err(err, errcap, "line %d: path is too long", lineno);
+                rc = -1;
+                break;
+            }
+            memcpy(pbuf, data + ps, plen);
+            pbuf[plen] = '\0';
+        } else {
+            for (size_t k = ps; k < end; k++) {
+                unsigned char ch = data[k];
+                if (ch == '\\') {
+                    if (++k >= end) {
+                        set_err(err, errcap, "line %d: trailing backslash in escaped filename", lineno);
+                        rc = -1;
+                        break;
+                    }
+                    ch = data[k];
+                    if (ch == '\\') ch = '\\';
+                    else if (ch == 'n') ch = '\n';
+                    else if (ch == 'r') ch = '\r';
+                    else {
+                        set_err(err, errcap, "line %d: invalid escape '\\%c' in filename", lineno, ch);
+                        rc = -1;
+                        break;
+                    }
+                }
+                if (plen + 1 >= sizeof(pbuf)) {
+                    set_err(err, errcap, "line %d: path is too long", lineno);
+                    rc = -1;
+                    break;
+                }
+                pbuf[plen++] = (char)ch;
+            }
+            if (rc != 0) break;
+            pbuf[plen] = '\0';
+        }
         char joined[CHK_PATH_MAX * 2];
         if (chk_is_abs_path(pbuf)) snprintf(joined, sizeof(joined), "%s", pbuf);
         else if (pc_path_join(joined, sizeof(joined), base, pbuf) != 0) {
@@ -517,7 +565,9 @@ int chk_manifest_load(ChkList *l, const char *path, char *err, size_t errcap)
             break;
         }
         char abs[CHK_PATH_MAX], e2[200] = "";
-        if (chk_resolve_path(joined, abs, sizeof(abs), e2, sizeof(e2)) != 0) {
+        /* Decoded manifest names are literal: do not trim trailing whitespace
+           (a GNU-escaped filename may legitimately end in \n or \r). */
+        if (resolve_path_impl(joined, 0, escaped, abs, sizeof(abs), e2, sizeof(e2)) != 0) {
             set_err(err, errcap, "line %d: %s", lineno, e2);
             rc = -1;
             break;
@@ -567,14 +617,22 @@ char *chk_manifest_build(const ChkList *l, const char *target_path, size_t *out_
         }
         char rel[CHK_PATH_MAX];
         chk_make_relative(base, e->path, rel, sizeof(rel));
-        if (strpbrk(rel, "\n\r")) {
-            pc_buf_free(&b);
-            set_err(err, errcap, "cannot store a path containing newlines in a manifest");
-            return NULL;
-        }
+        /* Match GNU coreutils: a path needing escapes gets a leading '\' on
+           the line and backslash/newline/CR become \\, \n and \r. */
+        int escaped = strpbrk(rel, "\\\n\r") != NULL;
+        if (escaped) pc_buf_appendc(&b, '\\');
         pc_buf_append(&b, digest, strlen(digest));
         pc_buf_append(&b, "  ", 2);
-        pc_buf_append(&b, rel, strlen(rel));
+        if (!escaped) {
+            pc_buf_append(&b, rel, strlen(rel));
+        } else {
+            for (const unsigned char *q = (const unsigned char *)rel; *q; q++) {
+                if (*q == '\\') pc_buf_append(&b, "\\\\", 2);
+                else if (*q == '\n') pc_buf_append(&b, "\\n", 2);
+                else if (*q == '\r') pc_buf_append(&b, "\\r", 2);
+                else pc_buf_appendc(&b, (char)*q);
+            }
+        }
         pc_buf_appendc(&b, '\n');
     }
     size_t len = 0;

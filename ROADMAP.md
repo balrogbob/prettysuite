@@ -875,8 +875,9 @@ progressive jobs and headless CLI write/verify. Implemented and verified; see
   `checksumpretty.exe` about 1.09 MB and Linux ELF about 422 KB; screenshots
   and examples in `checksumpretty/docs/` and `checksumpretty/examples/`.
 - [ ] Optional backlog: merge/compare a filepretty pane/mode, selected-entry
-  or two-tree compare, escaped GNU manifest paths (newlines/backslashes),
-  sorting/filter columns, re-checking changed files incrementally.
+  or two-tree compare, sorting/filter columns, re-checking changed files
+  incrementally. *(GNU escaped manifest paths for newlines/backslashes/CR are
+  implemented and round-trip verified, Round 240.)*
 
 ### logpretty (shipped)
 

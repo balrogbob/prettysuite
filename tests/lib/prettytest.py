@@ -66,9 +66,16 @@ def clean_env(base: Mapping[str, str] | None = None) -> dict[str, str]:
 
 
 @contextmanager
-def temp_dir(prefix: str = "prettytest-"):
-    """Temporary directory removed on exit, used for fixtures and outputs."""
-    path = Path(tempfile.mkdtemp(prefix=prefix))
+def temp_dir(prefix: str = "prettytest-", root: Path | str | None = None):
+    """Temporary directory removed on exit, used for fixtures and outputs.
+
+    root may select a workspace-local directory when an app's atomic writer
+    is happier on the repository drive than on the system profile drive.
+    """
+    base = Path(root) if root is not None else None
+    if base is not None:
+        base.mkdir(parents=True, exist_ok=True)
+    path = Path(tempfile.mkdtemp(prefix=prefix, dir=str(base) if base else None))
     try:
         yield path
     finally:
