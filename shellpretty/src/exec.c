@@ -63,6 +63,9 @@ static volatile sig_atomic_t sp_nkids = 0;
 static char *sp_sig_traps[65];
 static volatile sig_atomic_t sp_pending_sig[65];
 static int sp_in_sig_trap = 0;
+static char *sp_exec_argv0_override = NULL;
+static int sp_exec_login_flag = 0;
+static int sp_exec_clear_env_flag = 0;
 #ifndef __ANDOC_WINDOWS__
 static int sp_child_proc = 0;
 static void sp_enter_child(void) { if (!sp_child_proc) { setpgid(0, 0); } sp_child_proc = 1; }
@@ -3831,10 +3834,36 @@ static int eval_simple(Cmd *c)
             if (c->redirs) { fflush(stdout); fflush(stderr); if (apply_redirs(c->redirs) != 0) { sp_err(c->line, "redirection failed: %s", strerror(errno)); return 1; } }
             return 0;
         }
-        Cmd sub = *c; int subn = c->nw - 1; Word *tw = (Word *)calloc((size_t)(subn > 0 ? subn : 1), sizeof(Word)); int k = 0;
+        int p = first_cmd + 1; char *aname = NULL; int clr = 0, loginl = 0, bad = 0;
+        while (p < c->nw) {
+            const char *raw = c->words[p].raw;
+            if (!strcmp(raw, "--")) { p++; break; }
+            if (raw[0] != '-' || !raw[1] || !strcmp(raw, "-")) break;
+            for (const char *q = raw + 1; *q; q++) {
+                if (*q == 'c') clr = 1;
+                else if (*q == 'l') loginl = 1;
+                else if (*q == 'a') {
+                    if (q[1]) { free(aname); aname = dupstr(q + 1); q += strlen(q + 1); }
+                    else {
+                        if (p + 1 >= c->nw) { sp_err(c->line, "exec: -a: option requires an argument"); free(aname); return 2; }
+                        char *av = expand_one(c->words[p + 1].raw); if (sh.exit_req) { free(av); free(aname); return sh.exit_code; }
+                        free(aname); aname = av ? av : dupstr(""); p++;
+                    }
+                } else { sp_err(c->line, "exec: -%c: invalid option", *q); bad = 1; break; }
+            }
+            if (bad) break;
+            p++;
+        }
+        if (bad) { free(aname); return 2; }
+        if (p >= c->nw) { free(aname); return 0; }
+        Cmd sub = *c; int subn = first_cmd + (c->nw - p); Word *tw = (Word *)calloc((size_t)(subn > 0 ? subn : 1), sizeof(Word)); int k = 0;
         for (int i = 0; i < first_cmd; i++) tw[k++] = c->words[i];
-        for (int i = first_cmd + 1; i < c->nw; i++) tw[k++] = c->words[i];
-        sub.words = tw; sub.nw = subn; int erc = eval_simple(&sub); free(tw);
+        for (int i = p; i < c->nw; i++) tw[k++] = c->words[i];
+        sub.words = tw; sub.nw = subn;
+        char *old_on = sp_exec_argv0_override; int old_lg = sp_exec_login_flag, old_cl = sp_exec_clear_env_flag;
+        sp_exec_argv0_override = aname; sp_exec_login_flag = loginl; sp_exec_clear_env_flag = clr;
+        int erc = eval_simple(&sub);
+        sp_exec_argv0_override = old_on; sp_exec_login_flag = old_lg; sp_exec_clear_env_flag = old_cl; free(aname); free(tw);
         if (sh.trap_exit) { free(sh.trap_exit); sh.trap_exit = NULL; }
         sh.exit_req = 1; sh.exit_code = erc; return erc;
     }
@@ -3902,6 +3931,13 @@ static int eval_simple(Cmd *c)
         if (sr >= 0) { sh.status = sr; return sr; } return 0;
     }
     argv0 = words[0];
+    char *exec_over_eff = NULL;
+    if (sp_exec_argv0_override || sp_exec_login_flag) {
+        const char *ob = sp_exec_argv0_override ? sp_exec_argv0_override : argv0; size_t obl = strlen(ob);
+        exec_over_eff = (char *)malloc(obl + 2);
+        if (sp_exec_login_flag) { exec_over_eff[0] = '-'; memcpy(exec_over_eff + 1, ob, obl + 1); }
+        else memcpy(exec_over_eff, ob, obl + 1);
+    }
     int skip_func = 0;
     if (!strcmp(argv0, "command") && nw_exp >= 2) {
         int ci = 1, clookup = 0, cinvalid = 0;
@@ -4019,6 +4055,7 @@ static int eval_simple(Cmd *c)
         if (c->redirs) { fflush(stdout); for (int k = 0; k < 3; k++) if (save[k] >= 0) { dup2(save[k], k); close(save[k]); } }
         for (int i = 0; i < nw_exp; i++) free(words[i]); free(words); return rc;
     }
+    if (exec_over_eff) words[0] = exec_over_eff;
 #ifdef __ANDOC_WINDOWS__
     if (!strcmp(argv0, "sh") || !strcmp(argv0, "bash") || !strcmp(argv0, "shellpretty")) {
         NativeSnap ish_ns = sp_ns_begin();
@@ -4030,7 +4067,7 @@ static int eval_simple(Cmd *c)
         if (c->redirs) { fflush(stdout); fflush(stderr); if (apply_redirs(c->redirs) != 0) { sp_err(c->line, "redirection failed: %s", strerror(errno)); ish_r = 1; ish_redfail = 1; } }
         if (!ish_redfail) {
             if (nw_exp >= 3 && !strcmp(words[1], "-c")) {
-                sh.arg0 = nw_exp >= 4 ? words[3] : dupstr("shellpretty"); sh.args = nw_exp > 4 ? words + 4 : NULL; sh.nargs = nw_exp > 4 ? nw_exp - 4 : 0;
+                sh.arg0 = nw_exp >= 4 ? words[3] : (exec_over_eff ? dupstr(exec_over_eff) : dupstr("shellpretty")); sh.args = nw_exp > 4 ? words + 4 : NULL; sh.nargs = nw_exp > 4 ? nw_exp - 4 : 0;
                 var_set("BASH_EXECUTION_STRING", words[2], 0);
                 char ish_err[400]; Cmd *ish_root = NULL;
                 if (parse_script(words[2], &ish_root, ish_err, sizeof(ish_err)) != 0) { fprintf(stderr, "shellpretty: %s\n", ish_err); ish_r = 2; }
@@ -4083,10 +4120,11 @@ static int eval_simple(Cmd *c)
     if (pid == 0) {
         sp_enter_child();
         if (apply_redirs(c->redirs) != 0) { sp_err(line, "redirection failed: %s", strerror(errno)); _exit(1); }
+        if (sp_exec_clear_env_flag) { for (Var *cv = sh.vars; cv; cv = cv->next) cv->exported = 0; clearenv(); }
         for (int k = 0; k < np; k++) { var_set(prefix_names[k], prefix_vals[k], 1); setenv(prefix_names[k], prefix_vals[k], 1); }
         for (Var *v = sh.vars; v; v = v->next) if (v->exported) setenv(v->name, v->val, 1);
         if (!strcmp(argv0, "sh") || !strcmp(argv0, "bash") || !strcmp(argv0, "shellpretty")) {
-            if (nw_exp >= 3 && !strcmp(words[1], "-c")) { sh.arg0 = nw_exp >= 4 ? words[3] : pc_strdup("shellpretty"); sh.args = nw_exp > 4 ? words + 4 : NULL; sh.nargs = nw_exp > 4 ? nw_exp - 4 : 0; var_set("BASH_EXECUTION_STRING", words[2], 0); char e[400]; Cmd *r = NULL; if (parse_script(words[2], &r, e, sizeof(e)) != 0) { fprintf(stderr, "shellpretty: %s\n", e); child_exit(2); } int rc = eval_cmd(r); child_exit(sh.exit_req ? sh.exit_code : rc); }
+            if (nw_exp >= 3 && !strcmp(words[1], "-c")) { sh.arg0 = nw_exp >= 4 ? words[3] : (exec_over_eff ? dupstr(exec_over_eff) : pc_strdup("shellpretty")); sh.args = nw_exp > 4 ? words + 4 : NULL; sh.nargs = nw_exp > 4 ? nw_exp - 4 : 0; var_set("BASH_EXECUTION_STRING", words[2], 0); char e[400]; Cmd *r = NULL; if (parse_script(words[2], &r, e, sizeof(e)) != 0) { fprintf(stderr, "shellpretty: %s\n", e); child_exit(2); } int rc = eval_cmd(r); child_exit(sh.exit_req ? sh.exit_code : rc); }
             if (nw_exp >= 2) child_exit(run_script_child(words[1], words + 2, nw_exp - 2));
             _exit(0);
         }
