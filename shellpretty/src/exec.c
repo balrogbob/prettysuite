@@ -1933,12 +1933,29 @@ static void sp_umask_symbolic(int allowed, char *out, size_t cap)
 }
 static int sp_do_umask(Cmd *node, char **v, int n)
 {
-    if (n == 1) { mode_t m = umask(0); umask(m); printf("%04o\n", (unsigned)(m & 0777)); return 0; }
-    if (n == 2 && !strcmp(v[1], "-S")) { mode_t m = umask(0); umask(m); char buf[64]; sp_umask_symbolic((int)((~m) & 0777), buf, sizeof(buf)); printf("%s\n", buf); return 0; }
-    if (n == 2 && !strcmp(v[1], "-p")) { mode_t m = umask(0); umask(m); printf("umask %04o\n", (unsigned)(m & 0777)); return 0; }
-    if (n != 2) { sp_err(node->line, "umask: too many arguments"); return 1; }
-    const char *arg = v[1]; int octal = *arg != 0; for (const char *q = arg; *q; q++) if (*q < '0' || *q > '7') { octal = 0; break; }
-    if (octal) { unsigned long val = strtoul(arg, NULL, 8); if (val > 0777) { sp_err(node->line, "umask: %s: octal number out of range", arg); return 1; } umask((mode_t)val); return 0; }
+    int pf = 0, sf = 0, i = 1;
+    while (i < n && v[i][0] == '-' && v[i][1]) {
+        if (!strcmp(v[i], "--")) { i++; break; }
+        for (const char *q = v[i] + 1; *q; q++) {
+            if (*q == 'p') pf = 1; else if (*q == 'S') sf = 1;
+            else { sp_err(node->line, "umask: -%c: invalid option", *q); return 2; }
+        }
+        i++;
+    }
+    if (i >= n) {
+        mode_t m = umask(0); umask(m); int allowed = (int)((~m) & 0777);
+        if (sf) { char buf[64]; sp_umask_symbolic(allowed, buf, sizeof(buf)); if (pf) printf("umask -S %s\n", buf); else printf("%s\n", buf); }
+        else if (pf) printf("umask %04o\n", (unsigned)(m & 0777));
+        else printf("%04o\n", (unsigned)(m & 0777));
+        return 0;
+    }
+    const char *arg = v[i]; int octal = *arg != 0; for (const char *q = arg; *q; q++) if (*q < '0' || *q > '7') { octal = 0; break; }
+    if (octal) {
+        unsigned long val = strtoul(arg, NULL, 8); if (val > 0777) { sp_err(node->line, "umask: %s: octal number out of range", arg); return 1; }
+        umask((mode_t)val); int allowed = (int)((~val) & 0777);
+        if (sf) { char buf[64]; sp_umask_symbolic(allowed, buf, sizeof(buf)); printf("%s\n", buf); }
+        return 0;
+    }
     mode_t cur = umask(0); umask(cur); int allowed = (int)((~cur) & 0777);
     char *dup = dupstr(arg); char *save = NULL; char *tok = strtok_r(dup, ",", &save); int bad = 0, anytok = 0;
     while (tok && !bad) {
@@ -1954,7 +1971,9 @@ static int sp_do_umask(Cmd *node, char **v, int n)
     }
     free(dup);
     if (bad || !anytok) { sp_err(node->line, "umask: %s: invalid symbolic mode", arg); return 1; }
-    umask((mode_t)((~allowed) & 0777)); return 0;
+    umask((mode_t)((~allowed) & 0777));
+    if (sf) { char buf[64]; sp_umask_symbolic(allowed, buf, sizeof(buf)); printf("%s\n", buf); }
+    return 0;
 }
 
 static int sp_is_ifs_ws(char c, const char *ifs) { return (c == ' ' || c == '\t' || c == '\n') && strchr(ifs, c) != NULL; }
