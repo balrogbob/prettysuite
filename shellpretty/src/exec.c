@@ -1030,7 +1030,7 @@ static char *param_expand(const char *raw, size_t *used, int *quoted)
             for (const char *q = repl; *q; q++) {
                 if (*q == '\\' && q[1] == '&') { pc_buf_appendc(&rpre, '\x01'); q++; }
                 else if (*q == '\\' && q[1] == '\\') { pc_buf_append(&rpre, "\\\\", 2); q++; }
-                else if (*q == '&') pc_buf_appendc(&rpre, '\x02');
+                else if (*q == '&') { if (sp_shopt_opts & (1ULL << 23)) pc_buf_appendc(&rpre, '\x02'); else pc_buf_appendc(&rpre, '&'); }
                 else pc_buf_appendc(&rpre, *q);
             }
             char *erepl = expand_one(rpre.s ? rpre.s : ""); pc_buf_free(&rpre);
@@ -1559,12 +1559,13 @@ static char *command_subst(const char *code)
     int saved_ns = sp_no_split; sp_no_split = 0;
     int saved_subdepth = sp_subshell_depth; sp_subshell_depth++;
     int saved_err_ran = sp_err_trap_ran;
+    int saved_opt_e = sh.opt_e; if (!(sp_shopt_opts & (1ULL << 48))) sh.opt_e = 0;
     NativeSnap ns = sp_ns_begin();
     Cmd *root = NULL; char err[400]; int rc = 0;
     if (parse_script(code, &root, err, sizeof(err)) != 0) { fprintf(stderr, "shellpretty: %s\n", err); rc = 2; }
     else { rc = eval_cmd(root); if (sh.exit_req) rc = sh.exit_code; rc = finish_exit_trap(rc); }
     fflush(stdout); if (saved >= 0) { dup2(saved, 1); close(saved); }
-    int subst_rc = sp_ns_end(&ns, rc); sp_subshell_depth = saved_subdepth; sp_err_trap_ran = saved_err_ran;
+    int subst_rc = sp_ns_end(&ns, rc); sp_subshell_depth = saved_subdepth; sp_err_trap_ran = saved_err_ran; sh.opt_e = saved_opt_e;
     sp_last_subst_status = subst_rc & 255;
     sp_no_split = saved_ns;
     PcBuf b; memset(&b, 0, sizeof(b)); pc_buf_init(&b); fd = open(cpath, O_RDONLY);
@@ -1575,7 +1576,7 @@ static char *command_subst(const char *code)
 #else
     int pp[2]; if (pipe(pp) != 0) return dupstr("");
     fflush(stdout); pid_t pid = fork();
-    if (pid == 0) { sp_enter_child(); sp_subshell_depth++; close(pp[0]); dup2(pp[1], 1); close(pp[1]); sp_no_split = 0; Shell saved = sh; saved.exit_req = 0; saved.exit_code = 0; saved.ret_flag = 0; Cmd *root = NULL; char err[400]; if (parse_script(code, &root, err, sizeof(err)) != 0) { fprintf(stderr, "shellpretty: %s\n", err); _exit(2); } int rc = eval_cmd(root); if (saved.exit_req) rc = saved.exit_code; rc = finish_exit_trap(rc); child_exit(rc); }
+    if (pid == 0) { sp_enter_child(); sp_subshell_depth++; close(pp[0]); dup2(pp[1], 1); close(pp[1]); sp_no_split = 0; if (!(sp_shopt_opts & (1ULL << 48))) sh.opt_e = 0; Shell saved = sh; saved.exit_req = 0; saved.exit_code = 0; saved.ret_flag = 0; Cmd *root = NULL; char err[400]; if (parse_script(code, &root, err, sizeof(err)) != 0) { fprintf(stderr, "shellpretty: %s\n", err); _exit(2); } int rc = eval_cmd(root); if (saved.exit_req) rc = saved.exit_code; rc = finish_exit_trap(rc); child_exit(rc); }
     sp_add_kid(pid); close(pp[1]); PcBuf b; memset(&b, 0, sizeof(b)); pc_buf_init(&b); char buf[4096]; ssize_t n;
     while ((n = read(pp[0], buf, sizeof(buf))) > 0) pc_buf_append(&b, buf, (size_t)n);
     close(pp[0]); int st = 0; waitpid(pid, &st, 0); sp_del_kid(pid);
@@ -3407,6 +3408,22 @@ static int builtin(char **v, int n, Cmd *node)
             if (ref_only) { if (sp_is_ref(v[i])) { var_unset(v[i]); sp_unmark_ref(v[i]); sp_unmark_integer(v[i]); sp_unmark_upper(v[i]); sp_unmark_lower(v[i]); } continue; }
             const char *tgt = sp_is_ref(v[i]) ? sp_ref_resolve(v[i]) : v[i];
             if (sp_is_readonly(tgt)) { sp_err(node->line, "unset: %s: cannot unset: readonly variable", tgt); rc = 1; continue; }
+            if (!(sp_shopt_opts & (1ULL << 51))) {
+                Local *lo = NULL;
+                for (Local *lc = sh.locals; lc; lc = lc->next) if (!lc->canceled && lc->scope != sp_local_cur_scope && !strcmp(lc->name, tgt)) { lo = lc; break; }
+                if (lo) {
+                    lo->canceled = 1;
+                    sp_unmark_readonly(tgt); sp_unmark_upper(tgt); sp_unmark_lower(tgt); sp_unmark_ref(tgt); sp_unmark_integer(tgt);
+                    if (lo->had) { var_set(tgt, lo->val ? lo->val : "", 0); Var *lv = vfind(tgt); if (lv) { lv->exported = lo->had_exp; if (lo->had_exp) setenv(tgt, lo->val ? lo->val : "", 1); else unsetenv(tgt); } }
+                    else { var_unset(tgt); unsetenv(tgt); }
+                    if (lo->had_int) sp_mark_integer(tgt);
+                    if (lo->had_u) sp_mark_upper(tgt);
+                    if (lo->had_l) sp_mark_lower(tgt);
+                    if (lo->had_ref) sp_mark_ref(tgt);
+                    if (lo->had_ro) sp_mark_readonly(tgt);
+                    continue;
+                }
+            }
             var_unset(tgt); sp_unmark_integer(tgt); sp_unmark_upper(tgt); sp_unmark_lower(tgt);
             if (tgt != v[i] || sp_is_ref(v[i])) { var_unset(v[i]); sp_unmark_ref(v[i]); sp_unmark_integer(v[i]); sp_unmark_upper(v[i]); sp_unmark_lower(v[i]); }
         }
@@ -4196,6 +4213,7 @@ static int eval_simple(Cmd *c)
         }
         while (sh.locals != marker) {
             Local *lo = sh.locals; sh.locals = lo->next;
+            if (lo->canceled) { free(lo->name); free(lo->val); free(lo); continue; }
             sp_unmark_readonly(lo->name);
             sp_unmark_upper(lo->name); sp_unmark_lower(lo->name); sp_unmark_ref(lo->name);
             if (lo->had_int) sp_mark_integer(lo->name); else sp_unmark_integer(lo->name);
