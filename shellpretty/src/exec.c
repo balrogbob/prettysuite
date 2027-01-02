@@ -2868,11 +2868,14 @@ static int sp_do_hash(Cmd *node, char **v, int n)
 static char *sp_ro_funcs[256]; static int sp_ro_func_count = 0;
 static int sp_is_ro_func(const char *name) { for (int i = 0; i < sp_ro_func_count; i++) if (!strcmp(sp_ro_funcs[i], name)) return 1; return 0; }
 static void sp_mark_ro_func(const char *name) { if (!sp_is_ro_func(name) && sp_ro_func_count < 256) sp_ro_funcs[sp_ro_func_count++] = dupstr(name); }
+static int sp_pretty_suppress_depth = -1; static int sp_pretty_skip_lead = 0;
+static Redir *sp_pretty_heredocs[32]; static int sp_pretty_heredoc_n = 0;
+static void sp_pretty_flush_heredocs(void) { for (int i = 0; i < sp_pretty_heredoc_n; i++) { Redir *r = sp_pretty_heredocs[i]; if (!r) continue; if (r->here) fputs(r->here, stdout); if (r->target && r->target->raw) { for (const char *dq = r->target->raw; *dq; dq++) if (*dq != '\'' && *dq != '"' && *dq != '\\') putchar(*dq); } putchar('\n'); } if (sp_pretty_heredoc_n) putchar('\n'); sp_pretty_heredoc_n = 0; }
 static int sp_pretty_redirs_ok(Cmd *c)
 {
     for (Redir *r = c->redirs; r; r = r->next) {
         if (r->fdvar) return 0;
-        if (r->kind == 10 || r->kind == 11) return 0;
+        if (r->kind == 10 || r->kind == 11) { if (!r->target || !r->target->raw) return 0; continue; }
         if (r->kind == 6 || r->kind == 7 || r->kind == 17) continue;
         if (!r->target || r->kind < 1 || r->kind > 18) return 0;
     }
@@ -2904,6 +2907,7 @@ static void sp_pretty_redirs(Cmd *c)
             case 7: printf(" 1>&2"); break;
             case 8: printf(" &> %s", raw); break;
             case 9: if (r->fd) printf(" %d<<< %s", r->fd, raw); else printf(" <<< %s", raw); break;
+            case 10: case 11: { const char *hop = r->kind == 11 ? "<<-" : "<<"; if (!r->here_expand) { printf(" %s'", hop); for (const char *dq = raw; *dq; dq++) if (*dq != '\'' && *dq != '"' && *dq != '\\') putchar(*dq); putchar('\''); } else printf(" %s%s", hop, raw); if (sp_pretty_heredoc_n < 32) sp_pretty_heredocs[sp_pretty_heredoc_n++] = r; break; }
             case 12: if (r->fd == 1) printf(" > %s", raw); else printf(" %d> %s", r->fd, raw); break;
             case 13: if (r->fd == 1) printf(" >> %s", raw); else printf(" %d>> %s", r->fd, raw); break;
             case 14: if (r->fd == 0) printf(" < %s", raw); else printf(" %d< %s", r->fd, raw); break;
@@ -2936,7 +2940,6 @@ static void sp_pretty_inline(Cmd *c)
     }
 }
 static int sp_pretty_supported(Cmd *c);
-static int sp_pretty_suppress_depth = -1; static int sp_pretty_skip_lead = 0;
 static void sp_pretty_indent(int depth);
 static void sp_pretty_stmt(Cmd *c, int depth, int semi);
 static void sp_pretty_list_collect(Cmd *c, Cmd **parts, int *n)
@@ -3015,7 +3018,7 @@ static void sp_pretty_pipe_groups(Cmd *c, int depth, int semi)
             sp_pretty_inline(seg);
         }
     }
-    if (semi) putchar(';'); putchar('\n');
+    if (semi && !sp_pretty_heredoc_n) putchar(';'); putchar('\n'); sp_pretty_flush_heredocs();
 }
 static int sp_pretty_supported(Cmd *c)
 {
@@ -3095,7 +3098,7 @@ static void sp_pretty_stmt(Cmd *c, int depth, int semi)
         sp_pretty_stmt(c->left, depth + 1, 0);
         sp_pretty_indent(depth); printf("}"); sp_pretty_redirs(c); if (semi) putchar(';'); putchar('\n'); return;
     }
-    sp_pretty_indent(depth); sp_pretty_inline(c); if (semi) putchar(';'); putchar('\n');
+    sp_pretty_indent(depth); sp_pretty_inline(c); if (semi && !sp_pretty_heredoc_n) putchar(';'); putchar('\n'); sp_pretty_flush_heredocs();
 }
 static void sp_print_func_def(Func *f)
 {

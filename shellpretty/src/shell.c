@@ -23,12 +23,12 @@ void sp_err(int line, const char *fmt, ...)
 static void seterr(const char *m, int line) { if (!gerr[0]) snprintf(gerr, sizeof(gerr), "line %d: %s", line, m); }
 
 enum { TW = 1, TOP = 2, TNL = 3, THD = 4, TEOF = 5, TARITH = 6 };
-typedef struct { int type; char *s; char *here; int expand; int line; } Tok;
+typedef struct { int type; char *s; char *here; char *rawdelim; int expand; int line; } Tok;
 static Tok *tv; static int tn, tcap, tp;
 static void tok(int type, const char *s, size_t n, int line)
 {
     if (tn == tcap) { tcap = tcap ? tcap * 2 : 128; tv = realloc(tv, sizeof(Tok) * (size_t)tcap); }
-    tv[tn].type = type; tv[tn].line = line; tv[tn].here = NULL; tv[tn].expand = 1;
+    tv[tn].type = type; tv[tn].line = line; tv[tn].here = NULL; tv[tn].rawdelim = NULL; tv[tn].expand = 1;
     tv[tn].s = malloc(n + 1); if (n) memcpy(tv[tn].s, s, n); tv[tn].s[n] = 0; tn++;
 }
 static int opc(int c) { return c == ';' || c == '|' || c == '&' || c == '<' || c == '>' || c == '(' || c == ')'; }
@@ -108,7 +108,9 @@ static int lex_all(const char *src, char *err, size_t ec)
             PcBuf d; memset(&d, 0, sizeof(d)); pc_buf_init(&d);
             for (size_t z = ds; z < (size_t)i; z++) if (src[z] != '\'' && src[z] != '"' && src[z] != '\\') pc_buf_appendc(&d, src[z]);
             if (!d.len) { snprintf(err, ec, "line %d: missing here-document delimiter", sl); return -1; }
-            tok(strip ? 11 : 10, d.s, d.len, sl); tv[tn - 1].expand = !quoted; pc_buf_free(&d);
+            tok(strip ? 11 : 10, d.s, d.len, sl); tv[tn - 1].expand = !quoted;
+            { size_t rl = (size_t)i - ds; tv[tn - 1].rawdelim = malloc(rl + 1); if (rl) memcpy(tv[tn - 1].rawdelim, src + ds, rl); tv[tn - 1].rawdelim[rl] = 0; }
+            pc_buf_free(&d);
             if (np < 32) pend[np++] = tn - 1;
             continue;
         }
@@ -318,7 +320,7 @@ static Redir *parseredir(void)
     if (!kind) return NULL;
     tp++; Redir *r = calloc(1, sizeof(Redir)); r->kind = kind; r->fd = fd; r->line = line;
     if (gs[0] == '{') { const char *rb = strchr(gs, '}'); size_t vl = (size_t)(rb - gs - 1); r->fdvar = malloc(vl + 1); memcpy(r->fdvar, gs + 1, vl); r->fdvar[vl] = 0; }
-    if (kind == 10 || kind == 11) { r->here = pc_strdup(t->here ? t->here : ""); r->here_expand = t->expand; return r; }
+    if (kind == 10 || kind == 11) { r->here = pc_strdup(t->here ? t->here : ""); r->here_expand = t->expand; r->target = malloc(sizeof(Word)); r->target->raw = pc_strdup(t->rawdelim ? t->rawdelim : t->s); r->target->line = line; return r; }
     if (kind == 6 || kind == 7) return r;
     if (kind == 17) return r;
     if ((kind == 15 || kind == 16) && dup_tgt) { r->target = malloc(sizeof(Word)); r->target->raw = pc_strdup(dup_tgt); r->target->line = line; return r; }
