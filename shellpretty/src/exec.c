@@ -4836,6 +4836,35 @@ static void sp_pipe_debug_prepare_stage(Cmd *st, unsigned char *emitted)
     if (sp_debug_allowed_now()) { sp_run_debug_entry(txt); *emitted = 1; }
     free(txt);
 }
+static int sp_time_check_fmt(const char *fmt, char *bad)
+{
+    for (const char *p = fmt; *p;) {
+        if (*p != '%') { p++; continue; }
+        p++;
+        if (*p == '%') { p++; continue; }
+        if (isdigit((unsigned char)*p)) p++;
+        if (*p == 'l') p++;
+        if (*p != 'R' && *p != 'U' && *p != 'S' && *p != 'P') { *bad = *p ? *p : '?'; return 0; }
+        p++;
+    }
+    return 1;
+}
+static void sp_time_render(FILE *out, const char *fmt, double realv, double userv, double sysv)
+{
+    for (const char *p = fmt; *p;) {
+        if (*p != '%') { fputc(*p++, out); continue; }
+        p++;
+        if (*p == '%') { fputc('%', out); p++; continue; }
+        int prec = -1; if (isdigit((unsigned char)*p)) prec = *p++ - '0';
+        int lng = 0; if (*p == 'l') { lng = 1; p++; }
+        char c = *p++;
+        double val = c == 'R' ? realv : c == 'U' ? userv : c == 'S' ? sysv : (realv > 0.0 ? (userv + sysv) * 100.0 / realv : 0.0);
+        if (prec < 0) prec = c == 'P' ? 2 : 3;
+        if (c == 'P') fprintf(out, "%.*f", prec, val);
+        else if (lng) { long minutes = (long)(val / 60.0); double secs = val - (double)minutes * 60.0; if (secs < 0.0) secs = 0.0; fprintf(out, "%ldm%.*fs", minutes, prec, secs); }
+        else fprintf(out, "%.*f", prec, val);
+    }
+}
 static int eval_inner(Cmd *c)
 {
     if (!c) return 0;
@@ -5070,6 +5099,44 @@ static int eval_inner(Cmd *c)
         int bad = 0; long long v = arith(c->a1 ? c->a1 : "", &bad);
         if (bad) { sp_err(c->line, "arithmetic syntax error: %s", c->a1 ? c->a1 : ""); sh.exit_req = 1; sh.exit_code = 2; return 2; }
         return v ? 0 : 1;
+    }
+    case C_TIME: {
+        struct timespec t0, t1; memset(&t0, 0, sizeof(t0)); memset(&t1, 0, sizeof(t1));
+        timespec_get(&t0, TIME_UTC);
+#ifndef __ANDOC_WINDOWS__
+        struct rusage s0, s1, c0, c1; memset(&s0, 0, sizeof(s0)); memset(&s1, 0, sizeof(s1)); memset(&c0, 0, sizeof(c0)); memset(&c1, 0, sizeof(c1));
+        getrusage(RUSAGE_SELF, &s0); getrusage(RUSAGE_CHILDREN, &c0);
+#endif
+        int rc = c->left ? eval_cmd(c->left) : 0;
+        timespec_get(&t1, TIME_UTC);
+        double realv = (double)(t1.tv_sec - t0.tv_sec) + (double)(t1.tv_nsec - t0.tv_nsec) / 1e9; if (realv < 0.0) realv = 0.0;
+        double userv = 0.0, sysv = 0.0;
+#ifndef __ANDOC_WINDOWS__
+        getrusage(RUSAGE_SELF, &s1); getrusage(RUSAGE_CHILDREN, &c1);
+        userv = ((double)s1.ru_utime.tv_sec - (double)s0.ru_utime.tv_sec) + ((double)s1.ru_utime.tv_usec - (double)s0.ru_utime.tv_usec) / 1e6;
+        userv += ((double)c1.ru_utime.tv_sec - (double)c0.ru_utime.tv_sec) + ((double)c1.ru_utime.tv_usec - (double)c0.ru_utime.tv_usec) / 1e6;
+        sysv = ((double)s1.ru_stime.tv_sec - (double)s0.ru_stime.tv_sec) + ((double)s1.ru_stime.tv_usec - (double)s0.ru_stime.tv_usec) / 1e6;
+        sysv += ((double)c1.ru_stime.tv_sec - (double)c0.ru_stime.tv_sec) + ((double)c1.ru_stime.tv_usec - (double)c0.ru_stime.tv_usec) / 1e6;
+        if (userv < 0.0) userv = 0.0; if (sysv < 0.0) sysv = 0.0;
+#endif
+        fflush(stdout);
+        if (c->has_in) {
+            fprintf(stderr, "real %.2f\nuser %.2f\nsys %.2f\n", realv, userv, sysv);
+        } else {
+            const char *tf = var_get("TIMEFORMAT");
+            if (!tf) tf = "\nreal\t%3lR\nuser\t%3lU\nsys\t%3lS\n";
+            if (tf[0]) {
+                char bad = 0;
+                if (!sp_time_check_fmt(tf, &bad)) sp_err(c->line, "TIMEFORMAT: `%c': invalid format character", bad);
+                else {
+                    sp_time_render(stderr, tf, realv, userv, sysv);
+                    size_t tl = strlen(tf);
+                    if (tl == 0 || tf[tl - 1] != '\n') fputc('\n', stderr);
+                    fflush(stderr);
+                }
+            }
+        }
+        return rc;
     }
     }
     return 0;

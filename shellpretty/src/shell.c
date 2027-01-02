@@ -329,7 +329,18 @@ static Redir *parseredir(void)
 static Cmd *parse_list(int stop), *parse_cmd(void);
 static Cmd *parse_pipe(void)
 {
-    int neg = 0, line = tv[tp].line; if (wd("!")) { neg = 1; tp++; }
+    int neg = 0, line = tv[tp].line;
+    while (wd("!")) { neg ^= 1; tp++; }
+    if (wd("time")) {
+        int tline = tv[tp].line; tp++;
+        int posixflag = 0;
+        if (wd("-p") || wd("--")) { posixflag = 1; tp++; }
+        Cmd *inner = NULL;
+        int at_end = tv[tp].type == TEOF || tv[tp].type == TNL || opp(";") || opp(")") || opp("}") || opp("&&") || opp("||") || opp("&") || opp("|");
+        if (!at_end) { inner = parse_pipe(); if (!inner) return NULL; }
+        Cmd *tn = ncmd(C_TIME, tline); tn->left = inner; tn->has_in = posixflag; tn->neg = neg;
+        return tn;
+    }
     Cmd *l = parse_cmd(); if (!l) return NULL;
     while (opp("|")) { tp++; skipnl(); Cmd *r = parse_cmd(); if (!r) return NULL; Cmd *p = ncmd(C_PIPE, line); p->left = l; p->right = r; l = p; }
     l->neg ^= neg;
