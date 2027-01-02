@@ -42,6 +42,7 @@ static void cb_resize(PuiApp *ui);
 static void cb_button(PuiApp *ui, int id);
 static void open_a_cb(PuiApp *ui, char **paths, int count);
 static void open_b_cb(PuiApp *ui, char **paths, int count);
+static int g_validate_utf8 = 0;
 
 static void clear_b(JsonApp *s);
 static void build_source(JsonApp *s);
@@ -343,6 +344,12 @@ static int load_a_path(JsonApp *s, const char *path, char *err, size_t errcap)
         free(buf);
         return -1;
     }
+    if (g_validate_utf8 && !json_validate_utf8(nd.root)) {
+        json_doc_free(&nd);
+        free(buf);
+        snprintf(err, errcap, "invalid UTF-8 in JSON string or object key");
+        return -1;
+    }
     free(buf);
     json_doc_free(&s->doca);
     s->doca = nd;
@@ -397,6 +404,12 @@ static int load_b_path(JsonApp *s, const char *path, char *err, size_t errcap)
     json_doc_init(&nd);
     if (json_parse(buf, len, &nd, err, errcap) != 0) {
         free(buf);
+        return -1;
+    }
+    if (g_validate_utf8 && !json_validate_utf8(nd.root)) {
+        json_doc_free(&nd);
+        free(buf);
+        snprintf(err, errcap, "invalid UTF-8 in JSON string or object key");
         return -1;
     }
     free(buf);
@@ -1250,6 +1263,8 @@ static void print_help(void)
 "  --sort-keys[=asc|desc] Recursively sort object members by key (UTF-8 byte order);\n"
 "                        arrays keep order, duplicate keys stay stable. Applies to\n"
 "                        formatted/query output and GUI/Source/Tree views.\n"
+"  --validate-utf8       Reject malformed UTF-8 bytes in decoded strings or keys\n"
+"                        (overlongs, surrogates, values above U+10FFFF, truncation)\n"
 "  --indent 2|4|tab      Indentation for formatted/query output and GUI Source view (default 2)\n"
 "  --view tree|source|diff  Initial GUI view (default tree; two files default to diff)\n"
 "  --theme light|dark    GUI start theme (default light)\n"
@@ -1266,7 +1281,8 @@ static void print_help(void)
 "  Unescaped control bytes in strings, trailing commas, bad numbers, bad\n"
 "  escapes, unpaired surrogates and trailing data are errors with line/column.\n"
 "  Limits: %u MiB per file, %d nesting depth, %d values. UTF-8 bytes inside\n"
-"  strings are passed through without validation; case folding is ASCII.\n"
+"  strings are passed through by default; --validate-utf8 rejects malformed UTF-8.\n"
+"  Case folding is ASCII.\n"
 "\n"
 "Paths (path bar / --query):\n"
 "  $ or empty = root; .key, bare first key, [index], [\"quoted key\"] or\n"
@@ -1338,7 +1354,7 @@ int main(int argc, char **argv)
     const char *query = NULL;
     int check = 0, do_format = 0, compact = 0;
     int indent = 2;
-    int sort_keys = 0, sort_keys_desc = 0;
+    int sort_keys = 0, sort_keys_desc = 0, validate_utf8 = 0;
     int view_arg = JP_VIEW_TREE;
     int view_set = 0;
     const char *theme_arg = "light";
@@ -1355,6 +1371,7 @@ int main(int argc, char **argv)
         if (!strcmp(a, "--compact")) { compact = 1; continue; }
         if (!strcmp(a, "--check")) { check = 1; continue; }
         if (!strcmp(a, "--sort-keys")) { sort_keys = 1; continue; }
+        if (!strcmp(a, "--validate-utf8")) { validate_utf8 = 1; continue; }
         if (!strncmp(a, "--sort-keys=", 12)) {
             const char *v = a + 12;
             if (!strcmp(v, "asc") || !strcmp(v, "ascending")) { sort_keys = 1; sort_keys_desc = 0; }
@@ -1473,6 +1490,11 @@ int main(int argc, char **argv)
             return 1;
         }
         free(buf);
+        if (validate_utf8 && !json_validate_utf8(doc.root)) {
+            fprintf(stderr, "jsonpretty: invalid UTF-8 in JSON string or object key\n");
+            json_doc_free(&doc);
+            return 1;
+        }
         if (sort_keys) json_sort_keys(doc.root, sort_keys_desc ? -1 : 1);
         if (check) {
             json_doc_free(&doc);
@@ -1498,6 +1520,7 @@ int main(int argc, char **argv)
         return 0;
     }
 
+    g_validate_utf8 = validate_utf8;
     JsonApp *s = (JsonApp *)calloc(1, sizeof(JsonApp));
     if (!s) { fprintf(stderr, "jsonpretty: out of memory\n"); return 1; }
     s->indent = indent;

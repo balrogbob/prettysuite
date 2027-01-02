@@ -142,7 +142,7 @@ jsonpretty --query PATH [--compact] FILE
 - **Query semantics differ by view** as described (Tree exact path, Source substring search, Diff path substring jump). Tree selection updates the query bar to the canonical path unless the query field is focused.
 - **Diff** is structural: object key order and numeric formatting differences (`1` vs `1.0`) do not count; values longer than the preview cap are shown clipped; full JSON equality is exact by structure with numeric comparison via double (very large integers beyond double precision compare equal if mathematically equal numerically under double arithmetic). Added/removed subtrees are one row. Diff rows are capped at 5000.
 - **Tree** expansion state is kept per node; there is no Expand-all/Collapse-all. Very deep nodes clamp indentation but remain selectable. The root is expanded on load; all other nodes start collapsed, and path queries expand ancestors.
-- **No UTF-8 validation or Unicode case folding**; non-ASCII bytes pass through. No YAML/TOML, JSON5, JSONPath expressions, wildcards, editing or export besides formatted output/clipboard. (Recursive object-key sorting is available via `--sort-keys` / Ctrl+K; see Round 243 below.)
+- **Optional strict UTF-8 validation** via `--validate-utf8` (see Round 246 below); without it non-ASCII bytes pass through as before. No Unicode case folding, YAML/TOML, JSON5, JSONPath expressions, wildcards, editing or export besides formatted output/clipboard. (Recursive object-key sorting is available via `--sort-keys` / Ctrl+K; see Round 243 below.)
 
 ## Building, layout and tests
 
@@ -209,3 +209,13 @@ Original jsonpretty code is Apache-2.0 (see [`LICENSE`](LICENSE)); see [`NOTICE`
 - **`Ctrl+Shift+C`** copies the complete current document as formatted JSON (respecting the selected indentation and any key sorting) from Tree or Diff as well as Source. Plain `Ctrl+C` keeps its view-specific behavior: selected node compact JSON in Tree, whole formatted source in Source, selected path in Diff. The status confirms `Copied whole formatted document (N bytes)` or reports no document/clipboard unavailable.
 - **`Ctrl+E`** expands every object/array node recursively; **`Ctrl+Shift+E`** collapses all descendants so only the root row remains. Both reset selection/scroll to the root, rebuild the tree and refresh the query path; the read-only file is never changed.
 - Verification: `tests/test_json_sort.py` now drives a built Linux jsonpretty window through the shared raw-X11 synthetic driver: **19 WSL checks** versus **14 Windows headless checks**. Real Ctrl+E, Ctrl+Shift+E and Ctrl+Shift+C events produced distinct valid 1000×700 PNG captures for expanded, collapsed and whole-document-copy status states. Native Windows and Linux binaries were rebuilt; all 23 Linux apps still compile.
+
+
+### Strict UTF-8 validation (Round 246)
+
+`--validate-utf8` asks jsonpretty to reject malformed raw UTF-8 bytes in decoded string values and object keys, in headless modes (`--format`, `--compact`, `--query`, `--check`) and GUI startup (initial file error state or picker error dialog). It validates JSON's unescaped raw bytes after escape decoding, so valid `\uXXXX` surrogate-pair escapes remain accepted and become well-formed UTF-8.
+
+- Rejects lone continuation bytes, invalid lead bytes (`C0/C1/F5..FF`), truncated 2/3/4-byte sequences, bad continuation bytes, overlong forms (`E0 80 ..`), UTF-8 encoded surrogates (`ED A0..BF`), values above `U+10FFFF` (`F4 90..`) and surrogates encoded in UTF-8. Accepts NUL escapes and all canonical boundary sequences (`U+0080`, `U+07FF`, `U+0800`, `U+D7FF`, `U+E000`, `U+FFFF`, `U+10000`, `U+10FFFF`).
+- Default behavior is unchanged/permissive for raw non-ASCII bytes; the input file is never modified. JSON syntax errors still report the parser's own line/column diagnostic before UTF-8 validation.
+- Engine API: `json_utf8_valid(const char *s, size_t len)` and `json_validate_utf8(const JNode *node)` in `src/json.c`.
+- Verification: `tests/test_json_validate.py` passes **48 checks on native Windows and Linux ELF**: seven valid documents (ASCII, escapes/emoji, raw accented/Unicode, Unicode keys, NUL, boundary sequences), twelve malformed value/key cases each rejected with `--format --validate-utf8` and `--check --validate-utf8` while remaining permissive without the flag, parser-error precedence, and deterministic GUI error-state versus valid-state 1280×840 PNG captures. Native and Linux jsonpretty rebuilt; all 23 Linux apps compile.

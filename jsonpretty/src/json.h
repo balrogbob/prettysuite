@@ -64,6 +64,10 @@ void json_format(const JNode *node, PcBuf *out, int indent);
 /* Recursively sort object members by key (UTF-8 byte order); arrays keep
  * their element order. Duplicate keys are stable. descending<0 reverses. */
 void json_sort_keys(JNode *node, int descending);
+/* Strict UTF-8 well-formedness (no overlongs, surrogates or >U+10FFFF). */
+int json_utf8_valid(const char *s, size_t len);
+/* Validate every decoded string value and object key in a document. */
+int json_validate_utf8(const JNode *node);
 void json_write_quoted(PcBuf *out, const char *s, size_t len);
 void json_write_key_path(PcBuf *out, const char *key, size_t keylen);
 void json_path_of(const JNode *node, PcBuf *out);

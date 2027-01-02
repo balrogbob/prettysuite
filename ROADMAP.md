@@ -1046,8 +1046,9 @@ shared `pui` shell. Implemented and verified; see
   Linux ELF about 448 KB.
 - [ ] Optional backlog: YAML/TOML, JSON5/comments, jq-style filters/wildcards/
   recursive descent, in-app editing/save, whole-document copy in Tree/Diff
-  views, diff color highlighting within values, UTF-8 validation, per-node
-  search in large documents. *(Ascending/descending recursive stable object-key
+  views, diff color highlighting within values, per-node search in large
+  documents. *(Optional strict UTF-8 validation via engine API and
+  `--validate-utf8` is implemented and tested, Round 246. Ascending/descending recursive stable object-key
   sorting via engine API, `--sort-keys` and Ctrl+K is implemented and verified,
   Round 243. Whole-document copy via Ctrl+Shift+C in Tree/Diff and recursive
   expand-all/collapse-all via Ctrl+E / Ctrl+Shift+E are implemented and

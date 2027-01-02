@@ -635,6 +635,46 @@ void json_sort_keys(JNode *node, int descending)
     }
 }
 
+int json_utf8_valid(const char *s, size_t len)
+{
+    const unsigned char *p = (const unsigned char *)(s ? s : "");
+    size_t i = 0;
+    while (i < len) {
+        unsigned c = p[i];
+        if (c < 0x80) { i++; continue; }
+        size_t n = 0;
+        unsigned lo = 0x80, hi = 0xBF;
+        if (c >= 0xC2 && c <= 0xDF) { n = 1; }
+        else if (c == 0xE0) { n = 2; lo = 0xA0; }
+        else if ((c >= 0xE1 && c <= 0xEC) || c == 0xEE || c == 0xEF) { n = 2; }
+        else if (c == 0xED) { n = 2; hi = 0x9F; }
+        else if (c == 0xF0) { n = 3; lo = 0x90; }
+        else if (c >= 0xF1 && c <= 0xF3) { n = 3; }
+        else if (c == 0xF4) { n = 3; hi = 0x8F; }
+        else return 0;
+        if (i + n >= len) return 0;
+        if (p[i + 1] < lo || p[i + 1] > hi) return 0;
+        for (size_t k = 2; k <= n; k++)
+            if (p[i + k] < 0x80 || p[i + k] > 0xBF) return 0;
+        i += n + 1;
+    }
+    return 1;
+}
+
+int json_validate_utf8(const JNode *node)
+{
+    if (!node) return 1;
+    if (node->type == JSON_STRING)
+        return json_utf8_valid(node->str, node->len);
+    for (int i = 0; i < node->nkids; i++) {
+        const JNode *k = node->kids[i];
+        if (!k) continue;
+        if (k->key && k->keylen && !json_utf8_valid(k->key, k->keylen)) return 0;
+        if (!json_validate_utf8(k)) return 0;
+    }
+    return 1;
+}
+
 void json_format(const JNode *node, PcBuf *out, int indent)
 {
     format_node(node, out, indent, 0);
