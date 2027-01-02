@@ -715,7 +715,7 @@ verified; see [`prettybox/README.md`](prettybox/README.md).
 - [ ] Further v2 backlog (all principal modes are now present): extended
   `awk` (user functions, getline, redirection/pipes/system, multidimensional
   subscripts, ARGV/ENVIRON), grep
-  context/binary-file options, extended `sed` commands/backrefs/options,
+  binary-file options, extended `sed` commands/backrefs/options,
   remaining find/xargs options
   (`find -exec ... +`/`-execdir`/`-printf`/`-newer`, `xargs -a/-E/-s/-x/-p`),
   and extended archive options (tar append/update/delete or bzip2/xz, encrypted
@@ -728,7 +728,9 @@ verified; see [`prettybox/README.md`](prettybox/README.md).
   df `-i`, `-T`, human inode/quantity formatting and custom `--output`
   fields/order are implemented and tested, Round 251. `-a`/`-l` now enumerate
   `/proc/self/mounts` on Linux (all vs local/network filtering) and fall back
-  to the current filesystem on native Windows, Round 252.)*
+  to the current filesystem on native Windows, Round 252. grep context output
+  `-A/-B/-C`, long forms and legacy `-NUM` with grouping/prefixes/max-count
+  is implemented and tested, Round 253; binary-file options remain backlog.)*
 - [x] Installer/profile alias symlinks/wrappers for a pretty-only PATH (suite
   root `install.ps1`/`install.sh` create `.cmd` wrappers or relative symlinks
   for all 66 modes, plus `env-pretty` private PATH profiles); natural-language/

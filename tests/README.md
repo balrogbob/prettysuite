@@ -41,6 +41,7 @@ release preflight. `PRETTY_TEST_PYTHON` overrides the interpreter used by the
   engine unit in `c/chk_reuse_test.c` (38 assertions for incremental verify
   cache reuse/invalidation).
 - `test_json_validate.py` — jsonpretty optional strict UTF-8 validation for strings/keys in headless and GUI states (48 checks, Windows + Linux).
+- `test_prettybox_grep_context.py` — grep -A/-B/-C/--context grouping, prefixes, max-count and summary-mode interactions on Windows and Linux (47 checks).
 - `test_prettybox_stat_f.py` — portable filesystem status/output directives via `prettybox stat -f` on Windows and Linux (29 checks).
 - `test_andoc_vendor_fixes.py` — compiles and runs AndoC issue #32 regressions natively through the vendored `andoc.exe`/`andoc++.exe`: held pthread mutex/rwlock try-lock results, aligned `new[]`/`delete[]`, and `std::random_device`.
 - `test_prettybox_df_modes.py` — df inode/type/human modes and custom `--output` columns; signed drvfs inode accounting on Linux (56 Windows / 53 Linux checks); mount-table enumeration for `-a/-l` on Linux with native fallback.

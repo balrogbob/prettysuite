@@ -44,6 +44,7 @@ typedef struct {
     int word, whole;
     int have_max;
     int max_count;
+    int before, after;
     char *includes[GREP_MAX_FILTERS];
     int nincludes;
     char *excludes[GREP_MAX_FILTERS];
@@ -264,6 +265,23 @@ static void grep_write_prefix(const GrepOpts *o, const char *label, int lineno, 
     if (have_line && o->line_num) printf("%d:", lineno);
 }
 
+static void grep_write_context_prefix(const GrepOpts *o, const char *label, int lineno)
+{
+    int any = 0;
+    if (o->with_name && label) { fputs(label, stdout); fputc('-', stdout); any = 1; }
+    if (o->line_num) { printf("%d-", lineno); any = 1; }
+    (void)any;
+}
+
+static void grep_emit_context_line(const GrepOpts *o, const char *label, int lineno,
+                                   const char *line, size_t len)
+{
+    if (o->quiet || o->count || o->list_match || o->list_nomatch || o->only) return;
+    grep_write_context_prefix(o, label, lineno);
+    if (len) fwrite(line, 1, len, stdout);
+    fputc('\n', stdout);
+}
+
 static int grep_emit_line(const GrepOpts *o, const char *label, int lineno, const char *line,
                           size_t len, int is_selected, int any_match)
 {
@@ -319,6 +337,16 @@ static int grep_file(const GrepOpts *o, const char *path, FILE *fp, const char *
     int lineno = 0;
     int selected_lines = 0;
     int selected_any = 0;
+    int context_mode = (o->before > 0 || o->after > 0) && !o->count && !o->quiet &&
+                       !o->list_match && !o->list_nomatch && !o->only;
+    typedef struct { size_t start, end; int lineno; } CtxLine;
+    CtxLine *ring = NULL;
+    int ring_head = 0, ring_n = 0;
+    int last_printed = 0, after_remaining = 0, stopping = 0;
+    if (context_mode && o->before > 0) {
+        ring = (CtxLine *)calloc((size_t)o->before, sizeof(CtxLine));
+        if (!ring) { free(data); return -1; }
+    }
     while (pos < len) {
         size_t start = pos;
         while (pos < len && data[pos] != '\n') pos++;
@@ -326,8 +354,11 @@ static int grep_file(const GrepOpts *o, const char *path, FILE *fp, const char *
         if (end > start && data[end - 1] == '\r') end--;
         lineno++;
         size_t from = 0, s = 0, l = 0;
-        int matched = grep_find_any(o, data + start, end - start, from, &s, &l);
-        int selected = o->invert ? !matched : matched;
+        int matched = 0, selected = 0;
+        if (!stopping) {
+            matched = grep_find_any(o, data + start, end - start, from, &s, &l);
+            selected = o->invert ? !matched : matched;
+        }
         if (selected) {
             selected_lines++;
             selected_any = 1;
@@ -335,18 +366,61 @@ static int grep_file(const GrepOpts *o, const char *path, FILE *fp, const char *
                 if (!o->quiet && label) { fputs(label, stdout); fputc('\n', stdout); }
                 break;
             }
+            if (context_mode) {
+                /* Print the unprinted tail of the before-ring, then the match. */
+                int first_ctx = -1;
+                if (ring && ring_n) {
+                    int oldest = ring_head - ring_n;
+                    if (oldest < 0) oldest += o->before;
+                    for (int k = 0; k < ring_n; k++) {
+                        CtxLine *c = &ring[(oldest + k) % o->before];
+                        if (c->lineno <= last_printed) continue;
+                        if (first_ctx < 0) {
+                            first_ctx = c->lineno;
+                            if (last_printed > 0 && c->lineno > last_printed + 1) fputs("--\n", stdout);
+                        }
+                        grep_emit_context_line(o, label, c->lineno, data + c->start, c->end - c->start);
+                        last_printed = c->lineno;
+                    }
+                }
+                if (last_printed > 0 && lineno > last_printed + 1) fputs("--\n", stdout);
+            }
             if (!o->count && !o->quiet) grep_emit_line(o, label, lineno, data + start, end - start, 1, matched);
+            if (context_mode) { last_printed = lineno; after_remaining = o->after; }
             if (o->quiet) {
+                free(ring);
                 free(data);
                 return 1;
             }
-            if (o->have_max && selected_lines >= o->max_count) break;
+            if (o->have_max && selected_lines >= o->max_count) {
+                if (!context_mode || after_remaining == 0) break;
+                stopping = 1;
+            }
+        } else if (stopping) {
+            if (after_remaining > 0) {
+                grep_emit_context_line(o, label, lineno, data + start, end - start);
+                last_printed = lineno;
+                after_remaining--;
+            }
+            if (after_remaining == 0) break;
+        } else if (!selected && context_mode && after_remaining > 0) {
+            grep_emit_context_line(o, label, lineno, data + start, end - start);
+            last_printed = lineno;
+            after_remaining--;
         } else if (o->list_nomatch) {
             /* keep scanning to confirm there are no selected lines */
+        }
+        if (ring && !stopping) {
+            ring[ring_head].start = start;
+            ring[ring_head].end = end;
+            ring[ring_head].lineno = lineno;
+            ring_head = (ring_head + 1) % o->before;
+            if (ring_n < o->before) ring_n++;
         }
         if (pos >= len) break;
         pos++;
     }
+    free(ring);
     if (!o->quiet) {
         if (o->count) {
             if (o->with_name && label) { fputs(label, stdout); fputc(':', stdout); }
@@ -455,8 +529,10 @@ static void grep_usage(void)
            "  -o, -w, -x, -q, -s      only matching, word/line match, quiet, no messages\n"
            "  -r, -R                  recurse into directories\n"
            "  -h, -H, -m N            suppress/force filenames, stop after N matches/file\n"
+           "  -A N, -B N, -C N        print N lines after/before/around matches\n"
+           "  --after-context=N, --before-context=N, --context[=N]  long context forms\n"
            "  --include=GLOB, --exclude=GLOB   recursive filename filters\n"
-           "Supported subset: no context lines (-A/-B/-C), binary-file special cases,\n"
+           "Supported subset: context does not combine with -o/-c/-q/-l/-L; no binary-file special cases,\n"
            "color, PCRE, or -z/--null-data; multiple patterns use the leftmost match.\n");
 }
 
@@ -514,14 +590,36 @@ int pb_grep(int argc, char **argv, const char *name)
                 o.have_max = 1; o.max_count = (int)v;
                 continue;
             }
+            if (!strncmp(a, "--after-context=", 16) || !strncmp(a, "--before-context=", 17) ||
+                !strncmp(a, "--context=", 10)) {
+                const char *val = strchr(a, '=') + 1;
+                long long v = 0;
+                if (pb_parse_ll(val, &v) != 0 || v < 0 || v > 1000000) {
+                    pb_err("invalid context length");
+                    goto done;
+                }
+                if (!strncmp(a, "--after-context=", 16)) o.after = (int)v;
+                else if (!strncmp(a, "--before-context=", 17)) o.before = (int)v;
+                else { o.before = (int)v; o.after = (int)v; }
+                continue;
+            }
+            if (!strcmp(a, "--context")) { o.before = 3; o.after = 3; continue; }
             pb_err("unknown option %s", a);
             goto done;
         }
         if (a[0] == '-' && a[1]) {
+            if (a[1] >= '0' && a[1] <= '9') {
+                long long v = 0;
+                if (pb_parse_ll(a + 1, &v) != 0 || v < 0 || v > 1000000) {
+                    pb_err("invalid context length"); goto done;
+                }
+                o.before = o.after = (int)v;
+                continue;
+            }
             for (size_t k = 1; a[k]; k++) {
                 char c = a[k];
                 const char *arg = NULL;
-                if (c == 'e' || c == 'f' || c == 'm') {
+                if (c == 'e' || c == 'f' || c == 'm' || c == 'A' || c == 'B' || c == 'C') {
                     if (a[k + 1]) arg = a + k + 1;
                     else if (i + 1 < argc) arg = argv[++i];
                     else { pb_err("option -%c needs an argument", c); goto done; }
@@ -537,10 +635,18 @@ int pb_grep(int argc, char **argv, const char *name)
                             pb_err("%s", err); goto done;
                         }
                         have_pattern_opt = 1;
-                    } else {
+                    } else if (c == 'm') {
                         long long v = 0;
                         if (pb_parse_ll(arg, &v) != 0 || v < 0) { pb_err("invalid -m count"); goto done; }
                         o.have_max = 1; o.max_count = (int)v;
+                    } else {
+                        long long v = 0;
+                        if (pb_parse_ll(arg, &v) != 0 || v < 0 || v > 1000000) {
+                            pb_err("invalid context length"); goto done;
+                        }
+                        if (c == 'A') o.after = (int)v;
+                        else if (c == 'B') o.before = (int)v;
+                        else { o.before = (int)v; o.after = (int)v; }
                     }
                     break;
                 }
