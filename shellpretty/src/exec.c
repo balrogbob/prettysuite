@@ -2292,9 +2292,9 @@ static int sp_do_read(Cmd *node, char **v, int n)
         deadline = now0 + timeout_val;
     }
     if (prompt && isatty(rfd)) { fputs(prompt, stderr); fflush(stderr); }
-    PcBuf line; memset(&line, 0, sizeof(line)); pc_buf_init(&line); char ch = 0; int gotany = 0; int more = 0; int nread = 0; int complete = 0; int timed_out = 0;
+    PcBuf line; memset(&line, 0, sizeof(line)); pc_buf_init(&line); char ch = 0; int gotany = 0; int more = 0; int nread = 0; int complete = 0; int timed_out = 0; int saw_delim = 0;
     do {
-        more = 0; int saw_nl = 0; int saw_delim = 0;
+        more = 0; int saw_nl = 0; saw_delim = 0;
         for (;;) {
             if (nchars >= 0 && nread >= nchars) break;
             if (timeout_given) {
@@ -2309,7 +2309,8 @@ static int sp_do_read(Cmd *node, char **v, int n)
             if (!raw && exact_n && ch == '\\') {
                 char ch2 = 0; ssize_t r2 = read(rfd, &ch2, 1);
                 if (r2 == 1) { pc_buf_appendc(&line, ch2); nread++; continue; }
-                pc_buf_appendc(&line, ch); nread++; break;
+                /* trailing unescaped backslash at EOF is discarded and not counted */
+                break;
             }
             if (ch == delim && !exact_n) { if (delim == '\n') saw_nl = 1; saw_delim = 1; break; }
             pc_buf_appendc(&line, ch); nread++;
@@ -2318,7 +2319,18 @@ static int sp_do_read(Cmd *node, char **v, int n)
         if (!exact_n && delim == '\n' && line.len && line.s[line.len - 1] == '\r') line.len--;
         if (!raw && !exact_n && saw_nl && line.len && line.s[line.len - 1] == '\\') { line.len--; more = 1; }
     } while (more);
-    if (!gotany) { pc_buf_free(&line); return timed_out ? 142 : 1; }
+    if (!raw && !exact_n && !saw_delim && nchars < 0 && line.len) {
+        size_t tb = 0; while (tb < line.len && line.s[line.len - 1 - tb] == '\\') tb++;
+        if ((tb & 1u) != 0) line.len--;
+    }
+    if (!gotany) {
+        if (!timed_out) {
+            int nvars0 = n - i;
+            if (nvars0 <= 0) var_set("REPLY", "", 0);
+            else for (int zk = 0; zk < nvars0; zk++) var_set(v[i + zk], "", 0);
+        }
+        pc_buf_free(&line); return timed_out ? 142 : 1;
+    }
     int read_rc = complete ? 0 : (timed_out ? 142 : 1);
     if (line.s) line.s[line.len] = 0;
     const char *lp = line.s ? line.s : "";
