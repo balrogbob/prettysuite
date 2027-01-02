@@ -36,6 +36,82 @@ static int iswordreserved(const char *s) { return !strcmp(s, "{") || !strcmp(s, 
 
 /* Lex full source; here-doc bodies are collected when the newline ending the
  * command is reached and stored on the already-emitted here-doc token. */
+/* ------- end of a quoted string or substitution, shared by lexer and expander -------
+ * Both must agree where "...", $(...), ${...} and `...` end, so both call these.
+ * Each gets the first byte after the opener and returns the closer, or NULL. */
+static const char *skip_heredoc_word(const char *q, char *word, size_t cap, int *strip)
+{
+    size_t n = 0; char quote = 0;
+    *strip = 0; if (*q == '-') { *strip = 1; q++; }
+    while (*q == ' ' || *q == '\t') q++;
+    for (; *q; q++) {
+        if (quote) { if (*q == quote) { quote = 0; continue; } }
+        else if (*q == '\'' || *q == '"') { quote = *q; continue; }
+        else if (*q == '\\' && q[1]) q++;
+        else if (isspace((unsigned char)*q) || strchr(";&|<>()", *q)) break;
+        if (n + 1 < cap) word[n++] = *q;
+    }
+    word[n] = 0; return q;
+}
+static const char *skip_heredoc_body(const char *q, const char *word, int strip)
+{
+    size_t wl = strlen(word);
+    while (*q) {
+        const char *e = strchr(q, '\n'), *s = q; size_t l;
+        if (strip) while (*s == '\t') s++;
+        l = e ? (size_t)(e - s) : strlen(s);
+        if (l && s[l - 1] == '\r') l--;
+        if (l == wl && !memcmp(s, word, wl)) return e ? e + 1 : s + l;
+        if (!e) return q + strlen(q);
+        q = e + 1;
+    }
+    return q;
+}
+const char *sp_skip_dquote(const char *q)
+{
+    while (*q && *q != '"') {
+        const char *e;
+        if (*q == '\\' && q[1]) { q += 2; continue; }
+        if (*q == '$' && (q[1] == '(' || q[1] == '{')) { e = sp_skip_subst(q + 2, q[1] == '(' ? ')' : '}'); if (!e) return NULL; q = e + 1; continue; }
+        if (*q == '`') { for (q++; *q && *q != '`'; q++) if (*q == '\\' && q[1]) q++; if (!*q) return NULL; }
+        q++;
+    }
+    return *q ? q : NULL;
+}
+/* close is ')' for $( <( >( and '}' for ${ */
+const char *sp_skip_subst(const char *q, char close)
+{
+    int code = close == ')' && *q != '(';   /* not $((...)): comments, here-documents and case exist */
+    int depth = 0, incase = 0, start = 1;   /* start: a command word may begin here */
+    struct { char word[64]; int strip; } here[8]; int nh = 0;
+    while (*q) {
+        const char *e; char c = *q;
+        if (c == '\\' && q[1]) { q += 2; start = 0; continue; }
+        if (c == '\'' && close == ')') { q = strchr(q + 1, '\''); if (!q) return NULL; q++; start = 0; continue; }
+        if (c == '"' && close == ')') { q = sp_skip_dquote(q + 1); if (!q) return NULL; q++; start = 0; continue; }
+        if (c == '`') { for (q++; *q && *q != '`'; q++) if (*q == '\\' && q[1]) q++; if (!*q) return NULL; q++; start = 0; continue; }
+        if (c == '$' && (q[1] == '(' || q[1] == '{')) { e = sp_skip_subst(q + 2, q[1] == '(' ? ')' : '}'); if (!e) return NULL; q = e + 1; start = 0; continue; }
+        if (code) {
+            if (c == '#' && (isspace((unsigned char)q[-1]) || strchr(";&|(", q[-1]))) { while (*q && *q != '\n') q++; continue; }
+            if (c == '(' && q[1] == '(' && start) { e = sp_skip_subst(q + 1, ')'); if (!e) return NULL; q = e + 1; start = 0; continue; }
+            if (c == '<' && q[1] == '<' && q[2] == '<') { q += 3; continue; }
+            if (c == '<' && q[1] == '<') { if (nh == 8) return NULL; q = skip_heredoc_word(q + 2, here[nh].word, sizeof(here[nh].word), &here[nh].strip); nh++; continue; }
+            if (c == '\n') { q++; for (int k = 0; k < nh; k++) q = skip_heredoc_body(q, here[k].word, here[k].strip); nh = 0; start = 1; continue; }
+            if (start && isalpha((unsigned char)c)) {
+                size_t l = 0; while (isalnum((unsigned char)q[l]) || q[l] == '_') l++;
+                start = (l == 2 && (!memcmp(q, "do", 2) || !memcmp(q, "if", 2))) || (l == 4 && (!memcmp(q, "then", 4) || !memcmp(q, "else", 4) || !memcmp(q, "elif", 4))) || (l == 5 && (!memcmp(q, "while", 5) || !memcmp(q, "until", 5)));
+                if (l == 4 && !memcmp(q, "case", 4)) incase++; else if (l == 4 && incase && !memcmp(q, "esac", 4)) incase--;
+                q += l; continue;
+            }
+        }
+        if (close == ')' && c == '(') { depth++; start = 1; q++; continue; }
+        if (c == close) { if (depth) depth--; else if (!(code && incase)) return q; q++; start = 1; continue; }   /* in a case, ')' ends a pattern */
+        if (strchr(";&|{!", c)) start = 1; else if (!isspace((unsigned char)c)) start = 0;
+        q++;
+    }
+    return NULL;
+}
+
 static int lex_all(const char *src, char *err, size_t ec)
 {
     int i = 0, line = 1; int pend[32], np = 0;
@@ -67,18 +143,9 @@ static int lex_all(const char *src, char *err, size_t ec)
         if (c == '#') { while (i < n && src[i] != '\n') i++; continue; }
         int sl = line;
         if ((c == '<' || c == '>') && src[i + 1] == '(') {
-            size_t j = (size_t)i + 2; int pdepth = 1; char pq = 0;
-            while (j < (size_t)n && pdepth > 0) {
-                char pc = src[j];
-                if (pq) { if (pc == '\\' && pq == '"' && j + 1 < (size_t)n) { j += 2; continue; } if (pc == pq) pq = 0; if (pc == '\n') line++; j++; continue; }
-                if (pc == '\\' && j + 1 < (size_t)n) { if (src[j + 1] == '\n') line++; j += 2; continue; }
-                if (pc == '\'' || pc == '"') { pq = pc; j++; continue; }
-                if (pc == '(') pdepth++;
-                else if (pc == ')') { pdepth--; if (pdepth == 0) break; }
-                if (pc == '\n') line++;
-                j++;
-            }
-            if (pdepth != 0) { snprintf(err, ec, "line %d: unterminated process substitution", sl); return -1; }
+            const char *e = sp_skip_subst(src + i + 2, ')');
+            if (!e) { snprintf(err, ec, "line %d: unterminated process substitution", sl); return -1; }
+            size_t j = (size_t)(e - src); for (const char *z = src + i; z < e; z++) if (*z == '\n') line++;
             tok(TW, src + i, j + 1 - (size_t)i, sl); i = (int)j + 1; continue;
         }
         if (c == '(' && src[i + 1] == '(') {
@@ -173,6 +240,12 @@ static int lex_all(const char *src, char *err, size_t ec)
             c = (unsigned char)src[i];
             if (c == '\\') { if (src[i + 1] == '\n') { i += 2; line++; continue; } pc_buf_appendc(&w, src[i++]); if (i < n) pc_buf_appendc(&w, src[i++]); continue; }
             if (c == '\'' || c == '"') {
+                if (c == '"') {
+                    const char *e = sp_skip_dquote(src + i + 1);
+                    if (!e) { snprintf(err, ec, "line %d: unterminated quote", sl); pc_buf_free(&w); return -1; }
+                    for (; src + i < e; i++) { if (src[i] == '\n') line++; pc_buf_appendc(&w, src[i]); }
+                    pc_buf_appendc(&w, src[i++]); continue;
+                }
                 char q = (char)c; pc_buf_appendc(&w, q); i++;
                 while (i < n && src[i] != q) {
                     if (q == '"' && src[i] == '\\' && i + 1 < n) { pc_buf_appendc(&w, src[i++]); pc_buf_appendc(&w, src[i++]); continue; }
@@ -189,43 +262,15 @@ static int lex_all(const char *src, char *err, size_t ec)
                 pc_buf_appendc(&w, src[i++]); continue;
             }
             if ((c == '<' || c == '>') && i + 1 < n && src[i + 1] == '(') {
-                pc_buf_appendc(&w, src[i++]); pc_buf_appendc(&w, src[i++]); int pd = 1; char pq = 0;
-                while (i < n && pd > 0) {
-                    char pc = src[i];
-                    if (pq) { if (pc == '\\' && pq == '"' && i + 1 < n) { pc_buf_appendc(&w, src[i++]); pc_buf_appendc(&w, src[i++]); continue; } if (pc == pq) pq = 0; if (pc == '\n') line++; pc_buf_appendc(&w, src[i++]); continue; }
-                    if (pc == '\\' && i + 1 < n) { if (src[i + 1] == '\n') line++; pc_buf_appendc(&w, src[i++]); pc_buf_appendc(&w, src[i++]); continue; }
-                    if (pc == '\'' || pc == '"') pq = pc;
-                    else if (pc == '(') pd++;
-                    else if (pc == ')') pd--;
-                    if (pc == '\n') line++;
-                    pc_buf_appendc(&w, src[i++]);
-                }
-                if (pd) { snprintf(err, ec, "line %d: unterminated process substitution", sl); pc_buf_free(&w); return -1; }
+                const char *e = sp_skip_subst(src + i + 2, ')');
+                if (!e) { snprintf(err, ec, "line %d: unterminated process substitution", sl); pc_buf_free(&w); return -1; }
+                for (; src + i <= e; i++) { if (src[i] == '\n') line++; pc_buf_appendc(&w, src[i]); }
                 continue;
             }
             if (c == '$' && i + 1 < n && (src[i + 1] == '(' || src[i + 1] == '{')) {
-                int par = src[i + 1] == '('; char open = src[i + 1], close = par ? ')' : '}';
-                pc_buf_appendc(&w, src[i++]); pc_buf_appendc(&w, src[i++]); int depth = 1;
-                while (i < n && depth > 0) {
-                    unsigned char d = (unsigned char)src[i];
-                    if (d == '\\' && i + 1 < n) { pc_buf_appendc(&w, src[i++]); pc_buf_appendc(&w, src[i++]); continue; }
-                    if (d == '\'' && par) { pc_buf_appendc(&w, src[i++]); while (i < n && src[i] != '\'') { if (src[i] == '\n') line++; pc_buf_appendc(&w, src[i++]); } if (i < n) pc_buf_appendc(&w, src[i++]); continue; }
-                    if (d == '"' && par) {
-                        pc_buf_appendc(&w, src[i++]);
-                        while (i < n && src[i] != '"') {
-                            if (src[i] == '\\' && i + 1 < n) pc_buf_appendc(&w, src[i++]);
-                            if (src[i] == '\n') line++;
-                            pc_buf_appendc(&w, src[i++]);
-                        }
-                        if (i < n) pc_buf_appendc(&w, src[i++]);
-                        continue;
-                    }
-                    if (d == open) depth++;
-                    else if ((char)d == close) depth--;
-                    if (d == '\n') line++;
-                    pc_buf_appendc(&w, src[i++]);
-                }
-                if (depth) { snprintf(err, ec, "line %d: unterminated $%c", sl, open); pc_buf_free(&w); return -1; }
+                const char *e = sp_skip_subst(src + i + 2, src[i + 1] == '(' ? ')' : '}');
+                if (!e) { snprintf(err, ec, "line %d: unterminated $%c", sl, src[i + 1]); pc_buf_free(&w); return -1; }
+                for (; src + i <= e; i++) { if (src[i] == '\n') line++; pc_buf_appendc(&w, src[i]); }
                 continue;
             }
             if (c == '$' && i + 1 < n && src[i + 1] == '\'') {

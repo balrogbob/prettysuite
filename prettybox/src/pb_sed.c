@@ -86,7 +86,7 @@ static void sed_usage(void)
            "  -e SCRIPT                 add a script (repeatable)\n"
            "  -f FILE                   read script from FILE (repeatable)\n"
            "  -i[SUFFIX]                edit files in place, optionally saving SUFFIX backup\n"
-           "  -E, -r, --regexp-extended accepted; the regex engine is ERE-style\n"
+           "  -E, -r, --regexp-extended use extended regular expressions\n"
            "  -s, --separate            process files as separate streams\n"
            "Commands: [ADDR[,ADDR2]][!] s<d>REGEX<d>REPL<d>[gipN] | y<d>SRC<d>DST<d>\n"
            "          | a\\ TEXT | i\\ TEXT | c\\ TEXT (GNU-style a TEXT accepted too)\n"
@@ -106,17 +106,45 @@ static void sed_usage(void)
            "own address/negation and may nest; a group whose address does not\n"
            "match skips its entire body on that line.\n"
            "Scripts may separate commands with ; or newline.\n"
-           "Subset: no capture-group backreferences (\\1..\\9), no e command, no\n"
+           "\\1..\\9 in the replacement insert groups. Subset: no e command, no\n"
            "q exit code, no -z/--null-data or in-place\n"
-           "editing of standard input. Pattern syntax is the searchpretty engine's\n"
-           "ERE-style syntax even without -E.\n");
+           "editing of standard input. Without -E patterns are basic regular\n"
+           "expressions: \\( \\) \\{ \\} \\+ \\? \\| are the operators.\n");
+}
+
+static int sed_ere; /* -E / -r */
+
+/* The engine reads ERE. Without -E a sed pattern is a BRE: there \( \) \{ \} \+ \? \|
+ * are the operators and the bare characters are literal. */
+static char *sed_to_ere(const char *p)
+{
+    PcBuf b; size_t n; const char *s = p; int first = 1;
+    if (sed_ere) return pb_xstrdup(p);
+    pc_buf_init(&b);
+    while (*p) {
+        if (*p == '\\' && p[1]) {
+            if (!strchr("(){}+?|", p[1])) pc_buf_append(&b, p, 1);
+            first = p[1] == '(' || p[1] == '|';
+            pc_buf_append(&b, p + 1, 1); p += 2; continue;
+        }
+        if (*p == '[') {
+            const char *e = p + 1; if (*e == '^') e++; if (*e == ']') e++;
+            while (*e && *e != ']') { if (*e == '[' && e[1] && strchr(":.=", e[1])) { char k = e[1]; for (e += 2; *e && !(*e == k && e[1] == ']'); e++) { } if (*e) e++; } if (*e) e++; }
+            if (*e) e++;
+            pc_buf_append(&b, p, (size_t)(e - p)); p = e; first = 0; continue;
+        }
+        if (strchr("(){}+?|", *p) || (*p == '*' && first) || (*p == '^' && !first) || (*p == '$' && p[1] && !(p[1] == '\\' && (p[2] == ')' || p[2] == '|')))) pc_buf_append(&b, "\\", 1);
+        first = *p == '^' && (first || p == s);
+        pc_buf_append(&b, p++, 1);
+    }
+    n = b.len; { char *r = pc_buf_take(&b, &n); return r ? r : pb_xstrdup(""); }
 }
 
 static int sed_add_regex(SedAddr *a, const char *pat, int icase, char *err, size_t errcap)
 {
     if (!pat[0]) { snprintf(err, errcap, "empty regular expression"); return -1; }
     a->pat = pb_xstrdup(pat);
-    a->re = se_regex_compile(a->pat, icase, err, errcap);
+    { char *ere = sed_to_ere(a->pat); a->re = se_regex_compile(ere, icase, err, errcap); free(ere); }
     if (!a->re) return -1;
     return 0;
 }
@@ -139,15 +167,10 @@ static int sed_parse_delimited(const char **pp, char delim, int mode,
             if (!*p) { snprintf(err, errcap, "trailing backslash"); pc_buf_free(&b); return -1; }
             char n = *p++;
             if (mode == 1) {
-                if (n >= '1' && n <= '9') {
-                    snprintf(err, errcap, "capture-group backreferences are not supported");
-                    pc_buf_free(&b);
-                    return -1;
-                }
                 if (n == 'n') { pc_buf_append(&b, "\n", 1); continue; }
                 if (n == 't') { pc_buf_append(&b, "\t", 1); continue; }
                 if (n == 'r') { pc_buf_append(&b, "\r", 1); continue; }
-                if (n == delim || n == '&' || n == '\\') {
+                if (n == delim || n == '&' || n == '\\' || (n >= '0' && n <= '9')) {
                     char esc[2] = { '\\', n };
                     pc_buf_append(&b, esc, 2);
                     continue;
@@ -285,8 +308,9 @@ static int sed_parse_program_ex(SedProg *pr, const char **pp, int icase, int in_
             c->repl = repl;
             c->icase = ic;
             if (!c->pat[0]) { snprintf(err, errcap, "empty regular expression"); free(pat); free(repl); return -1; }
-            c->sre = se_regex_compile(c->pat, c->icase, err, errcap);
+            { char *ere = sed_to_ere(c->pat); c->sre = se_regex_compile(ere, c->icase, err, errcap); free(ere); }
             if (!c->sre) return -1;
+            for (const char *r = c->repl; *r; r++) if (*r == '\\' && r[1]) { r++; if (*r >= '0' && *r <= '9' && *r - '0' > se_regex_group_count(c->sre)) { snprintf(err, errcap, "invalid reference \\%c on s command's RHS", *r); return -1; } }
         } else if (cmd == 'y') {
             char delim = *p++;
             if (!delim || delim == '\n' || delim == '\\') {
@@ -408,11 +432,11 @@ static int sed_substitute(const SedCmd *c, char **ps, size_t *plen)
     size_t pos = 0;
     int seen = 0, replaced = 0;
     while (pos < len) {
-        int ms = 0, ml = 0;
+        int ms = 0, ml = 0, caps[2 * SE_REGEX_MAX_GROUPS];
         /* The regex engine anchors ^ to the supplied substring; sed anchors it
          * to the start of the pattern space, so it cannot match again later. */
         if (pos > 0 && c->pat[0] == '^') break;
-        if (!se_regex_search(c->sre, line + pos, (int)(len - pos), &ms, &ml)) break;
+        if (!se_regex_search_groups(c->sre, line + pos, (int)(len - pos), &ms, &ml, caps, 2 * SE_REGEX_MAX_GROUPS)) break;
         size_t mstart = pos + (size_t)ms;
         size_t mlen = (size_t)ml;
         if (mstart > len) break;
@@ -443,6 +467,11 @@ static int sed_substitute(const SedCmd *c, char **ps, size_t *plen)
                 r++;
             } else if (*r == '\\' && r[1]) {
                 r++;
+                if (*r >= '0' && *r <= '9') {
+                    int g = *r++ - '0';
+                    if (caps[2 * g] >= 0 && sed_append(&out, line + pos + caps[2 * g], (size_t)(caps[2 * g + 1] - caps[2 * g])) != 0) { pc_buf_free(&out); return -1; }
+                    continue;
+                }
                 if (sed_append(&out, r, 1) != 0) { pc_buf_free(&out); return -1; }
                 r++;
             } else {
@@ -723,7 +752,7 @@ int pb_sed(int argc, char **argv, const char *name)
         if (a[0] != '-' || !a[1]) break;
         if (a[0] == '-' && a[1] == '-') {
             if (!strcmp(a, "--quiet") || !strcmp(a, "--silent")) quiet = 1;
-            else if (!strcmp(a, "--regexp-extended")) { /* same engine */ }
+            else if (!strcmp(a, "--regexp-extended")) sed_ere = 1;
             else if (!strcmp(a, "--separate")) separate = 1;
             else { pb_err("unsupported option %s", a); free(files); pc_buf_free(&script); return 2; }
             continue;
@@ -731,7 +760,7 @@ int pb_sed(int argc, char **argv, const char *name)
         for (size_t k = 1; a[k]; k++) {
             char c = a[k];
             if (c == 'n') quiet = 1;
-            else if (c == 'E' || c == 'r') { /* regex engine is ERE-style by default */ }
+            else if (c == 'E' || c == 'r') sed_ere = 1;
             else if (c == 's') separate = 1;
             else if (c == 'i') {
                 inplace = 1;
@@ -791,7 +820,7 @@ int pb_sed(int argc, char **argv, const char *name)
         free(script_text);
         sed_prog_free(&pr);
         free(files);
-        return 2;
+        return 1;
     }
     free(script_text);
     int rc = 0;

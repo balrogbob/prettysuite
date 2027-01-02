@@ -41,6 +41,8 @@ typedef struct Shell {
 } Shell;
 extern Shell sh;
 extern int sp_line;
+const char *sp_skip_dquote(const char *q);
+const char *sp_skip_subst(const char *q, char close);
 int parse_script(const char *src, Cmd **out, char *err, size_t errcap);
 int eval_cmd(Cmd *c);
 void eval_script(const char *src, const char *name, char *err, size_t errcap);

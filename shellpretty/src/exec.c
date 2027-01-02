@@ -359,6 +359,17 @@ static void var_export_all(void)
     /* exported variables not in our table are removed from environ only when known unexported */
 }
 
+/* what a new process would not get: unexported variables and functions, set options, traps, loop and function state */
+static void sp_ns_as_new_process(void)
+{
+    for (Var **v = &sh.vars; *v; ) { Var *d = *v; if (d->exported) { v = &d->next; continue; } *v = d->next; free(d->name); free(d->val); free(d); }
+    { Func *keep = NULL, **t = &keep; for (Func *f = sh.funcs; f; f = f->next) if (f->exported) { Func *n = (Func *)calloc(1, sizeof(Func)); *n = *f; n->name = dupstr(f->name); n->next = NULL; *t = n; t = &n->next; } sh.funcs = keep; }
+    sh.opt_a = sh.opt_e = sh.opt_u = sh.opt_x = sh.opt_f = sh.opt_C = sh.pipefail = 0; sh.no_errexit = 0;
+    free(sh.trap_exit); sh.trap_exit = NULL; sh.trap_err = sh.trap_ret = NULL;
+    sh.locals = NULL; sh.func_depth = sh.loop_depth = 0;
+    var_set("IFS", " \t\n", 0); var_set("OPTIND", "1", 0); var_set("PS4", "+ ", 0);
+}
+
 #ifdef __ANDOC_WINDOWS__
 static Var *sp_clone_vars(Var *src) { Var head; memset(&head, 0, sizeof(head)); Var *tail = &head; for (; src; src = src->next) { Var *v = (Var *)calloc(1, sizeof(Var)); v->name = dupstr(src->name); v->val = dupstr(src->val); v->exported = src->exported; tail->next = v; tail = v; } return head.next; }
 static void sp_free_vars(Var *v) { while (v) { Var *n = v->next; free(v->name); free(v->val); free(v); v = n; } }
@@ -1050,9 +1061,8 @@ static char *param_expand(const char *raw, size_t *used, int *quoted)
     const char *p = raw;
     char scratch[32];
     if (*p == '{') {
-        p++; const char *e = p; int bdepth = 1;
-        while (*e) { if (e[0] == '$' && e[1] == '{') { bdepth++; e += 2; continue; } if (*e == '}') { bdepth--; if (!bdepth) break; } e++; }
-        if (!*e) return dupstr("");
+        p++; const char *e = sp_skip_subst(p, '}');
+        if (!e) return dupstr("");
         size_t n = (size_t)(e - p); char expr[512]; if (n >= sizeof(expr)) n = sizeof(expr) - 1; memcpy(expr, p, n); expr[n] = 0; *used = (size_t)(e - p + 2);
         if (!strcmp(expr, "?")) { snprintf(scratch, sizeof(scratch), "%d", sh.status); return dupstr(scratch); }
         if (!strcmp(expr, "#")) { snprintf(scratch, sizeof(scratch), "%d", sh.nargs); return dupstr(scratch); }
@@ -1333,7 +1343,7 @@ static char *param_expand(const char *raw, size_t *used, int *quoted)
     if (*p == '0') { *used = 1; return dupstr(sh.arg0 ? sh.arg0 : "shellpretty"); }
     if (*p == '@' || *p == '*') { *used = 1; PcBuf b; memset(&b, 0, sizeof(b)); pc_buf_init(&b); for (int i = 0; i < sh.nargs; i++) { if (i) pc_buf_appendc(&b, *p == '*' ? ' ' : '\x1f'); pc_buf_append(&b, sh.args[i], strlen(sh.args[i])); } size_t n = b.len; char *r = pc_buf_take(&b, &n); return r ? r : dupstr(""); }
     if (*p == '(' ) {
-        int depth = 1; const char *q = p + 1;
+        const char *q = p + 1;
         if (*q == '(') {
             const char *s = p + 2; int depth2 = 0;
             while (*s) { if (*s == '(') depth2++; else if (*s == ')') { if (depth2 == 0) break; depth2--; } s++; }
@@ -1342,7 +1352,7 @@ static char *param_expand(const char *raw, size_t *used, int *quoted)
             if (bad) { if (!(sh.exit_req && sh.exit_code == 127)) { if (sp_ar_detail[0]) sp_err(sp_line, "%s", sp_ar_detail); else sp_err(sp_line, "arithmetic syntax error: %s", a); sh.exit_req = 1; sh.exit_code = 1; } return dupstr(""); }
             snprintf(scratch, sizeof(scratch), "%lld", v); *used = (size_t)((s - p) + 2); return dupstr(scratch);
         }
-        q = p + 1; depth = 1; while (*q && depth > 0) { if (*q == '(') depth++; else if (*q == ')') depth--; if (depth > 0) q++; }
+        q = sp_skip_subst(p + 1, ')'); if (!q) q = p + strlen(p);
         size_t n = (size_t)(q - (p + 1)); char *code = malloc(n + 1); memcpy(code, p + 1, n); code[n] = 0; char *r = command_subst(code); free(code); *used = (size_t)(q - p + 1); return r;
     }
     if (isdigit((unsigned char)*p)) { int idx = 0; while (isdigit((unsigned char)*p)) { idx = idx * 10 + (*p - '0'); p++; *used += 1; } *used = (size_t)(p - raw); if (idx >= 1 && idx <= sh.nargs) return dupstr(sh.args[idx - 1]); if (sh.opt_u) { char nb[32]; snprintf(nb, sizeof(nb), "$%d", idx); sp_err(sp_line, "%s: unbound variable", nb); sh.exit_req = 1; sh.exit_code = 127; } return dupstr(""); }
@@ -1402,9 +1412,8 @@ static void expand_add(const char *raw, SV *out, int heredoc_mode)
     for (const char *p = raw; *p;) {
         unsigned char c = (unsigned char)*p;
         if ((c == '<' || c == '>') && p[1] == '(' && !heredoc_mode) {
-            const char *ps = p + 2; const char *pe = ps; int pd = 1; char pq = 0;
-            while (*pe && pd > 0) { char pc = *pe; if (pq) { if (pc == '\\' && pq == '"' && pe[1]) { pe += 2; continue; } if (pc == pq) pq = 0; pe++; continue; } if (pc == '\\' && pe[1]) { pe += 2; continue; } if (pc == '\'' || pc == '"') { pq = pc; pe++; continue; } if (pc == '(') pd++; else if (pc == ')') { pd--; if (pd == 0) break; } pe++; }
-            if (pd == 0) { size_t cl = (size_t)(pe - ps); char *pcode = (char *)malloc(cl + 1); memcpy(pcode, ps, cl); pcode[cl] = 0; char *path = (c == '<') ? process_subst(pcode) : process_out_prepare(pcode); free(pcode); append_qstr(&cur, path); free(path); has = 1; p = pe + 1; continue; }
+            const char *ps = p + 2; const char *pe = sp_skip_subst(ps, ')');
+            if (pe) { size_t cl = (size_t)(pe - ps); char *pcode = (char *)malloc(cl + 1); memcpy(pcode, ps, cl); pcode[cl] = 0; char *path = (c == '<') ? process_subst(pcode) : process_out_prepare(pcode); free(pcode); append_qstr(&cur, path); free(path); has = 1; p = pe + 1; continue; }
         }
         if (heredoc_mode) {
             if (c == '\\' && (p[1] == '$' || p[1] == '`' || p[1] == '\\' || p[1] == '\n')) { if (p[1] == '\n') { p += 2; continue; } pc_buf_appendc(&cur, p[1]); p += 2; continue; }
@@ -1661,7 +1670,8 @@ static void brace_expand_raw(const char *raw, SV *out, int depth)
         char c = raw[i];
         if (c == '\\' && qc != '\'' && i + 1 < n) { i++; continue; }
         if (qc) { if (c == qc) qc = 0; continue; }
-        if (c == '\'' || c == '"') { qc = c; continue; }
+        if (c == '"' || (c == '$' && (raw[i + 1] == '(' || raw[i + 1] == '{'))) { const char *e = c == '"' ? sp_skip_dquote(raw + i + 1) : sp_skip_subst(raw + i + 2, raw[i + 1] == '(' ? ')' : '}'); if (!e) break; i = (int)(e - raw); continue; }
+        if (c == '\'') { qc = c; continue; }
         if (c == '{' && !(i > 0 && raw[i - 1] == '$')) {
             int depth2 = 0, close = -1; char q2 = 0;
             for (int j = i; j < n; j++) {
@@ -2868,9 +2878,10 @@ static int sp_do_hash(Cmd *node, char **v, int n)
 static char *sp_ro_funcs[256]; static int sp_ro_func_count = 0;
 static int sp_is_ro_func(const char *name) { for (int i = 0; i < sp_ro_func_count; i++) if (!strcmp(sp_ro_funcs[i], name)) return 1; return 0; }
 static void sp_mark_ro_func(const char *name) { if (!sp_is_ro_func(name) && sp_ro_func_count < 256) sp_ro_funcs[sp_ro_func_count++] = dupstr(name); }
-static int sp_pretty_suppress_depth = -1; static int sp_pretty_skip_lead = 0;
+static int sp_pretty_suppress_depth = -1; static int sp_pretty_skip_lead = 0; static int sp_pretty_list_nonfinal = 0;
 static Redir *sp_pretty_heredocs[32]; static int sp_pretty_heredoc_n = 0;
-static void sp_pretty_flush_heredocs(void) { for (int i = 0; i < sp_pretty_heredoc_n; i++) { Redir *r = sp_pretty_heredocs[i]; if (!r) continue; if (r->here) fputs(r->here, stdout); if (r->target && r->target->raw) { for (const char *dq = r->target->raw; *dq; dq++) if (*dq != '\'' && *dq != '"' && *dq != '\\') putchar(*dq); } putchar('\n'); } if (sp_pretty_heredoc_n) putchar('\n'); sp_pretty_heredoc_n = 0; }
+static void sp_pretty_flush_heredocs_ex(int blank) {  for (int i = 0; i < sp_pretty_heredoc_n; i++) { Redir *r = sp_pretty_heredocs[i]; if (!r) continue; if (r->here) fputs(r->here, stdout); if (r->target && r->target->raw) { for (const char *dq = r->target->raw; *dq; dq++) if (*dq != '\'' && *dq != '"' && *dq != '\\') putchar(*dq); } putchar('\n'); } if (blank && sp_pretty_heredoc_n) putchar('\n'); sp_pretty_heredoc_n = 0; }
+static void sp_pretty_flush_heredocs(void) { sp_pretty_flush_heredocs_ex(1); }
 static int sp_pretty_redirs_ok(Cmd *c)
 {
     for (Redir *r = c->redirs; r; r = r->next) {
@@ -3020,6 +3031,38 @@ static void sp_pretty_pipe_groups(Cmd *c, int depth, int semi)
     }
     if (semi && !sp_pretty_heredoc_n) putchar(';'); putchar('\n'); sp_pretty_flush_heredocs();
 }
+static int sp_pretty_part_has_heredoc(Cmd *c)
+{
+    if (!c) return 0;
+    if (c->kind == C_PIPE) return sp_pretty_part_has_heredoc(c->left) || sp_pretty_part_has_heredoc(c->right);
+    for (Redir *r = c->redirs; r; r = r->next) if (r->kind == 10 || r->kind == 11) return 1;
+    return 0;
+}
+static int sp_pretty_pipe_heredoc_ok(Cmd *c)
+{
+    if (!c || c->kind != C_PIPE || c->neg || !sp_pretty_redirs_ok(c)) return 0;
+    Cmd *parts[64]; int n = 0; sp_pretty_pipe_collect(c, parts, &n);
+    if (n < 2) return 0;
+    int hh = 0;
+    for (int i = 0; i < n; i++) { if (!parts[i] || parts[i]->kind != C_SIMPLE || parts[i]->neg) return 0; if (sp_pretty_part_has_heredoc(parts[i])) hh = 1; }
+    return hh;
+}
+static void sp_pretty_pipe_heredoc(Cmd *c, int depth, int semi)
+{
+    Cmd *parts[64]; int n = 0; sp_pretty_pipe_collect(c, parts, &n);
+    sp_pretty_indent(depth);
+    int need_cont_indent = 0, finished = 0;
+    for (int i = 0; i < n; i++) {
+        if (i > 0) { if (need_cont_indent) { printf("  "); need_cont_indent = 0; } else printf(" | "); }
+        sp_pretty_inline(parts[i]);
+        if (sp_pretty_part_has_heredoc(parts[i])) {
+            if (i + 1 < n) { printf(" |\n"); sp_pretty_flush_heredocs_ex(0); need_cont_indent = 1; }
+            else { putchar('\n'); sp_pretty_flush_heredocs_ex(1); finished = 1; }
+        }
+    }
+    if (!finished) { if (semi && !sp_pretty_list_nonfinal) putchar(';'); putchar('\n'); }
+    sp_pretty_flush_heredocs();
+}
 static int sp_pretty_supported(Cmd *c)
 {
     if (!c) return 0;
@@ -3046,7 +3089,7 @@ static int sp_pretty_supported(Cmd *c)
 static void sp_pretty_indent(int depth) { if (sp_pretty_skip_lead) { sp_pretty_skip_lead = 0; return; } for (int k = 0; k < depth; k++) printf("    "); }
 static void sp_pretty_stmt(Cmd *c, int depth, int semi)
 {
-    if (c->kind == C_LIST) { sp_pretty_stmt(c->left, depth, 1); sp_pretty_stmt(c->right, depth, semi); return; }
+    if (c->kind == C_LIST) { int old_nf = sp_pretty_list_nonfinal; sp_pretty_list_nonfinal = 1; sp_pretty_stmt(c->left, depth, 1); sp_pretty_list_nonfinal = old_nf; sp_pretty_stmt(c->right, depth, semi); return; }
     if (c->kind == C_IF) {
         sp_pretty_indent(depth); printf("if "); sp_pretty_inline(c->left); printf("; then\n");
         sp_pretty_stmt(c->right, depth + 1, 1);
@@ -3087,6 +3130,7 @@ static void sp_pretty_stmt(Cmd *c, int depth, int semi)
         sp_pretty_indent(depth); printf("esac"); sp_pretty_redirs(c); if (semi) putchar(';'); if (!(sp_pretty_suppress_depth == depth && !semi)) putchar('\n'); return;
     }
     if (c->kind == C_PIPE) {
+        if (sp_pretty_pipe_heredoc_ok(c)) { sp_pretty_pipe_heredoc(c, depth, semi); return; }
         int hg = 0;
         if (!sp_pretty_inline_ok(c) && sp_pretty_pipe_group_ok(c, &hg) && hg) { sp_pretty_pipe_groups(c, depth, semi); return; }
     }
@@ -4509,7 +4553,7 @@ static int builtin(char **v, int n, Cmd *node)
     return 127;
 }
 
-static const char *applets[] = { "awk","base32","base64","basename","cat","chmod","chown","comm","cmp","cp","cut","date","df","diff","dirname","du","echo","env","expr","false","find","grep","gunzip","gzip","head","hexdump","id","join","ln","md5sum","mkdir","mktemp","mv","od","paste","printenv","printf","pwd","readlink","realpath","rm","sed","seq","sha1sum","sha256sum","sha512sum","sleep","sort","stat","tail","tar","tee","test","tr","true","uname","uniq","unzip","wc","whoami","xargs","xxd","yes","zcat","zip","[", NULL };
+static const char *applets[] = { "awk","base32","base64","basename","cat","chmod","chown","comm","cmp","cp","cut","date","df","diff","dirname","du","echo","env","expr","false","find","grep","gunzip","gzip","head","hexdump","id","join","ln","ls","md5sum","mkdir","mktemp","mv","od","paste","printenv","printf","pwd","readlink","realpath","rm","sed","seq","sha1sum","sha256sum","sha512sum","sleep","sort","stat","tail","tar","tee","test","touch","tr","true","uname","uniq","unzip","wc","whoami","xargs","xxd","yes","zcat","zip","[", NULL };
 static int is_applet(const char *n) { for (int i = 0; applets[i]; i++) if (!strcmp(applets[i], n)) return 1; return 0; }
 
 static char *prettybox_path(void)
@@ -4904,6 +4948,7 @@ static int eval_simple(Cmd *c)
     if (!strcmp(argv0, "sh") || !strcmp(argv0, "bash") || !strcmp(argv0, "shellpretty")) {
         NativeSnap ish_ns = sp_ns_begin();
         char **ish_rt_args = sh.args; char *ish_rt_arg0 = sh.arg0; int ish_rt_nargs = sh.nargs;
+        sp_ns_as_new_process();
         for (int k = 0; k < np; k++) var_set(prefix_names[k], prefix_vals[k], 1);
         sp_prepare_redirs(c->redirs);
         int sfd[3]; for (int k = 0; k < 3; k++) sfd[k] = dup(k);
@@ -4937,6 +4982,7 @@ static int eval_simple(Cmd *c)
             if (sp_hashall_enabled()) { SpHash *hh = sp_hash_find(argv0); if (hh) hh->hits++; }
             NativeSnap sns = sp_ns_begin();
             char **srt_args = sh.args; char *srt_arg0 = sh.arg0; int srt_nargs = sh.nargs;
+            sp_ns_as_new_process();
             for (int k = 0; k < np; k++) var_set(prefix_names[k], prefix_vals[k], 1);
             sp_prepare_redirs(c->redirs);
             int ssfd[3]; for (int k = 0; k < 3; k++) ssfd[k] = dup(k);
@@ -4967,6 +5013,7 @@ static int eval_simple(Cmd *c)
         if (sp_exec_clear_env_flag) { for (Var *cv = sh.vars; cv; cv = cv->next) cv->exported = 0; clearenv(); }
         for (int k = 0; k < np; k++) { var_set(prefix_names[k], prefix_vals[k], 1); setenv(prefix_names[k], prefix_vals[k], 1); }
         for (Var *v = sh.vars; v; v = v->next) if (v->exported) setenv(v->name, v->val, 1);
+        sp_ns_as_new_process();
         if (!strcmp(argv0, "sh") || !strcmp(argv0, "bash") || !strcmp(argv0, "shellpretty")) {
             if (nw_exp >= 3 && !strcmp(words[1], "-c")) { sh.arg0 = nw_exp >= 4 ? words[3] : (exec_over_eff ? dupstr(exec_over_eff) : pc_strdup("shellpretty")); sh.args = nw_exp > 4 ? words + 4 : NULL; sh.nargs = nw_exp > 4 ? nw_exp - 4 : 0; var_set("BASH_EXECUTION_STRING", words[2], 0); char e[400]; Cmd *r = NULL; if (parse_script(words[2], &r, e, sizeof(e)) != 0) { fprintf(stderr, "shellpretty: %s\n", e); child_exit(2); } int rc = eval_cmd(r); child_exit(sh.exit_req ? sh.exit_code : rc); }
             if (nw_exp >= 2) child_exit(run_script_child(words[1], words + 2, nw_exp - 2));

@@ -765,6 +765,7 @@ int pb_paste(int argc, char **argv, const char *name)
             delimspec = argv[++i]; continue;
         }
         if (!strncmp(a, "-d", 2) && a[2]) { delimspec = a + 2; continue; }
+        if (!strncmp(a, "-sd", 3)) { serial = 1; if (a[3]) { delimspec = a + 3; continue; } if (i + 1 >= argc) { pb_err("option '-d' requires an argument"); return 1; } delimspec = argv[++i]; continue; }
         if (!strncmp(a, "--delimiters=", 13)) { delimspec = a + 13; continue; }
         if (!strcmp(a, "-z") || !strcmp(a, "--zero-terminated")) { pb_err("-z is not implemented"); return 1; }
         pb_err("invalid option -- '%s'", a);
