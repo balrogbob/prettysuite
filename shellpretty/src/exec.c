@@ -3903,7 +3903,17 @@ static int builtin(char **v, int n, Cmd *node)
             sp_trap_print(sh.trap_err, "ERR"); sp_trap_print(sh.trap_ret, "RETURN");
             return 0;
         }
-        if (n >= 2 && !strcmp(v[1], "-l")) {
+        int t_lp = 0, t_pp = 0, ti = 1;
+        while (ti < n && v[ti][0] == '-' && v[ti][1]) {
+            if (!strcmp(v[ti], "--")) { ti++; break; }
+            for (const char *tq = v[ti] + 1; *tq; tq++) {
+                if (*tq == 'l') t_lp = 1;
+                else if (*tq == 'p') t_pp = 1;
+                else { sp_err(node->line, "trap: -%c: invalid option", *tq); sp_err(node->line, "trap: usage: trap [-lp] [[arg] signal_spec ...]"); return 2; }
+            }
+            ti++;
+        }
+        if (t_lp) {
             static const char *sigs[] = { "", "SIGHUP", "SIGINT", "SIGQUIT", "SIGILL", "SIGTRAP", "SIGABRT", "SIGBUS", "SIGFPE", "SIGKILL", "SIGUSR1", "SIGSEGV", "SIGUSR2", "SIGPIPE", "SIGALRM", "SIGTERM", "SIGSTKFLT", "SIGCHLD", "SIGCONT", "SIGSTOP", "SIGTSTP", "SIGTTIN", "SIGTTOU", "SIGURG", "SIGXCPU", "SIGXFSZ", "SIGVTALRM", "SIGPROF", "SIGWINCH", "SIGIO", "SIGPWR", "SIGSYS" };
             int col = 0;
             for (int si = 1; si <= 64; si++) {
@@ -3920,16 +3930,16 @@ static int builtin(char **v, int n, Cmd *node)
             }
             return 0;
         }
-        if (!strcmp(v[1], "-p")) {
+        if (t_pp) {
             int rc = 0;
-            if (n == 2) {
+            if (ti >= n) {
                 sp_trap_print(sh.trap_exit, "EXIT");
                 for (int sn = 1; sn <= 64; sn++) if (sp_sig_traps[sn]) { char cb[32]; sp_sig_canonical(sn, cb, sizeof(cb)); sp_trap_print(sp_sig_traps[sn], cb); }
                 if (sp_trap_debug) sp_trap_print(sp_trap_debug, "DEBUG");
                 sp_trap_print(sh.trap_err, "ERR"); sp_trap_print(sh.trap_ret, "RETURN");
                 return 0;
             }
-            for (int i = 2; i < n; i++) {
+            for (int i = ti; i < n; i++) {
                 if (!strcmp(v[i], "EXIT") || !strcmp(v[i], "0")) sp_trap_print(sh.trap_exit, "EXIT");
                 else if (!strcmp(v[i], "ERR")) sp_trap_print(sh.trap_err, "ERR");
                 else if (!strcmp(v[i], "RETURN")) sp_trap_print(sh.trap_ret, "RETURN");
@@ -3938,7 +3948,7 @@ static int builtin(char **v, int n, Cmd *node)
             }
             return rc;
         }
-        int ai = 1; if (n > 1 && !strcmp(v[1], "--")) ai = 2;
+        int ai = ti;
         if (ai + 1 >= n) { sp_err(node->line, "trap: usage: trap [-lp] [[arg] signal_spec ...]"); return 2; }
         const char *action = v[ai];
         int isreset = !strcmp(action, "-");
