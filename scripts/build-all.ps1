@@ -43,11 +43,14 @@ foreach ($app in $selected) {
     if ($Target -eq 'windows' -or $Target -eq 'all') { $targets += 'windows' }
     if ($Target -eq 'linux' -or $Target -eq 'all') { $targets += 'linux' }
     foreach ($t in $targets) {
-        $bargs = @()
-        if ($Clean) { $bargs += '-Clean' }
-        if ($t -eq 'linux') { $bargs += @('-Target', 'linux') }
+        $bargs = @{}
+        if ($Clean) { $bargs['Clean'] = $true }
+        if ($t -eq 'linux') { $bargs['Target'] = 'linux' }
         if ($DryRun) {
-            Write-Host ("[dry-run] {0}\build.ps1 {1}" -f $app, ($bargs -join ' '))
+            $shown = @()
+            if ($Clean) { $shown += '-Clean' }
+            if ($t -eq 'linux') { $shown += '-Target linux' }
+            Write-Host ("[dry-run] {0}\build.ps1 {1}" -f $app, ($shown -join ' '))
             $results += [pscustomobject]@{ App = $app; Target = $t; Result = 'dry-run' }
             continue
         }
