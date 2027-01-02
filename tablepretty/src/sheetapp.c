@@ -1589,6 +1589,8 @@ int sheet_args_requested(int argc, char **argv)
     for (int i = 1; i < argc; i++) {
         const char *a = argv[i];
         if (!strcmp(a, "--sheet")) return 1;
+        if (!strcmp(a, "--xlsx-to-csv") || !strncmp(a, "--xlsx-to-csv=", 14) ||
+            !strcmp(a, "--list-sheets")) return 1;
         if (!strcmp(a, "--mode")) {
             if (i + 1 < argc && !strcmp(argv[i + 1], "sheet")) return 1;
             i++;
@@ -1629,6 +1631,15 @@ static void print_sheet_help(void)
 "  --theme light|dark        Start theme (default: light)\n"
 "  --width N, --height N     Window/render size (default 1280x840, minimum 940x620)\n"
 "  --render OUT.png          Render the current workbook offscreen to PNG and exit\n"
+"  --xlsx-to-csv IN.xlsx [OUT.csv]  Convert an .xlsx sheet to CSV without opening a window\n"
+"                            (OUT omitted or '-' writes CSV to stdout; default sheet is\n"
+"                            the workbook's active sheet). Options below select details.\n"
+"  --sheet-name NAME         With --xlsx-to-csv: export the named worksheet\n"
+"  --sheet-index N           With --xlsx-to-csv: export worksheet N (1-based)\n"
+"  --list-sheets             With --xlsx-to-csv: print worksheet names, one per line, and exit\n"
+"  --delimiter CHAR|NAME     With --xlsx-to-csv: output separator (default comma;\n"
+"                            supports tab/comma/pipe/semicolon/space or a single character)\n"
+"  -o, --output FILE         With --xlsx-to-csv: output file (alternative to positional OUT)\n"
 "  --version                 Print the version\n"
 "  --help                    Show this help\n"
 "\n"
@@ -1672,6 +1683,121 @@ static void print_sheet_help(void)
 "sheet switching and scrolling.\n");
 }
 
+/* ------------------------------------------------------------------ */
+/* Headless xlsx -> CSV conversion                                     */
+/* ------------------------------------------------------------------ */
+
+static char xlsx_delim_arg(const char *arg)
+{
+    if (!arg) return '\0';
+    if (!strcmp(arg, "\\t")) return '\t';
+    if (!arg[1]) return arg[0];
+    if (!strcasecmp(arg, "tab") || !strcasecmp(arg, "tsv")) return '\t';
+    if (!strcasecmp(arg, "comma") || !strcasecmp(arg, "csv")) return ',';
+    if (!strcasecmp(arg, "semicolon")) return ';';
+    if (!strcasecmp(arg, "pipe") || !strcasecmp(arg, "psv")) return '|';
+    if (!strcasecmp(arg, "space")) return ' ';
+    return '\0';
+}
+
+static int xlsx_to_csv_main(const char *input, const char *output, const char *sheet_name,
+                            long long sheet_index, char delim, int list_only)
+{
+    char path[SH_APP_PATH_MAX], outpath[SH_APP_PATH_MAX], err[512] = "";
+    if (!input || !input[0]) {
+        fprintf(stderr, "tablepretty: --xlsx-to-csv needs an input .xlsx file\n");
+        return 2;
+    }
+    if (!ends_with_ci(input, ".xlsx")) {
+        fprintf(stderr, "tablepretty: --xlsx-to-csv expects an .xlsx input (got '%s')\n", input);
+        return 2;
+    }
+    if (sheet_name && sheet_index > 0) {
+        fprintf(stderr, "tablepretty: use either --sheet-name or --sheet-index, not both\n");
+        return 2;
+    }
+    if (resolve_path(input, path, sizeof(path), err, sizeof(err)) != 0) {
+        fprintf(stderr, "tablepretty: %s\n", err);
+        return 1;
+    }
+    ShDoc d;
+    sh_doc_init(&d);
+    if (sh_doc_load(&d, path, err, sizeof(err)) != 0) {
+        fprintf(stderr, "tablepretty: %s\n", err[0] ? err : "could not read workbook");
+        sh_doc_free(&d);
+        return 1;
+    }
+    if (d.nsheets <= 0) {
+        fprintf(stderr, "tablepretty: workbook has no worksheets\n");
+        sh_doc_free(&d);
+        return 1;
+    }
+    if (list_only) {
+        for (int i = 0; i < d.nsheets; i++) printf("%s\n", d.sheets[i].name);
+        sh_doc_free(&d);
+        return 0;
+    }
+    int selected = d.active;
+    if (selected < 0 || selected >= d.nsheets) selected = 0;
+    if (sheet_name) {
+        int found = -1;
+        for (int i = 0; i < d.nsheets; i++)
+            if (!strcmp(d.sheets[i].name, sheet_name)) { found = i; break; }
+        if (found < 0)
+            for (int i = 0; i < d.nsheets; i++)
+                if (!strcasecmp(d.sheets[i].name, sheet_name)) { found = i; break; }
+        if (found < 0) {
+            fprintf(stderr, "tablepretty: no worksheet named '%s' (available:", sheet_name);
+            for (int i = 0; i < d.nsheets; i++) fprintf(stderr, "%s%s", i ? ", " : " ", d.sheets[i].name);
+            fprintf(stderr, ")\n");
+            sh_doc_free(&d);
+            return 1;
+        }
+        selected = found;
+    } else if (sheet_index > 0) {
+        if (sheet_index < 1 || sheet_index > d.nsheets) {
+            fprintf(stderr, "tablepretty: --sheet-index must be between 1 and %d\n", d.nsheets);
+            sh_doc_free(&d);
+            return 2;
+        }
+        selected = (int)(sheet_index - 1);
+    } else if (sheet_index < 0) {
+        fprintf(stderr, "tablepretty: --sheet-index must be between 1 and %d\n", d.nsheets);
+        sh_doc_free(&d);
+        return 2;
+    }
+    d.active = selected;
+    char *csv = NULL;
+    size_t len = 0;
+    if (sh_export_active_csv(&d, delim ? delim : ',', &csv, &len, err, sizeof(err)) != 0) {
+        fprintf(stderr, "tablepretty: %s\n", err[0] ? err : "could not export worksheet as CSV");
+        sh_doc_free(&d);
+        return 1;
+    }
+    int rc = 0;
+    if (!output || !output[0] || !strcmp(output, "-")) {
+        if (len && fwrite(csv, 1, len, stdout) != len) {
+            fprintf(stderr, "tablepretty: could not write CSV to standard output\n");
+            rc = 1;
+        }
+        if (fflush(stdout) != 0) {
+            fprintf(stderr, "tablepretty: could not flush CSV output\n");
+            rc = 1;
+        }
+    } else {
+        if (resolve_path(output, outpath, sizeof(outpath), err, sizeof(err)) != 0) {
+            fprintf(stderr, "tablepretty: %s\n", err);
+            rc = 1;
+        } else if (pc_write_file_atomic(outpath, csv, len, err, sizeof(err)) != 0) {
+            fprintf(stderr, "tablepretty: %s\n", err[0] ? err : "could not write CSV output");
+            rc = 1;
+        }
+    }
+    free(csv);
+    sh_doc_free(&d);
+    return rc;
+}
+
 static void sheet_app_free(SheetApp *s)
 {
     if (!s) return;
@@ -1686,11 +1812,35 @@ int sheet_cli_main(int argc, char **argv)
     const char *file_arg = NULL;
     const char *theme_arg = "light";
     const char *render_out = NULL;
+    const char *csv_out = NULL;
+    const char *csv_sheet_name = NULL;
+    long long csv_sheet_index = 0;
+    int csv_mode = 0, csv_list = 0;
+    char csv_delim = ',';
     int width = 1280, height = 840;
 
     for (int i = 1; i < argc; i++) {
         const char *a = argv[i];
         if (!strcmp(a, "--sheet")) continue;
+        if (!strcmp(a, "--xlsx-to-csv")) { csv_mode = 1; continue; }
+        if (!strncmp(a, "--xlsx-to-csv=", 14)) { csv_mode = 1; csv_out = a + 14; continue; }
+        if (!strcmp(a, "--list-sheets")) { csv_mode = 1; csv_list = 1; continue; }
+        if (!strcmp(a, "--sheet-name") || !strcmp(a, "--sheet-index") || !strcmp(a, "--delimiter") ||
+            !strcmp(a, "-o") || !strcmp(a, "--output")) {
+            if (i + 1 >= argc) { fprintf(stderr, "tablepretty: %s needs a value\n", a); return 2; }
+            const char *v = argv[++i];
+            if (!strcmp(a, "--sheet-name")) csv_sheet_name = v;
+            else if (!strcmp(a, "--sheet-index")) {
+                if (pc_parse_i64(v, &csv_sheet_index) != 0 || csv_sheet_index <= 0) {
+                    fprintf(stderr, "tablepretty: --sheet-index needs a positive integer\n");
+                    return 2;
+                }
+            } else if (!strcmp(a, "--delimiter")) {
+                csv_delim = xlsx_delim_arg(v);
+                if (!csv_delim) { fprintf(stderr, "tablepretty: invalid delimiter '%s'\n", v); return 2; }
+            } else csv_out = v;
+            continue;
+        }
         if (!strcmp(a, "--help") || !strcmp(a, "-h")) { print_sheet_help(); return 0; }
         if (!strcmp(a, "--version")) { printf("tablepretty 1.0\n"); return 0; }
         if (!strcmp(a, "--mode") || !strcmp(a, "--theme") || !strcmp(a, "--render") ||
@@ -1720,6 +1870,20 @@ int sheet_cli_main(int argc, char **argv)
         }
         if (!strncmp(a, "--theme=", 8)) { theme_arg = a + 8; continue; }
         if (!strncmp(a, "--render=", 9)) { render_out = a + 9; continue; }
+        if (!strncmp(a, "--sheet-name=", 13)) { csv_sheet_name = a + 13; continue; }
+        if (!strncmp(a, "--sheet-index=", 14)) {
+            if (pc_parse_i64(a + 14, &csv_sheet_index) != 0 || csv_sheet_index <= 0) {
+                fprintf(stderr, "tablepretty: --sheet-index needs a positive integer\n");
+                return 2;
+            }
+            continue;
+        }
+        if (!strncmp(a, "--delimiter=", 12)) {
+            csv_delim = xlsx_delim_arg(a + 12);
+            if (!csv_delim) { fprintf(stderr, "tablepretty: invalid delimiter '%s'\n", a + 12); return 2; }
+            continue;
+        }
+        if (!strncmp(a, "--output=", 9)) { csv_out = a + 9; continue; }
         if (!strncmp(a, "--width=", 8) || !strncmp(a, "--height=", 9)) {
             const char *v = strchr(a, '=') + 1;
             long long n = 0;
@@ -1744,11 +1908,18 @@ int sheet_cli_main(int argc, char **argv)
             fprintf(stderr, "tablepretty: unknown option %s (try --help)\n", a);
             return 2;
         }
-        if (file_arg) { fprintf(stderr, "tablepretty: only one file is supported\n"); return 2; }
-        file_arg = a;
+        if (!file_arg) file_arg = a;
+        else if (csv_mode && !csv_out) csv_out = a;
+        else { fprintf(stderr, "tablepretty: only one input file is supported\n"); return 2; }
     }
     if (strcmp(theme_arg, "light") != 0 && strcmp(theme_arg, "dark") != 0) {
         fprintf(stderr, "tablepretty: --theme must be light or dark\n");
+        return 2;
+    }
+    if (csv_mode)
+        return xlsx_to_csv_main(file_arg, csv_out, csv_sheet_name, csv_sheet_index, csv_delim, csv_list);
+    if (csv_sheet_name || csv_sheet_index || csv_list) {
+        fprintf(stderr, "tablepretty: --list-sheets/--sheet-name/--sheet-index require --xlsx-to-csv\n");
         return 2;
     }
 

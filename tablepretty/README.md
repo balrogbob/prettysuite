@@ -316,3 +316,28 @@ The native binary is about 1.44 MB (`tablepretty.exe`, both faces, the spreadshe
 ### License
 
 Original tablepretty code is Apache-2.0 (see [`LICENSE`](LICENSE)); see [`NOTICE`](NOTICE) for stb attribution and the AndoC build credit.
+
+
+## Headless `xlsx` to CSV conversion (command line)
+
+The spreadsheet engine can convert an OOXML workbook without opening a window, mouse or X server:
+
+```sh
+tablepretty --xlsx-to-csv book.xlsx                 # CSV for the workbook's active sheet -> stdout
+tablepretty --xlsx-to-csv book.xlsx report.csv      # write a CSV file atomically
+tablepretty --xlsx-to-csv=report.csv book.xlsx      # same, option=value form
+tablepretty book.xlsx --xlsx-to-csv -               # input-first and explicit stdout
+
+tablepretty --xlsx-to-csv book.xlsx --list-sheets   # names, one per line
+tablepretty --xlsx-to-csv book.xlsx --sheet-name Notes report.csv
+tablepretty --xlsx-to-csv book.xlsx --sheet-index 2 --delimiter tab report.tsv
+tablepretty --xlsx-to-csv book.xlsx --output report.csv --delimiter ';'
+```
+
+- `--xlsx-to-csv IN.xlsx [OUT]` reads the same `.xlsx` importer as the GUI: shared/inline strings, numbers, booleans, dates, formula cells, number formats, widths/heights and active-sheet selection. Formula cells export their calculated/displayed values, just as spreadsheet Save As CSV does.
+- `OUT` omitted or `-` writes CSV to standard output. A file path is written with the existing atomic file writer. CSV quoting/escaping is the shared `tp_serialize_dsv` implementation (quotes, delimiters, embedded newlines preserved).
+- Default worksheet is `doc.active` (the workbook's `activeTab`, falling back to the first sheet). Select another with `--sheet-name NAME` (exact match, then case-insensitive) or `--sheet-index N` (1-based). They are mutually exclusive.
+- `--list-sheets` prints worksheet names and exits; combine with the same input/flag order shown above.
+- `--delimiter CHAR|NAME` defaults to comma and accepts a single character or `tab`/`tsv`, `comma`/`csv`, `pipe`/`psv`, `semicolon`, `space` (also `--delimiter=...`). `-o FILE` / `--output FILE` are aliases for the positional output; `--xlsx-to-csv=FILE` is also accepted.
+- Errors go to stderr with a non-zero exit code: missing input (2), non-`.xlsx` input (2), invalid/unknown option (2), unreadable/corrupt workbook (1), unknown worksheet, out-of-range index (2), conflicting selectors (2), or output write failure (1).
+- Verified on the native Windows binary against `examples/sample.xlsx`: stdout and file output are byte-identical CSV (Budget: formulas recalculated to 91 / 119.88 / 210.88 with ISO dates and `Approved,TRUE`), `--list-sheets` prints `Budget` and `Notes`, named/indexed Notes export quotes the embedded comma, tab conversion writes real tabs, and all error cases above return the documented codes. The binary is rebuilt from the same 15 sources as the GUI and the change is shared by Windows and Linux builds.

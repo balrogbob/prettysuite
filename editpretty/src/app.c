@@ -926,7 +926,9 @@ static void draw_statusbar(App *a, double now) {
     /* right side: AndoC status + output hint */
     float rx = W - 22.0f;
     int have_andoc = compiler_available();
-    const char *badge = have_andoc ? "AndoC ready" : "AndoC: not installed (F9 for help)";
+    const char *badge = have_andoc
+        ? (compiler_cpp_available() ? "AndoC ready (C/C++)" : "AndoC ready (C only)")
+        : "AndoC: not installed (F9 for help)";
     uint32_t dotc = have_andoc ? success_color(th) : th->muted;
     float bw = gfx_text_width(FONT_SANS_BOLD, mpx, badge, strlen(badge), 0.25f);
     draw_text_right(c, FONT_SANS_BOLD, mpx, rx, centered_baseline(FONT_SANS_BOLD, mpx, cy),
@@ -2111,10 +2113,10 @@ static void app_run_compile(App *a) {
 static void app_compile_prepare(App *a) {
     Editor *ed = &a->ed;
     if (a->preview) return;
-    if (ed->lang != LANG_C) {
-        app_panel_info(a, "Nothing to compile: AndoC builds C source files (.c).\nThis file is %s.",
+    if (ed->lang != LANG_C && ed->lang != LANG_CPP) {
+        app_panel_info(a, "Nothing to compile: AndoC and AndoC++ build C/C++ source files (.c, .cpp, .cc, .cxx, .c++, .cp).\nThis file is %s.",
                        lang_display_name(ed->lang));
-        app_message(a, "Nothing to compile (not a .c file)");
+        app_message(a, "Nothing to compile (not a C/C++ source file)");
         return;
     }
     if (!ed->has_path) {
@@ -3086,7 +3088,7 @@ static void print_help(void) {
            "Editing:  arrows/Home/End/PageUp/PageDown move  Shift+arrows select  Tab/Shift+Tab indent\n"
            "          Ctrl+Z undo  Ctrl+Shift+Z / Ctrl+Y redo  Ctrl+C/X/V copy/cut/paste via the system clipboard\n"
            "Files:    Ctrl+O open  Ctrl+S save  Ctrl+Shift+S save as  Ctrl+N new  Ctrl+Q quit\n"
-           "Build:    F9 or Ctrl+B compile the open .c file  F8 toggle build output  Esc close output\n"
+"Build:    F9 or Ctrl+B compile the open C/C++ source file  F8 toggle build output  Esc close output\n"
            "View:     F6 or Ctrl+E toggles the Markdown preview  F2 or Ctrl+T toggles the theme\n"
            "          Ctrl+= / Ctrl+- zoom (editor font size or preview zoom), Ctrl+0 resets\n"
            "Mouse:    click and drag to select, wheel scrolls, Shift+wheel scrolls sideways\n");

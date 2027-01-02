@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 /* Copyright 2026 balrogbob */
-/* compiler.c - run AndoC on the open C file and capture its diagnostics. */
+/* compiler.c - run AndoC / AndoC++ on the open source file and capture diagnostics. */
 #define _GNU_SOURCE
 #include "compiler.h"
 
@@ -23,6 +23,7 @@
 #endif
 
 static char g_andoc[1024];
+static char g_andocxx[1024];
 static char g_sysroot[1024];
 static int g_ready = -1;
 static int g_native = 0;
@@ -62,6 +63,16 @@ static const char *base_name(const char *path) {
     const char *b = slash ? slash + 1 : path;
     if (bslash && bslash + 1 > b) b = bslash + 1;
     return b;
+}
+
+int compiler_source_is_cpp(const char *path) {
+    static const char *exts[] = { ".cpp", ".cc", ".cxx", ".c++", ".cp" };
+    if (!path) return 0;
+    for (size_t i = 0; i < sizeof(exts) / sizeof(exts[0]); i++)
+        if (ci_ends_with(path, exts[i])) return 1;
+    /* AndoC also treats an upper-case .CPP as C++; ci_ends_with already
+       covers it, so no separate case is needed here. */
+    return 0;
 }
 
 static void dir_name(const char *path, char *out, size_t cap) {
@@ -140,6 +151,7 @@ void compiler_init(void) {
     g_ready = 0;
     g_native = 0;
     g_andoc[0] = '\0';
+    g_andocxx[0] = '\0';
     g_sysroot[0] = '\0';
 
     char ed[1024], cwd[1024];
@@ -200,6 +212,40 @@ void compiler_init(void) {
         g_ready = 0;
         return;
     }
+    /* Locate the C++ driver separately. It is the same compiler binary named
+     * andoc++ so that it selects C++ mode from argv[0]; keep C compilation
+     * working even when only the C driver is installed. */
+    {
+        const char *cenv = getenv("EDITPRETTY_ANDOCXX");
+        if (cenv && cenv[0] && access(cenv, F_OK) == 0)
+            snprintf(g_andocxx, sizeof(g_andocxx), "%s", cenv);
+        if (!g_andocxx[0]) {
+            char adir[1024];
+            dir_name(g_andoc, adir, sizeof(adir));
+            const char *sibs[] = { "andoc++.exe", "andoc++" };
+            for (int i = 0; i < 2 && !g_andocxx[0]; i++) {
+                snprintf(cand, sizeof(cand), "%s/%s", adir, sibs[i]);
+                if (access(cand, F_OK) == 0)
+                    snprintf(g_andocxx, sizeof(g_andocxx), "%s", cand);
+            }
+        }
+        if (!g_andocxx[0] && find_in_path("andoc++", 1, pathbuf, sizeof(pathbuf)) == 0)
+            snprintf(g_andocxx, sizeof(g_andocxx), "%s", pathbuf);
+        if (!g_andocxx[0] && find_in_path("andoc++.exe", 0, pathbuf, sizeof(pathbuf)) == 0)
+            snprintf(g_andocxx, sizeof(g_andocxx), "%s", pathbuf);
+        if (!g_andocxx[0]) {
+            const char *rel[] = {
+                "/../vendor/andoc/andoc++.exe",
+                "/../../vendor/andoc/andoc++.exe",
+                "/vendor/andoc/andoc++.exe"
+            };
+            for (int i = 0; i < 3 && !g_andocxx[0]; i++) {
+                snprintf(cand, sizeof(cand), "%s%s", ed, rel[i]);
+                if (access(cand, F_OK) == 0)
+                    snprintf(g_andocxx, sizeof(g_andocxx), "%s", cand);
+            }
+        }
+    }
 #if EDITPRETTY_WINDOWS_TARGET
     /* On the native Windows target the started AndoC compiles the open file
      * to a Windows .exe with the x86_64-windows-posix target.  No Linux
@@ -238,8 +284,10 @@ void compiler_init(void) {
 }
 
 int compiler_available(void) { return g_ready == 1; }
+int compiler_cpp_available(void) { return g_ready == 1 && g_andocxx[0] != '\0'; }
 int compiler_uses_windows_paths(void) { return g_ready == 1 && !g_native; }
 const char *compiler_andoc_path(void) { return g_andoc; }
+const char *compiler_andocxx_path(void) { return g_andocxx; }
 const char *compiler_sysroot(void) { return g_sysroot; }
 
 /* ------------------------------------------------------------------ */
@@ -429,9 +477,10 @@ int compiler_compile_c(const char *source, BuildResult *res) {
     if (g_ready < 0) compiler_init();
 
     size_t slen = source ? strlen(source) : 0;
-    if (slen < 3 || !ci_ends_with(source, ".c")) {
-        fail_message(res, "Nothing to compile: AndoC can build C source files (.c). This file is %s.",
-                     (source && strrchr(source, '/')) ? strrchr(source, '/') + 1 : "not a C file");
+    int is_cpp = compiler_source_is_cpp(source);
+    if (slen < 3 || (!ci_ends_with(source, ".c") && !is_cpp)) {
+        fail_message(res, "Nothing to compile: AndoC builds C and C++ source files (.c, .cpp, .cc, .cxx, .c++, .cp). This file is %s.",
+                     (source && strrchr(source, '/')) ? strrchr(source, '/') + 1 : "not a C or C++ source file");
         return -1;
     }
     if (access(source, R_OK) != 0) {
@@ -445,7 +494,15 @@ int compiler_compile_c(const char *source, BuildResult *res) {
                      "or install `andoc` on PATH, or set EDITPRETTY_ANDOC to the executable.");
         return -1;
     }
-    if (!g_native && !g_sysroot[0]) {
+    if (is_cpp && !g_andocxx[0]) {
+        fail_message(res,
+                     "AndoC++ was not found; C++ source (%s) needs the C++ driver.\n"
+                     "Put andoc++.exe next to vendor/andoc/andoc.exe,\n"
+                     "or install `andoc++` on PATH, or set EDITPRETTY_ANDOCXX to the executable.",
+                     base_name(source));
+        return -1;
+    }
+    if (!is_cpp && !g_native && !g_sysroot[0]) {
         fail_message(res,
                      "AndoC was found at %s, but no Linux sysroot was found for linking.\n"
                      "Run scripts/make-sysroot.sh (or set EDITPRETTY_SYSROOT) and try again.", g_andoc);
@@ -453,9 +510,19 @@ int compiler_compile_c(const char *source, BuildResult *res) {
     }
 
 #if EDITPRETTY_WINDOWS_TARGET
-    snprintf(res->output, sizeof(res->output), "%.*s.exe", (int)(slen - 2), source);
+    size_t ext_len = 2;
+    if (is_cpp) {
+        const char *dot = strrchr(base_name(source), '.');
+        ext_len = dot ? strlen(dot) : 0;
+    }
+    snprintf(res->output, sizeof(res->output), "%.*s.exe", (int)(slen - ext_len), source);
 #else
-    snprintf(res->output, sizeof(res->output), "%.*s", (int)(slen - 2), source);
+    size_t ext_len = 2;
+    if (is_cpp) {
+        const char *dot = strrchr(base_name(source), '.');
+        ext_len = dot ? strlen(dot) : 0;
+    }
+    snprintf(res->output, sizeof(res->output), "%.*s", (int)(slen - ext_len), source);
 #endif
     if (!res->output[0] || res->output[strlen(res->output) - 1] == '/' ||
         res->output[strlen(res->output) - 1] == '\\') {
@@ -467,26 +534,30 @@ int compiler_compile_c(const char *source, BuildResult *res) {
 
 #if EDITPRETTY_WINDOWS_TARGET
     {
+        const char *tool = is_cpp ? g_andocxx : g_andoc;
+        const char *toolname = is_cpp ? "andoc++" : "andoc";
+        const char *std = is_cpp ? "-std=c++17" : "-std=c11";
         res->attempted = 1;
         double t0 = now_sec();
         unlink(res->output);
         StrBuf log;
         memset(&log, 0, sizeof(log));
-        sb_addf(&log, "[1/1] andoc --target=x86_64-windows-posix -O2 -std=c11 -I %s %s -o %s -lm\n",
-                src_dir, base_name(source), base_name(res->output));
+        sb_addf(&log, "[1/1] %s --target=x86_64-windows-posix -O2 %s -I %s %s -o %s%s\n",
+                toolname, std, src_dir, base_name(source), base_name(res->output),
+                is_cpp ? "" : " -lm");
         {
             char *argv[16];
             int ac = 0;
-            argv[ac++] = g_andoc;
+            argv[ac++] = (char *)tool;
             argv[ac++] = (char *)"--target=x86_64-windows-posix";
             argv[ac++] = (char *)"-O2";
-            argv[ac++] = (char *)"-std=c11";
+            argv[ac++] = (char *)std;
             argv[ac++] = (char *)"-I";
             argv[ac++] = src_dir;
             argv[ac++] = (char *)source;
             argv[ac++] = (char *)"-o";
             argv[ac++] = res->output;
-            argv[ac++] = (char *)"-lm";
+            if (!is_cpp) argv[ac++] = (char *)"-lm";
             argv[ac] = NULL;
             run_proc(argv, &log, &res->exit_code);
         }
@@ -497,9 +568,50 @@ int compiler_compile_c(const char *source, BuildResult *res) {
         parse_diagnostics(res, base_name(source));
         if (res->attempted && !res->ok && res->error_count == 0) res->error_count = 1;
         snprintf(res->command, sizeof(res->command),
-                 "andoc --target=x86_64-windows-posix -O2 -std=c11 %s -o %s -lm",
+                 "%s --target=x86_64-windows-posix -O2 %s %s -o %s%s",
+                 toolname, std, base_name(source), base_name(res->output),
+                 is_cpp ? "" : " -lm");
+        return res->ok ? 0 : -1;
+    }
+#endif
+#if !EDITPRETTY_WINDOWS_TARGET
+    if (is_cpp && g_native) {
+        /* A native andoc++ on this host knows how to link its own C++ runtime. */
+        res->attempted = 1;
+        double t0 = now_sec();
+        unlink(res->output);
+        StrBuf log;
+        memset(&log, 0, sizeof(log));
+        sb_addf(&log, "[1/1] andoc++ -O2 -std=c++17 -I %s %s -o %s\n",
+                src_dir, base_name(source), base_name(res->output));
+        char *argv[12];
+        int ac = 0;
+        argv[ac++] = g_andocxx;
+        argv[ac++] = (char *)"-O2";
+        argv[ac++] = (char *)"-std=c++17";
+        argv[ac++] = (char *)"-I";
+        argv[ac++] = src_dir;
+        argv[ac++] = (char *)source;
+        argv[ac++] = (char *)"-o";
+        argv[ac++] = res->output;
+        argv[ac] = NULL;
+        run_proc(argv, &log, &res->exit_code);
+        sb_nl(&log);
+        res->ok = (res->exit_code == 0);
+        res->seconds = now_sec() - t0;
+        res->log = sb_take(&log, &res->log_len);
+        parse_diagnostics(res, base_name(source));
+        if (res->attempted && !res->ok && res->error_count == 0) res->error_count = 1;
+        snprintf(res->command, sizeof(res->command), "andoc++ -O2 -std=c++17 %s -o %s",
                  base_name(source), base_name(res->output));
         return res->ok ? 0 : -1;
+    }
+    if (is_cpp) {
+        fail_message(res,
+                     "This editpretty uses a Windows AndoC++ (%s) and cannot link Linux C++ programs.\n"
+                     "Run the native Windows editpretty.exe, or install a native Linux andoc++ on PATH.",
+                     g_andocxx);
+        return -1;
     }
 #endif
     dir_name(source, src_dir, sizeof(src_dir));

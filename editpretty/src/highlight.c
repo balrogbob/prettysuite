@@ -63,7 +63,7 @@ const char *lang_display_name(LangKind lang) {
 LangKind lang_from_name(const char *name) {
     if (!name || !name[0]) return LANG_TEXT;
     if (lower_eq(name, "c") || lower_eq(name, "h")) return LANG_C;
-    if (lower_eq(name, "cpp") || lower_eq(name, "c++") || lower_eq(name, "cc") ||
+    if (lower_eq(name, "cpp") || lower_eq(name, "c++") || lower_eq(name, "cc") || lower_eq(name, "cp") ||
         lower_eq(name, "cxx") || lower_eq(name, "hpp") || lower_eq(name, "hh") ||
         lower_eq(name, "hxx") || lower_eq(name, "objc") || lower_eq(name, "mm"))
         return LANG_CPP;
