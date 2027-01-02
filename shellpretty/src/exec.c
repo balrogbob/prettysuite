@@ -2312,7 +2312,7 @@ static char *sp_printf_q(const char *s)
         if (c < 0x20 || c == 0x7f) { ansi = 1; q++; continue; }
         if (c >= 0x80) {
             int ul = utf8 ? sp_utf8_seq_len(q) : 0;
-            if (ul > 0) { q += ul; continue; }
+            if (ul > 0) { unsigned ucp = 0; if (sp_utf8_decode_one(q, &ucp) > 0 && ucp >= 0x80 && ucp <= 0x9f) ansi = 1; q += ul; continue; }
             ansi = 1; q++; continue;
         }
         if (!(isalnum(c) || strchr("_@%+=:./-", c))) safe = 0;
@@ -2326,13 +2326,18 @@ static char *sp_printf_q(const char *s)
             unsigned char c = *q;
             if (c >= 0x80) {
                 int ul = utf8 ? sp_utf8_seq_len(q) : 0;
-                if (ul > 0) { pc_buf_append(&b, q, (size_t)ul); q += ul; continue; }
+                if (ul > 0) { unsigned ucp = 0; if (sp_utf8_decode_one(q, &ucp) > 0 && ucp >= 0x80 && ucp <= 0x9f) { for (int uk = 0; uk < ul; uk++) { char esc[8]; snprintf(esc, sizeof(esc), "\\%03o", (unsigned)q[uk]); pc_buf_append(&b, esc, strlen(esc)); } } else pc_buf_append(&b, q, (size_t)ul); q += ul; continue; }
                 char esc[8]; snprintf(esc, sizeof(esc), "\\%03o", (unsigned)c); pc_buf_append(&b, esc, strlen(esc)); q++; continue;
             }
             q++;
             if (c == '\n') pc_buf_append(&b, "\\n", 2);
             else if (c == '\t') pc_buf_append(&b, "\\t", 2);
             else if (c == '\r') pc_buf_append(&b, "\\r", 2);
+            else if (c == '\a') pc_buf_append(&b, "\\a", 2);
+            else if (c == '\b') pc_buf_append(&b, "\\b", 2);
+            else if (c == '\v') pc_buf_append(&b, "\\v", 2);
+            else if (c == '\f') pc_buf_append(&b, "\\f", 2);
+            else if (c == 0x1b) pc_buf_append(&b, "\\E", 2);
             else if (c == '\\') pc_buf_append(&b, "\\\\", 2);
             else if (c == '\'') pc_buf_append(&b, "\\'", 2);
             else if (c < 0x20 || c == 0x7f) { char esc[8]; snprintf(esc, sizeof(esc), "\\%03o", (unsigned)c); pc_buf_append(&b, esc, strlen(esc)); }
@@ -2347,6 +2352,7 @@ static char *sp_printf_q(const char *s)
                 if (ul > 0) { pc_buf_append(&b, q, (size_t)ul); q += ul; continue; }
             }
             if (c >= 0x80 || isalnum(c) || strchr("_@%+=:./-", c)) pc_buf_appendc(&b, (char)c);
+            else if ((c == '#' || c == '~') && q != (const unsigned char *)s) pc_buf_appendc(&b, (char)c);
             else { pc_buf_appendc(&b, '\\'); pc_buf_appendc(&b, (char)c); }
             q++;
         }
