@@ -654,6 +654,26 @@ static void do_copy(JsonApp *s, PuiApp *ui)
     }
 }
 
+static void do_copy_whole_document(JsonApp *s, PuiApp *ui)
+{
+    if (!s->doca.root) { json_status(ui, 2.0, "No document to copy"); return; }
+    if (s->source && s->source_len > 0) {
+        if (x11_clipboard_set(s->source, s->source_len) == 0)
+            json_status(ui, 2.2, "Copied whole formatted document (%zu bytes)", s->source_len);
+        else
+            json_status(ui, 2.4, "Clipboard unavailable");
+        return;
+    }
+    PcBuf b;
+    pc_buf_init(&b);
+    json_format(s->doca.root, &b, s->indent);
+    if (b.len && x11_clipboard_set(b.s ? b.s : "", b.len) == 0)
+        json_status(ui, 2.2, "Copied whole formatted document (%zu bytes)", b.len);
+    else
+        json_status(ui, 2.4, "Clipboard unavailable");
+    pc_buf_free(&b);
+}
+
 static void execute_query(JsonApp *s, PuiApp *ui)
 {
     s->query_focus = 0;
@@ -862,19 +882,42 @@ static void sort_keys_action(JsonApp *s, PuiApp *ui, int descending)
     pui_mark_dirty(ui);
 }
 
+static void set_all_expanded(JNode *node, int expanded)
+{
+    if (!node) return;
+    node->expanded = (unsigned char)(expanded ? 1 : 0);
+    for (int i = 0; i < node->nkids; i++) set_all_expanded(node->kids[i], expanded);
+}
+
+static void expand_all_action(JsonApp *s, PuiApp *ui, int expand)
+{
+    if (!s->doca.root) { json_status(ui, 2.0, "No JSON document"); return; }
+    set_all_expanded(s->doca.root, expand);
+    s->sel = 0;
+    s->scroll_row = 0;
+    tree_rebuild(s, s->doca.root);
+    tree_sync_query(s);
+    json_app_layout(s, ui);
+    ensure_visible(s);
+    json_status(ui, 2.2, expand ? "Expanded all tree nodes" : "Collapsed tree nodes");
+    pui_mark_dirty(ui);
+}
+
 static void cb_key(PuiApp *ui, unsigned int keysym, unsigned int state)
 {
     JsonApp *s = (JsonApp *)ui->user;
     if (!s) return;
     json_app_layout(s, ui);
     int ctrl = (state & 4u) != 0;
+    int shift = (state & 1u) != 0;
     unsigned int k = keysym;
     if (k >= 'A' && k <= 'Z') k += 32;
 
     if (ctrl) {
         if (k == 'o') { s->query_focus = 0; do_open_a(s, ui); return; }
         if (k == 'd') { s->query_focus = 0; do_compare(s, ui); return; }
-        if (k == 'c') { do_copy(s, ui); return; }
+        if (k == 'c') { if (shift) do_copy_whole_document(s, ui); else do_copy(s, ui); return; }
+        if (k == 'e') { expand_all_action(s, ui, !shift); return; }
         if (k == 'k') { sort_keys_action(s, ui, 0); return; }
         if (k == 'f') { s->query_focus = 1; s->qcursor = strlen(s->query); pui_mark_dirty(ui); return; }
         if (k == 'q') { pui_close(ui); return; }
@@ -1247,6 +1290,8 @@ static void print_help(void)
 "  Ctrl+D or Compare        Choose the second JSON file and enter Diff view\n"
 "  Ctrl+C or Copy           Tree: copy selected node as compact JSON;\n"
 "                           Source: copy the whole formatted source; Diff: copy path\n"
+"  Ctrl+Shift+C             Copy the whole formatted document from Tree or Diff too\n"
+"  Ctrl+E / Ctrl+Shift+E    Expand all tree nodes / collapse tree to its root\n"
 "  Ctrl+F, / or click field Focus the query bar\n"
 "  Ctrl+K                   Recursively sort object keys ascending (read-only view;\n"
 "                           the file on disk is never modified)\n"

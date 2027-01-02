@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 from pathlib import Path
+import os
 import sys
+import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / "lib"))
 import prettytest as pt  # noqa: E402
@@ -62,6 +64,46 @@ def main() -> int:
         c.eq(r3.returncode, 0, "unsorted baseline render exit")
         c.ok((tmp / "sorted.png").read_bytes() != (tmp / "original.png").read_bytes(),
              "sorted and original Source renders visibly differ")
+        if os.name != "nt" and os.environ.get("DISPLAY"):
+            try:
+                from x11_driver import X11Driver
+                proc = pt.popen([exe, "--width", "1000", "--height", "700",
+                                 "--view", "tree", src], cwd=exe.parent,
+                                env=pt.synthetic_env())
+                try:
+                    with X11Driver() as x:
+                        win = x.find_window("jsonpretty", timeout=10)
+                        c.eq(x.geometry(win), (1000, 700), "interactive tree window")
+
+                        def shot(name):
+                            p = tmp / name
+                            x.screenshot_png(win, p)
+                            time.sleep(0.18)
+                            return p.read_bytes()
+
+                        initial = shot("tree-initial.png")
+                        x.key(win, "e", ctrl=True, wait=0.35)
+                        expanded = shot("tree-expanded.png")
+                        x.key(win, "e", ctrl=True, shift=True, wait=0.35)
+                        collapsed = shot("tree-collapsed.png")
+                        x.key(win, "c", ctrl=True, shift=True, wait=0.35)
+                        copied = shot("tree-copied.png")
+                        c.ok(initial != expanded, "Ctrl+E expands all nested nodes")
+                        c.ok(expanded != collapsed, "Ctrl+Shift+E collapses tree to root")
+                        c.ok(collapsed != copied,
+                             "Ctrl+Shift+C whole-document copy changes status")
+                        c.eq(pt.assert_png(tmp / "tree-collapsed.png"), (1000, 700),
+                             "collapsed tree capture valid PNG")
+                finally:
+                    proc.terminate()
+                    try:
+                        proc.wait(timeout=3)
+                    except Exception:
+                        proc.kill()
+            except RuntimeError as exc:
+                if "cannot open X display" not in str(exc) and "no X window" not in str(exc):
+                    raise
+                print("SKIP interactive jsonpretty actions: no usable X display")
     return c.report()
 
 
