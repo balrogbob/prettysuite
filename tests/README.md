@@ -1,0 +1,64 @@
+# prettysuite shared tests
+
+Python here is used only for fixtures, process supervision and synthetic-input
+drivers. No shipped application embeds Python and none of these helpers are
+copied into release binaries.
+
+## Run
+
+From the repository root, with Python 3 (standard library only):
+
+```sh
+python tests/run_all.py              # every tests/test_*.py module
+python tests/run_all.py --list       # names only
+python tests/run_all.py test_cli_xlsx test_editpretty_compiler
+./scripts/test-all.sh                # Linux / WSL wrapper
+.\scripts\test-all.ps1               # Windows PowerShell wrapper
+```
+
+Each module prints `OK name: N checks`, or `SKIP ...` when the binary/OS needed
+is absent. The runner exits non-zero on any failure and is suitable for a
+release preflight. `PRETTY_TEST_PYTHON` overrides the interpreter used by the
+`scripts/test-all.*` wrappers.
+
+## Layout
+
+- `lib/prettytest.py` — repository/binary discovery, temp workspaces, captured
+  subprocess results, PNG signature/IHDR validation, synthetic environment and
+  a small `Checks` assertion/report helper.
+- `lib/x11_driver.py` — reusable raw-X11 driver using `ctypes` and the system
+  `libX11.so.6` only (not Python-Xlib/PIL). It discovers a window by title,
+  sends synthetic key/button/motion/drag events with `send_event=1`, and
+  captures a window with `XGetImage` to a zlib-compressed 8-bit RGB PNG.
+- `test_cli_xlsx.py` — built native Windows `tablepretty` conversion matrix:
+  stdout/file equality, recalculation, sheet selection/listing, delimiter,
+  quoting, input-first ordering and error exits.
+- `test_editpretty_compiler.py` — built native Windows `editpretty`: real C and
+  C++17 compile/link/run through `--compile --render`, every C++ extension,
+  vendored runtime presence, PNG output and failed-build diagnostics.
+
+## Synthetic-input hook
+
+Set `PRETTY_TEST_SYNTHETIC_ONLY=1` (also included by
+`prettytest.synthetic_env()`) to make the shared `pui` apps and legacy
+mdpretty/editpretty/shrinkpretty ignore physical key, mouse and leave events;
+only events with the X11 synthetic (`send_event`) flag are accepted. The old
+per-app `MDPRETTY_TEST_SYNTHETIC_ONLY`, `EDITPRETTY_TEST_SYNTHETIC_ONLY` and
+`SHRINKPRETTY_TEST_SYNTHETIC_ONLY` variables remain accepted as aliases.
+
+Example on WSLg/Xorg:
+
+```python
+from tests.lib.x11_driver import X11Driver
+with X11Driver() as x:
+    win = x.find_window("editpretty")
+    x.key(win, "n", ctrl=True)
+    x.click(win, 200, 180)
+    x.type_text(win, "hello")
+    x.screenshot_png(win, "editpretty.png")
+```
+
+The driver is for tests on a real X server (WSLg, Xorg or Xvfb). Native Windows
+builds use their in-process BX server instead; their deterministic checks use
+`--render` PNG captures and headless CLI modes. Nothing in this directory is a
+runtime dependency of prettysuite.

@@ -1685,7 +1685,14 @@ static void app_handle_key(App *a, unsigned int keysym, unsigned int state) {
     if (!ctrl && keysym == 0xFF0D) { /* Enter: no-op */ }
 }
 
+/* Shared test hook: ignore physical input when only synthetic X events are wanted. */
+static int g_synthetic_only = 0;
+
 static void app_handle_event(App *a, const X11Event *ev) {
+    if (g_synthetic_only && !ev->synthetic &&
+        (ev->type == 2 || ev->type == 3 || ev->type == 4 || ev->type == 5 ||
+         ev->type == 6 || ev->type == 8))
+        return;
     switch (ev->type) {
     case 2: /* KeyPress */
         app_handle_key(a, ev->keysym, ev->state);
@@ -1856,6 +1863,8 @@ int main(int argc, char **argv) {
     app->hover_toc = -1;
     app->picker.selected = -1;
     app->picker.hover = -1;
+    if (getenv("PRETTY_TEST_SYNTHETIC_ONLY") || getenv("MDPRETTY_TEST_SYNTHETIC_ONLY"))
+        g_synthetic_only = 1;
     app->running = 1;
     app->card_y0 = TOPBAR_H + 22.0f;
     app_compute_topbar(app);

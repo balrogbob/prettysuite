@@ -168,7 +168,8 @@ typedef struct {
     char last_title[384];
 } App;
 
-static int g_synthetic_only = 0; /* SHRINKPRETTY_TEST_SYNTHETIC_ONLY=1 */
+/* Shared test hook: PRETTY_TEST_SYNTHETIC_ONLY=1; legacy per-app name kept. */
+static int g_synthetic_only = 0;
 static int g_picker_sort_open = 0;
 
 static int picker_is_marked(const Picker *p, const char *fullpath);
@@ -3481,7 +3482,7 @@ int main(int argc, char **argv) {
         fprintf(stderr, "shrinkpretty: could not load fonts (looked in Ubuntu/DejaVu and Windows system font folders)\n");
         return 1;
     }
-    if (getenv("SHRINKPRETTY_TEST_SYNTHETIC_ONLY")) g_synthetic_only = 1;
+    if (getenv("PRETTY_TEST_SYNTHETIC_ONLY") || getenv("SHRINKPRETTY_TEST_SYNTHETIC_ONLY")) g_synthetic_only = 1;
 
     App *app = (App *)calloc(1, sizeof(App));
     if (!app) { font_shutdown(); return 1; }

@@ -2972,7 +2972,8 @@ static void app_handle_motion(App *a, int x, int y) {
 /* X11 events                                                          */
 /* ------------------------------------------------------------------ */
 
-static int g_synthetic_only = 0; /* test hook: EDITPRETTY_TEST_SYNTHETIC_ONLY=1 */
+/* Shared test hook: PRETTY_TEST_SYNTHETIC_ONLY=1; legacy per-app name kept. */
+static int g_synthetic_only = 0;
 
 static void app_handle_event(App *a, const X11Event *ev) {
     if (g_synthetic_only && !ev->synthetic &&
@@ -3151,7 +3152,7 @@ int main(int argc, char **argv) {
         fprintf(stderr, "editpretty: could not load fonts (looked in Ubuntu/DejaVu and Windows system font folders)\n");
         return 1;
     }
-    if (getenv("EDITPRETTY_TEST_SYNTHETIC_ONLY"))
+    if (getenv("PRETTY_TEST_SYNTHETIC_ONLY") || getenv("EDITPRETTY_TEST_SYNTHETIC_ONLY"))
         g_synthetic_only = 1;
     compiler_init();
 

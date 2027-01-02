@@ -293,7 +293,8 @@ Migration status:
   (subsequent GUI apps follow the same recipe). The CLI **prettybox** links
   only `prettycore`'s `pc.c` (no GUI modules).
 - [x] Duplicate `gfx.c`/`font.c` copies and diverging `x11.c` copies are gone;
-  a CI/check step that rejects new duplicates is still open.
+  `tests/test_source_layout.py` rejects new duplicates and runs in release CI
+  (Round 239).
 - [x] Keep domain engines app-local (`md`/layout, editor/compiler, archive/deflate,
   paint canvas/GIF in `paintpretty/src/gif.c`, `paintdoc.c`, `paintops.c`;
   listing/file jobs in `filepretty/src/fileops.c`; preview loading in
@@ -305,17 +306,21 @@ Migration status:
 
 ### 2. One testing pattern
 
-- [ ] A shared testing toolkit under `tests/` (Python for fixtures/drivers only;
-  no Python runtime dependency in shipped apps).
-- [ ] Unified synthetic-input hook: `PRETTY_TEST_SYNTHETIC_ONLY=1` is already
-  honoured by the shared `pui` shell; mdpretty/editpretty/shrinkpretty still
-  use their legacy per-app variables and should be converged.
-- [ ] Reusable raw-X11 driver (synthetic keys/clicks, window discovery,
-  `GetImage`/PNG capture) and shared offscreen `--render` checks.
+- [x] A shared testing toolkit under `tests/` (Python for fixtures/drivers only;
+  no Python runtime dependency in shipped apps): `tests/lib/prettytest.py` and
+  `tests/lib/x11_driver.py`, documented in `tests/README.md` (Round 239).
+- [x] Unified synthetic-input hook: `PRETTY_TEST_SYNTHETIC_ONLY=1` is honoured
+  by the shared `pui` shell and by legacy mdpretty/editpretty/shrinkpretty;
+  the old per-app variables remain accepted as aliases (Round 239).
+- [x] Reusable raw-X11 driver (`tests/lib/x11_driver.py`: ctypes libX11,
+  synthetic keys/clicks/drag, window discovery, `XGetImage` PNG capture) and
+  shared offscreen `--render` PNG validation in `prettytest.py` (Round 239).
 - [ ] Each app ships: unit tests for its domain engine, format/interop tests
   against reference tools where useful, synthetic GUI scenarios, ASan/UBSan
   runs, and a fresh-clone build check.
-- [ ] A `scripts/test-all` or `tests/run-all` entry point used before releases.
+- [x] `tests/run_all.py` plus `scripts/test-all.ps1` / `scripts/test-all.sh`
+  entry points, run as a pre-packaging step in both jobs of the release
+  workflow (Round 239).
 
 ### 3. Cross-app "Open with…" and recent files
 
@@ -1890,8 +1895,9 @@ APIs should be part of `prettyui` so all apps get them consistently.
 - [x] **Stop renderer/X11 copy drift.** `gfx.c`, `font.c`, the X11 client and
   the stb headers now live once in `shared/prettyui/`; the existing apps link
   them, and paintpretty, filepretty and diffpretty also link
-  `pui`/`pui_modal`/`prettycore`. Still open: a CI/check step that rejects new
-  duplicate copies.
+  `pui`/`pui_modal`/`prettycore`. `tests/test_source_layout.py` now guards
+  against new duplicate renderer/X11/shell or per-app third_party copies, and
+  the release workflow runs it before packaging (Round 239).
 - [x] **Editpretty visual polish (first pass):**
   - [x] Give the Compile button more room so the F9 shortcut badge no longer
     crowds the label.

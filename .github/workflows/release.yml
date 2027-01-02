@@ -69,6 +69,9 @@ jobs:
       - name: Build all native Windows apps
         shell: pwsh
         run: pwsh -NoProfile -File scripts/build-all.ps1 -Target windows -Clean
+      - name: Run shared headless tests (Windows)
+        shell: pwsh
+        run: python tests/run_all.py
       - name: Package zip archives and manifest
         shell: pwsh
         run: python scripts/package-release.py --target windows --version "$env:RELEASE_VERSION" --out dist/windows
@@ -158,6 +161,9 @@ jobs:
       - name: Build all Linux apps with host gcc
         shell: bash
         run: bash scripts/build-linux-native.sh
+      - name: Run shared headless tests (Linux)
+        shell: bash
+        run: python3 tests/run_all.py
       - name: Package zip archives and manifest
         shell: bash
         run: python3 scripts/package-release.py --target linux --version "$RELEASE_VERSION" --out dist/linux
