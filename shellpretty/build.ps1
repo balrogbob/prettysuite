@@ -10,7 +10,7 @@ if(-not $env:ANDOC_RESOURCE_DIR -and (Test-Path (Join-Path $ad 'include')) -and 
 $sources=@((Join-Path $src 'shell.c'),(Join-Path $src 'exec.c'),(Join-Path $search 'search.c'),(Join-Path $pc 'pc.c'))
 if($Target -eq 'windows'){
   if($Clean){ if(Test-Path $build){ Remove-Item $build -Recurse -Force }; if(Test-Path (Join-Path $root 'shellpretty.exe')){ Remove-Item (Join-Path $root 'shellpretty.exe') -Force } }
-  $out=Join-Path $root 'shellpretty.exe'; $a=@('--target=x86_64-windows-posix','-O2','-std=c11','-I',$src,'-I',$search,'-I',$pc) + $sources + @('-o',$out,'-lm')
+  $out=Join-Path $root 'shellpretty.exe'; $a=@('--target=x86_64-windows-posix','-O2','-std=c11','-I',$src,'-I',$search,'-I',$pc) + $sources + @('-o',$out,'-lm','-Wl,--stack,67108864')
   & $Andoc @a; if($LASTEXITCODE -ne 0){ exit 1 }; Write-Host ("[ok] {0} ({1:N0} bytes)" -f $out,(Get-Item $out).Length); exit 0
 }
 if(-not $Sysroot){ $shared=Join-Path $root '..\.sysroot'; if(Test-Path (Join-Path $shared 'usr\include\stdio.h')){ $Sysroot=(Resolve-Path $shared).Path } else { $Sysroot=Join-Path $root '.sysroot' } }

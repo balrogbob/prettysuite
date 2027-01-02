@@ -1726,7 +1726,11 @@ static void expand_add(const char *raw, SV *out, int heredoc_mode)
 
 static void add_unescaped(SV *out, const char *word)
 {
-    char tmp[4096]; unesc_copy(word, tmp, sizeof(tmp)); svadd(out, tmp);
+    /* Command words may be arbitrarily long (large literals, declare state
+       restored by a background job, etc.); size the unescape buffer exactly. */
+    size_t n = strlen(word); char *tmp = (char *)malloc(n + 1);
+    if (!tmp) return;
+    unesc_copy(word, tmp, n + 1); svadd(out, tmp); free(tmp);
 }
 static int sp_glob_match_ci(const char *pat, const char *name)
 {
@@ -5753,17 +5757,36 @@ static int sp_bg_ser_cmd(PcBuf *b, Cmd *c)
     }
     return 0;
 }
+static void sp_put_quoted(const char *v) { putchar('\''); for (; *v; v++) if (*v == '\'') fputs("'\\''", stdout); else putchar(*v); putchar('\''); }
+/* The job runs in a new process, which a forked child would not need to be told about:
+ * unexported variables, functions, arguments and options. They are written in front of the job. */
+static void sp_bg_write_state(void)
+{
+    static const char *own[] = { "BASH", "BASH_VERSION", "BASH_VERSINFO", "BASH_EXECUTION_STRING", "SHLVL", "PWD", "_" };
+    for (Var *v = sh.vars; v; v = v->next) {
+        int skip = v->exported; for (size_t k = 0; k < sizeof(own) / sizeof(own[0]); k++) if (!strcmp(v->name, own[k])) skip = 1;
+        if (!skip) sp_print_var_decl(v->name, "declare");
+    }
+    for (Func *f = sh.funcs; f; f = f->next) { int dup = 0; for (Func *g = sh.funcs; g != f; g = g->next) if (!strcmp(g->name, f->name)) dup = 1; if (!dup) { sp_print_func_def(f); sp_print_func_attr(f); } }
+    printf("set --"); for (int i = 0; i < sh.nargs; i++) { putchar(' '); sp_put_quoted(sh.args[i]); } putchar('\n');
+    if (sh.opt_u) puts("set -u"); if (sh.opt_f) puts("set -f"); if (sh.opt_C) puts("set -C"); if (sh.pipefail) puts("set -o pipefail"); if (sh.opt_e) puts("set -e"); if (sh.opt_x) puts("set -x");
+}
 static int native_bg_spawn(Cmd *c, pid_t *out)
 {
-    PcBuf b; memset(&b, 0, sizeof(b)); pc_buf_init(&b);
-    if (!sp_bg_ser_cmd(&b, c)) { pc_buf_free(&b); return 0; }
-    char *code = b.s ? b.s : dupstr(""); size_t bl = b.len; (void)bl;
-    char *exe = sp_self_exe(); if (!exe) { pc_buf_free(&b); return 0; }
+    static unsigned long seq = 0; char path[1400]; PcBuf b; memset(&b, 0, sizeof(b)); pc_buf_init(&b);
+    while (c->kind == C_SUBSHELL && !c->redirs && !c->neg) c = c->left;   /* the new process is the subshell */
+    int pretty = sp_pretty_supported(c); if (!pretty && !sp_bg_ser_cmd(&b, c)) { pc_buf_free(&b); return 0; }
+    char *exe = sp_self_exe(); if (!exe || sp_temp_path("job", ++seq, path, sizeof(path)) != 0) { free(exe); pc_buf_free(&b); return 0; }
     fflush(stdout); fflush(stderr); var_export_all();
-    char *av[4]; av[0] = exe; av[1] = (char *)"-c"; av[2] = code; av[3] = NULL;
-    pid_t pid = 0; int sr = posix_spawn(&pid, exe, NULL, NULL, av, environ);
-    if (sr != 0) { free(exe); pc_buf_free(&b); return 0; }
-    *out = pid; free(exe); pc_buf_free(&b); return 1;
+    int saved = dup(1), fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0666);
+    if (saved < 0 || fd < 0) { if (saved >= 0) close(saved); if (fd >= 0) close(fd); free(exe); pc_buf_free(&b); return 0; }
+    dup2(fd, 1); close(fd);
+    sp_bg_write_state(); if (pretty) sp_pretty_stmt(c, 0, 0); else { fwrite(b.s, 1, b.len, stdout); putchar('\n'); }
+    fflush(stdout); dup2(saved, 1); close(saved);
+    char *av[4]; av[0] = exe; av[1] = (char *)"-c"; av[2] = (char *)":"; av[3] = NULL;
+    setenv("SHELLPRETTY_INTERNAL_JOB", path, 1); pid_t pid = 0; int sr = posix_spawn(&pid, exe, NULL, NULL, av, environ); unsetenv("SHELLPRETTY_INTERNAL_JOB");
+    free(exe); pc_buf_free(&b); if (sr != 0) { unlink(path); return 0; }
+    *out = pid; return 1;
 }
 #endif
 
@@ -5870,7 +5893,12 @@ static int eval_inner(Cmd *c)
     if (!c) return 0;
     switch (c->kind) {
     case C_SIMPLE: return eval_simple(c);
-    case C_LIST: { int r = eval_cmd(c->left); if (sh.exit_req || sh.brk || sh.cont || sh.ret_flag) return r; sh.status = r; sp_err_trap_ran = 0; return eval_cmd(c->right); }
+    case C_LIST: {   /* C_LIST: a long script is one deep left-leaning tree, so walk it instead of recursing */
+        int n = 0, r = 0; for (Cmd *x = c; x->kind == C_LIST; x = x->left) n++;
+        Cmd **v = (Cmd **)malloc(sizeof(Cmd *) * (size_t)(n + 1)); Cmd *x = c; for (int k = n; k > 0; k--) { v[k] = x->right; x = x->left; } v[0] = x;
+        for (int k = 0; k <= n; k++) { r = eval_cmd(v[k]); if (k == n || sh.exit_req || sh.brk || sh.cont || sh.ret_flag) break; sh.status = r; sp_err_trap_ran = 0; }
+        free(v); return r;
+    }
     case C_AND: { sh.no_errexit++; int r = eval_cmd(c->left); sh.no_errexit--; if (sh.exit_req || sh.brk || sh.cont || sh.ret_flag) return r; if (r == 0) return eval_cmd(c->right); return r; }
     case C_OR: { sh.no_errexit++; int r = eval_cmd(c->left); sh.no_errexit--; if (sh.exit_req || sh.brk || sh.cont || sh.ret_flag) return r; if (r != 0) return eval_cmd(c->right); return r; }
     case C_PIPE: {
@@ -6287,6 +6315,7 @@ int main(int argc, char **argv)
     sh.opt_extra = (1u << 1) | (1u << 6) | (1u << 10);
     int internal_stage = getenv("SHELLPRETTY_INTERNAL_STAGE") != NULL;
     if (internal_stage) unsetenv("SHELLPRETTY_INTERNAL_STAGE");
+    char *job_file = getenv("SHELLPRETTY_INTERNAL_JOB"); if (job_file) { job_file = dupstr(job_file); unsetenv("SHELLPRETTY_INTERNAL_JOB"); }
     for (char **e = environ; e && *e; e++) {
         const char *eq = strchr(*e, '='); if (!eq) continue;
         size_t l = (size_t)(eq - *e); if (l >= 256) continue; char nm[256]; memcpy(nm, *e, l); nm[l] = 0;
@@ -6328,6 +6357,12 @@ int main(int argc, char **argv)
     if (!strcmp(argv[1], "--version")) { printf("shellpretty 1.0\n"); return 0; }
     if (!strcmp(argv[1], "-c")) {
         if (argc < 3) { sp_err(0, "-c requires a command string"); return 2; }
+        if (job_file) {   /* a background job of another shellpretty: see native_bg_spawn */
+            PcBuf jb; memset(&jb, 0, sizeof(jb)); pc_buf_init(&jb); char jc[4096]; size_t jn; FILE *jf = fopen(job_file, "rb");
+            if (!jf) { sp_err(0, "background job: %s", strerror(errno)); return 126; }
+            while ((jn = fread(jc, 1, sizeof(jc), jf)) > 0) pc_buf_append(&jb, jc, jn);
+            fclose(jf); unlink(job_file); pc_buf_appendc(&jb, 0); argv[2] = jb.s;
+        }
         sh.arg0 = argc > 3 ? dupstr(argv[3]) : dupstr("shellpretty");
         sh.nargs = argc > 4 ? argc - 4 : 0; sh.args = argc > 4 ? argv + 4 : NULL;
         char err[512]; Cmd *root = NULL;

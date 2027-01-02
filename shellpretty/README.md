@@ -3156,3 +3156,35 @@ b` -n2 -> ab rc0, -n3 -> ab rc1; trailing backslash EOF/newline EOF -n1/-n2; `a\
 - New standalone round236 probe: Linux **39/39** (long expansions, indexed arrays vs bash rc/stdout, background ordering/statuses/repeated waits, nested help direct/substitution/pipeline/redirection), native **35/35**, and Linux ASan+UBSan r236 **39/39**.
 - Full shellpretty suites: Linux all green, **4,004 counted checks** plus signal cleanup; native Windows all **184 suites** green, **4,104 counted checks**. Historical array/background rejection probes were updated to assert the new supported behavior; environment-only expectations (`type -a` duplicate PATH directories and bash 5.3 unset-`${x?}` status) were aligned in local harness copies.
 - Final tracked binaries: `shellpretty/shellpretty.exe` **1,444,864 bytes**; Linux `shellpretty/shellpretty` **342,272 bytes**.
+
+
+### Round 237: Issue #6 — long scripts on Windows, background job state and compound background commands
+
+Integrated the tested community patch from `balrogbob/prettysuite#6` (`fix2.patch`, Apache-2.0) plus one related expansion fix found during stress testing.
+
+#### A. Long scripts no longer overflow the native stack (`src/exec.c`, `build.ps1`)
+
+- `C_LIST` evaluation now flattens the left-leaning statement list into an index array and walks it iteratively instead of calling `eval_cmd(left)` recursively once per command. Error/exit/break/continue/return short-circuit behavior and status updates are preserved.
+- Native Windows `shellpretty/build.ps1` links with `-Wl,--stack,67108864`, reserving a 64 MB stack for genuinely recursive shell functions/arithmetic.
+- Verified native Windows scripts with **80 commands (231 bytes output)** and **30,000 commands (168,894 bytes output)**, both exit 0 with exact stdout; the 30,000-command script runs in about 0.2 s on the validation machine. Linux verified the same two scripts (30,000 commands ~0.04 s).
+
+#### B. Native Windows background jobs inherit shell state through a temporary file (`src/exec.c`)
+
+- `native_bg_spawn` no longer passes only command text through the Windows command line. The parent writes a state prelude before the serialized/pretty-printed job to a per-job temporary file under the existing temp-path helper, points the child at it via `SHELLPRETTY_INTERNAL_JOB`, and launches `shellpretty.exe -c :` to read/delete it.
+- Prelude includes unexported scalar/integer/array variables via `declare` (preserving attributes), user functions and their attributes (latest definition only), positional arguments, and `-u/-f/-C/pipefail/-e/-x` options. Exported values inherit through the environment; parent-owned dynamic variables (`BASH*`, `SHLVL`, `PWD`, `_`) are not overwritten. This removes the Windows command-line length limit for job source.
+- Child removes the state temp file on startup; spawn failure removes it in the parent. Verified the TEMP directory is clean after jobs finish.
+- Added fix beyond the posted patch: `add_unescaped` used a fixed `char tmp[4096]`, truncating **any command-word expansion** longer than 4095 bytes, including the `declare -- x="..."` prelude. It now allocates exactly `strlen(word)+1`. Direct huge command literals and restored background variables (tested a 488,895-character value generated from `seq 100000`) now transfer with the exact full length instead of 4,093 bytes. Plain assignment expansion was already dynamic and unaffected.
+
+#### C. Compound background jobs run asynchronously on Windows (`src/exec.c`)
+
+- `native_bg_spawn` drops an outer `C_SUBSHELL` (when no redirections/negation) because the fresh child process is already the subshell. If `sp_pretty_supported(c)` accepts the AST, it is emitted with `sp_pretty_stmt(c, 0, 0)` into the job temporary file instead of falling back to synchronous evaluation. Unsupported shapes still use the earlier serializer/fallback path.
+
+#### D. Verification
+
+- Issue #6's 24-case background corpus compared rc/stdout against fresh bash runs: **24/24 native Windows**, **24/24 Linux** (parallel loop job output line order is scheduling-dependent, as the issue notes; all other output exact). Covers unexported/exported vars, arrays, functions, positional args, quoted/backslash/multiline values, `set -u`, here-string `read`, while/if/case, function pipeline, exit status via `wait $!`, integer attributes, stderr redirection, sleep ordering, heredoc background, nested subshells.
+- Long scripts: native **80/80 lines OK**, **30,000/30,000 lines OK**; Linux same.
+- Extra state stress: native background child sees full 488,895-character unexported variable from command substitution; actual newline value preserved; no leftover job temp files.
+- Issue #5 completion corpus rerun after patch: native **28/28**, Linux **28/28**, Linux ASan+UBSan **28/28** no diagnostics.
+- Round 236 probe: native **35/35**, Linux **39/39**. Issue #6 suite + long scripts under Linux ASan+UBSan pass with no sanitizer reports.
+- Full shellpretty suites: Linux **4,004 counted checks** all green + signal cleanup; native Windows **184/184 suites**, **4,104 counted checks** all green.
+- Final tracked binaries: `shellpretty/shellpretty.exe` **1,446,912 bytes**; Linux `shellpretty/shellpretty` **342,272 bytes**.
