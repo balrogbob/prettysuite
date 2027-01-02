@@ -2761,15 +2761,20 @@ static int sp_do_ulimit(Cmd *node, char **v, int n)
 {
     int soft = 0, hard = 0, aflag = 0, i = 1, opt = 0;
     while (i < n && v[i][0] == '-' && v[i][1]) {
+        if (v[i][1] >= '0' && v[i][1] <= '9') break;
         if (!strcmp(v[i], "--")) { i++; break; }
         for (const char *q = v[i] + 1; *q; q++) {
             if (*q == 'S') soft = 1;
             else if (*q == 'H') hard = 1;
             else if (*q == 'a') aflag = 1;
-            else if (strchr("cdefilmnqrstuvx", *q)) opt = (int)(unsigned char)*q;
+            else if (strchr("cdefilmnqprRstuvx", *q)) opt = (int)(unsigned char)*q;
             else { sp_err(node->line, "ulimit: -%c: invalid option", *q); return 2; }
         }
         i++;
+    }
+    if (opt == 'p') {
+        if (i >= n) { printf("8\n"); return 0; }
+        sp_err(node->line, "ulimit: pipe size: cannot modify limit: Invalid argument"); return 1;
     }
 #ifdef __ANDOC_WINDOWS__
     static unsigned long long wsoft[128], whard[128]; static int winit[128];
@@ -2778,8 +2783,8 @@ static int sp_do_ulimit(Cmd *node, char **v, int n)
     if (!winit[idx]) { wsoft[idx] = whard[idx] = inf; winit[idx] = 1; }
     int usehard = hard && !soft;
     if (aflag) {
-        for (const char *dq = "cdfilmnqstuvx"; *dq; dq++) { unsigned char di = (unsigned char)*dq; if (!winit[di]) { wsoft[di] = whard[di] = inf; winit[di] = 1; } }
-        for (int k = 0; k < 128; k++) if (winit[k] && (k == 'c' || k == 'd' || k == 'f' || k == 'l' || k == 'm' || k == 'n' || k == 's' || k == 't' || k == 'u' || k == 'v')) {
+        for (const char *dq = "cdfilmnqRstuvx"; *dq; dq++) { unsigned char di = (unsigned char)*dq; if (!winit[di]) { wsoft[di] = whard[di] = inf; winit[di] = 1; } }
+        for (int k = 0; k < 128; k++) if (winit[k] && (k == 'c' || k == 'd' || k == 'f' || k == 'l' || k == 'm' || k == 'n' || k == 's' || k == 't' || k == 'u' || k == 'v' || k == 'R')) {
             unsigned long long v = usehard ? whard[k] : wsoft[k]; if (v == inf) printf("ulimit -%c unlimited\n", k); else printf("ulimit -%c %llu\n", k, v);
         }
         return 0;
@@ -2808,6 +2813,7 @@ static int sp_do_ulimit(Cmd *node, char **v, int n)
         { 'n', RLIMIT_NOFILE, 1, "open files", "" },
         { 'q', RLIMIT_MSGQUEUE, 1, "POSIX message queues", "bytes" },
         { 'r', RLIMIT_RTPRIO, 1, "real-time priority", "" },
+        { 'R', RLIMIT_RTTIME, 1, "real-time non-blocking time", "microseconds" },
         { 's', RLIMIT_STACK, 1024, "stack size", "kbytes" },
         { 't', RLIMIT_CPU, 1, "cpu time", "seconds" },
         { 'u', RLIMIT_NPROC, 1, "max user processes", "" },
