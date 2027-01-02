@@ -620,11 +620,13 @@ static void diff_usage(void)
            "  -u, --unified[=N]   unified output (default context 3)\n"
            "  -U N                unified output with N context lines\n"
            "  -q, --brief         report only whether files differ\n"
+           "  -r, --recursive    recursively compare directories, reporting only-in\n"
+           "                     entries and per-file differences\n"
            "  -w, --ignore-all-space / -b, --ignore-space-change\n"
            "  --help              this help\n"
            "Normal (default) and unified output, binary detection and LF-normalized\n"
-           "text comparison are provided. Subset: no directory diff/-r, -c, -i,\n"
-           "side-by-side, color or patch application; use the diffpretty GUI for folders.\n");
+           "text comparison and recursive directory comparison are provided. Subset:\n"
+           "no -c, -i, side-by-side, color or patch application.\n");
 }
 
 static void diff_print_file_line(FILE *out, const char *prefix, const DFile *f, int idx)
@@ -763,10 +765,147 @@ static void diff_unified(const DResult *res, FILE *out, int context, const char 
     free(changed);
 }
 
+static int diff_files(const char *left, const char *right, int unified, int context,
+                      int brief, int ignore_ws, int recursive_header)
+{
+    DResult res;
+    memset(&res, 0, sizeof(res));
+    dfile_init(&res.left);
+    dfile_init(&res.right);
+    char err[512] = "";
+    if (dfile_load(left, &res.left, err, sizeof(err)) != 0) {
+        pb_err("%s: %s", left, err[0] ? err : "cannot read file");
+        diff_result_free(&res);
+        return 2;
+    }
+    if (dfile_load(right, &res.right, err, sizeof(err)) != 0) {
+        pb_err("%s: %s", right, err[0] ? err : "cannot read file");
+        diff_result_free(&res);
+        return 2;
+    }
+    if (diff_compute(&res, ignore_ws, err, sizeof(err)) != 0) {
+        pb_err("%s", err[0] ? err : "diff failed");
+        diff_result_free(&res);
+        return 2;
+    }
+    int differs = !res.identical;
+    if (differs && recursive_header && !brief) {
+        printf("diff -r%s %s %s\n", unified ? " -u" : "", left, right);
+    }
+    if (!differs) {
+        diff_result_free(&res);
+        return 0;
+    }
+    if (brief) printf("Files %s and %s differ\n", left, right);
+    else if (res.binary) printf("Binary files %s and %s differ\n", left, right);
+    else if (unified) diff_unified(&res, stdout, context, left, right);
+    else diff_normal(&res, stdout);
+    diff_result_free(&res);
+    return 1;
+}
+
+static int diff_name_cmp(const void *a, const void *b)
+{
+    return strcmp(*(const char *const *)a, *(const char *const *)b);
+}
+
+static int diff_list_dir(const char *dir, char ***out, int *count)
+{
+    *out = NULL;
+    *count = 0;
+    DIR *d = opendir(dir);
+    if (!d) { pb_err("%s: %s", dir, strerror(errno)); return -1; }
+    char **v = NULL;
+    int n = 0, cap = 0;
+    struct dirent *de;
+    while ((de = readdir(d)) != NULL) {
+        if (!strcmp(de->d_name, ".") || !strcmp(de->d_name, "..")) continue;
+        if (n == cap) {
+            int nc = cap ? cap * 2 : 16;
+            char **nv = (char **)realloc(v, sizeof(char *) * (size_t)nc);
+            if (!nv) { closedir(d); for (int i = 0; i < n; i++) free(v[i]); free(v); pb_err("out of memory"); return -1; }
+            v = nv; cap = nc;
+        }
+        v[n] = pb_xstrdup(de->d_name);
+        if (!v[n]) { closedir(d); for (int i = 0; i < n; i++) free(v[i]); free(v); pb_err("out of memory"); return -1; }
+        n++;
+    }
+    closedir(d);
+    if (n > 1) qsort(v, (size_t)n, sizeof(char *), diff_name_cmp);
+    *out = v;
+    *count = n;
+    return 0;
+}
+
+static char *diff_join(const char *dir, const char *name)
+{
+    size_t dl = strlen(dir), nl = strlen(name);
+    char *p = (char *)malloc(dl + nl + 2);
+    if (!p) return NULL;
+    memcpy(p, dir, dl);
+    if (dl == 0 || p[dl - 1] != '/') p[dl++] = '/';
+    memcpy(p + dl, name, nl + 1);
+    return p;
+}
+
+static int diff_directories(const char *left, const char *right, int unified, int context,
+                            int brief, int ignore_ws)
+{
+    char **la = NULL, **lb = NULL;
+    int na = 0, nb = 0;
+    if (diff_list_dir(left, &la, &na) != 0) return 2;
+    if (diff_list_dir(right, &lb, &nb) != 0) {
+        for (int i = 0; i < na; i++) free(la[i]);
+        free(la);
+        return 2;
+    }
+    int status = 0, i = 0, j = 0;
+    while (i < na || j < nb) {
+        int cmp;
+        if (i >= na) cmp = 1;
+        else if (j >= nb) cmp = -1;
+        else cmp = strcmp(la[i], lb[j]);
+        const char *name = cmp <= 0 ? la[i] : lb[j];
+        if (cmp != 0) {
+            printf("Only in %s: %s\n", cmp < 0 ? left : right, name);
+            if (status == 0) status = 1;
+            if (cmp < 0) i++; else j++;
+            continue;
+        }
+        char *pa = diff_join(left, name);
+        char *pbpath = diff_join(right, name);
+        if (!pa || !pbpath) {
+            free(pa); free(pbpath); pb_err("out of memory"); status = 2; break;
+        }
+        struct stat sa, sb;
+        int ea = stat(pa, &sa) == 0, eb = stat(pbpath, &sb) == 0;
+        int da = ea && S_ISDIR(sa.st_mode), db = eb && S_ISDIR(sb.st_mode);
+        int rc;
+        if (da && db) {
+            rc = diff_directories(pa, pbpath, unified, context, brief, ignore_ws);
+        } else if (da != db) {
+            if (da) printf("File %s is a directory while file %s is not a directory\n", pa, pbpath);
+            else printf("File %s is not a directory while file %s is a directory\n", pa, pbpath);
+            rc = 1;
+        } else {
+            rc = diff_files(pa, pbpath, unified, context, brief, ignore_ws, 1);
+        }
+        free(pa); free(pbpath);
+        if (rc == 2) status = 2;
+        else if (rc == 1 && status == 0) status = 1;
+        i++; j++;
+        if (status == 2) break;
+    }
+    for (int k = 0; k < na; k++) free(la[k]);
+    for (int k = 0; k < nb; k++) free(lb[k]);
+    free(la); free(lb);
+    return status;
+}
+
 int pb_diff(int argc, char **argv, const char *name)
 {
     (void)name;
-    int unified = 0, context = 3, brief = 0, ignore_ws = 0;
+    int unified = 0, context = 3, brief = 0, ignore_ws = 0, recursive = 0;
     char *files[2] = { NULL, NULL };
     int nfiles = 0;
     for (int i = 1; i < argc; i++) {
@@ -778,6 +917,19 @@ int pb_diff(int argc, char **argv, const char *name)
                 files[nfiles++] = argv[i];
             }
             break;
+        }
+        /* Clustered short flags such as -ru, -rq, -rw, -rbu. */
+        if (a[0] == '-' && a[1] && a[1] != '-' && a[2]) {
+            int ok = 1;
+            for (const char *q = a + 1; *q; q++) {
+                if (*q == 'r') recursive = 1;
+                else if (*q == 'u') { unified = 1; context = 3; }
+                else if (*q == 'q') brief = 1;
+                else if (*q == 'w' || *q == 'b') ignore_ws = 1;
+                else { ok = 0; break; }
+            }
+            if (ok) continue;
+            /* Let -U3 and other dedicated options below handle/report. */
         }
         if (!strcmp(a, "-u") || !strcmp(a, "--unified")) { unified = 1; context = 3; continue; }
         if (!strncmp(a, "-U", 2) || !strncmp(a, "--unified=", 10)) {
@@ -794,6 +946,7 @@ int pb_diff(int argc, char **argv, const char *name)
             continue;
         }
         if (!strcmp(a, "-q") || !strcmp(a, "--brief")) { brief = 1; continue; }
+        if (!strcmp(a, "-r") || !strcmp(a, "--recursive")) { recursive = 1; continue; }
         if (!strcmp(a, "-w") || !strcmp(a, "--ignore-all-space") ||
             !strcmp(a, "-b") || !strcmp(a, "--ignore-space-change")) {
             ignore_ws = 1;
@@ -805,48 +958,18 @@ int pb_diff(int argc, char **argv, const char *name)
     }
     if (nfiles != 2) { pb_err("exactly two files are required"); return 2; }
     struct stat st1, st2;
-    if (stat(files[0], &st1) == 0 && S_ISDIR(st1.st_mode)) {
-        pb_err("directory comparison is not supported in this subset; use diffpretty");
-        return 2;
+    int da = stat(files[0], &st1) == 0 && S_ISDIR(st1.st_mode);
+    int db = stat(files[1], &st2) == 0 && S_ISDIR(st2.st_mode);
+    if (da || db) {
+        if (da != db) {
+            pb_err("cannot compare a directory with a non-directory%s", recursive ? "" : " (use -r for directories)");
+            return 2;
+        }
+        if (!recursive) {
+            pb_err("directory comparison needs -r; use diff -r DIR1 DIR2 or the diffpretty GUI");
+            return 2;
+        }
+        return diff_directories(files[0], files[1], unified, context, brief, ignore_ws);
     }
-    if (stat(files[1], &st2) == 0 && S_ISDIR(st2.st_mode)) {
-        pb_err("directory comparison is not supported in this subset; use diffpretty");
-        return 2;
-    }
-    DResult res;
-    memset(&res, 0, sizeof(res));
-    dfile_init(&res.left);
-    dfile_init(&res.right);
-    char err[512] = "";
-    if (dfile_load(files[0], &res.left, err, sizeof(err)) != 0) {
-        pb_err("%s", err[0] ? err : "cannot read file");
-        diff_result_free(&res);
-        return 2;
-    }
-    if (dfile_load(files[1], &res.right, err, sizeof(err)) != 0) {
-        pb_err("%s", err[0] ? err : "cannot read file");
-        diff_result_free(&res);
-        return 2;
-    }
-    if (diff_compute(&res, ignore_ws, err, sizeof(err)) != 0) {
-        pb_err("%s", err[0] ? err : "diff failed");
-        diff_result_free(&res);
-        return 2;
-    }
-    int differs = !res.identical;
-    if (!differs) {
-        diff_result_free(&res);
-        return 0;
-    }
-    if (brief) {
-        printf("Files %s and %s differ\n", files[0], files[1]);
-    } else if (res.binary) {
-        printf("Binary files %s and %s differ\n", files[0], files[1]);
-    } else if (unified) {
-        diff_unified(&res, stdout, context, files[0], files[1]);
-    } else {
-        diff_normal(&res, stdout);
-    }
-    diff_result_free(&res);
-    return 1;
+    return diff_files(files[0], files[1], unified, context, brief, ignore_ws, 0);
 }
