@@ -714,14 +714,16 @@ verified; see [`prettybox/README.md`](prettybox/README.md).
   bytes; Linux ELF 674,920 bytes.
 - [ ] Further v2 backlog (all principal modes are now present): extended
   `awk` (user functions, getline, redirection/pipes/system, multidimensional
-  subscripts, ARGV/ENVIRON), `stat -f`, grep
+  subscripts, ARGV/ENVIRON), grep
   context/binary-file options, extended `sed` commands/backrefs/options,
   extended `df` modes (`-a/-T/-i/-l/--output`), remaining find/xargs options
   (`find -exec ... +`/`-execdir`/`-printf`/`-newer`, `xargs -a/-E/-s/-x/-p`),
   and extended archive options (tar append/update/delete or bzip2/xz, encrypted
   ZIP, gzip -r/-S/-l). *(Recursive `diff -r` with directory traversal,
   only-in reports, normal/unified/brief/binary modes and clustered flags is
-  implemented and tested on Windows + Linux, Round 247.)*
+  implemented and tested on Windows + Linux, Round 247. Portable `stat -f`
+  filesystem output and format directives are implemented and tested, Round
+  248.)*
 - [x] Installer/profile alias symlinks/wrappers for a pretty-only PATH (suite
   root `install.ps1`/`install.sh` create `.cmd` wrappers or relative symlinks
   for all 66 modes, plus `env-pretty` private PATH profiles); natural-language/

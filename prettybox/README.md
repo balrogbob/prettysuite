@@ -311,3 +311,13 @@ Copyright 2026 balrogbob. Source, documentation and tests in this project are li
 - Files present only on one side print `Only in DIR: name` (including inside nested subdirectories) and make the exit status 1. Binary common files print `Binary files ... differ` / brief reports; a plain text hunk prints a `diff -r [-u] left/file right/file` command header unless `-q`.
 - Identical trees (including empty directories) print nothing and exit 0. Difference left/right found in any entry returns 1; unreadable directories, malformed invocation, directory-vs-file errors or failed file reads return 2.
 - Verification: `tests/test_prettybox_diff_r.py` passes **24 checks on native Windows and Linux ELF**: only-in entries at root and nested folders, common binary/text differences, normal/unified/brief output, long `--recursive`, clustered `-rq`/`-ru`, identical trees, empty directories, file operands with `-r`, and error statuses. Native Windows and Linux prettybox rebuilt; all 23 Linux apps compile.
+
+
+### Filesystem status `stat -f` (Round 248)
+
+`prettybox stat -f` / `--file-system` reports filesystem statistics through portable `statvfs` on both Linux ELF and native Windows BP:
+
+- Default output prints `File`, filesystem `ID` (hex device ID), `Namelen`, `Type: unknown`, block size/fundamental block size, total/free/available blocks and total/free inodes. The type text/id is intentionally portable (`unknown` / `0`) because `statvfs` does not expose a Linux filesystem type magic uniformly through BP.
+- With `-c FORMAT` / `--printf=FORMAT`, filesystem directives are `%n` file, `%i` hex ID, `%l` name max, `%t` type ID (`0`), `%T` type name (`unknown`), `%b` total blocks, `%f` free blocks, `%a` available blocks, `%s` block size, `%S` fundamental block size, `%c` total inodes, `%d` free inodes. `%%` and standard backslash escapes / `--printf` newline behavior match file-stat formatting.
+- Multiple operands work, missing paths report `stat: PATH: ...` and exit 1. Existing file-status modes (`stat FILE`, `stat -c`, `stat --printf`, `-L`) are unchanged.
+- Verification: `tests/test_prettybox_stat_f.py` passes **29 checks on native Windows and Linux ELF** (default layout/line count, all twelve directives and numeric/hex types, `--file-system`/`--printf`, multiple operands, missing path error, `-c` file regression and default file output). Both prettybox builds rebuilt; all 23 Linux apps compile.

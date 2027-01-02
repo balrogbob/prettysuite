@@ -16,6 +16,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <sys/statvfs.h>
 #include <sys/types.h>
 #include <time.h>
 #include <unistd.h>
@@ -247,9 +248,77 @@ static void stat_usage(void)
            "  -c FORMAT, --format=FORMAT   custom format (adds a newline per file)\n"
            "  --printf=FORMAT              custom format without an added newline\n"
            "  -L, --dereference            follow symbolic links\n"
+           "  -f, --file-system            display filesystem status instead of file status\n"
            "Format directives: %%n %%N %%s %%b %%B %%f %%a %%A %%u %%U %%g %%G %%h%%F\n"
            "  %%y %%Y %%x %%X %%z %%Z %%d %%D %%i; backslash escapes \\n \\t \\\\ are processed.\n"
-           "Subset: default multi-line output is simplified; no -f filesystem format or -t.\n");
+           "Filesystem directives with -f: %%n %%i %%l %%t %%T %%b %%f %%a %%s %%S %%c %%d\n"
+           "Subset: default multi-line output is simplified; no -t. Filesystem type is reported\n"
+           "as 'unknown' and type ID as 0 because statvfs is portable through BP.\n");
+}
+
+static void stat_fs_default(const char *path, const struct statvfs *sv, const struct stat *st)
+{
+    unsigned long long bsize = (unsigned long long)sv->f_bsize;
+    unsigned long long frsize = sv->f_frsize ? (unsigned long long)sv->f_frsize : bsize;
+    printf("  File: \"%s\"\n", path);
+    printf("    ID: %llx Namelen: %lu     Type: unknown\n",
+           (unsigned long long)st->st_dev, (unsigned long)sv->f_namemax);
+    printf("Block size: %llu       Fundamental block size: %llu\n", bsize, frsize);
+    printf("Blocks: Total: %llu Free: %llu Available: %llu\n",
+           (unsigned long long)sv->f_blocks, (unsigned long long)sv->f_bfree,
+           (unsigned long long)sv->f_bavail);
+    printf("Inodes: Total: %llu Free: %llu\n",
+           (unsigned long long)sv->f_files, (unsigned long long)sv->f_ffree);
+}
+
+static void stat_fs_emit(FILE *out, char spec, const char *path, const struct statvfs *sv,
+                         const struct stat *st, int *last_nl)
+{
+    unsigned long long frsize = sv->f_frsize ? (unsigned long long)sv->f_frsize : (unsigned long long)sv->f_bsize;
+    *last_nl = 0;
+    switch (spec) {
+    case 'n': fputs(path, out); break;
+    case 'i': fprintf(out, "%llx", (unsigned long long)st->st_dev); break;
+    case 'l': fprintf(out, "%lu", (unsigned long)sv->f_namemax); break;
+    case 't': fputs("0", out); break;
+    case 'T': fputs("unknown", out); break;
+    case 'b': fprintf(out, "%llu", (unsigned long long)sv->f_blocks); break;
+    case 'f': fprintf(out, "%llu", (unsigned long long)sv->f_bfree); break;
+    case 'a': fprintf(out, "%llu", (unsigned long long)sv->f_bavail); break;
+    case 's': fprintf(out, "%llu", (unsigned long long)sv->f_bsize); break;
+    case 'S': fprintf(out, "%llu", frsize); break;
+    case 'c': fprintf(out, "%llu", (unsigned long long)sv->f_files); break;
+    case 'd': fprintf(out, "%llu", (unsigned long long)sv->f_ffree); break;
+    case '%': fputc('%', out); break;
+    default: fputc('%', out); fputc(spec, out); break;
+    }
+}
+
+static void stat_fs_print_format(FILE *out, const char *fmt, const char *path,
+                                 const struct statvfs *sv, const struct stat *st,
+                                 int escapes, int *last_nl)
+{
+    for (const char *p = fmt; *p; p++) {
+        if (*p == '\\' && escapes) {
+            p++;
+            switch (*p) {
+            case 'n': fputc('\n', out); *last_nl = 1; break;
+            case 't': fputc('\t', out); *last_nl = 0; break;
+            case 'r': fputc('\r', out); *last_nl = 0; break;
+            case '\\': fputc('\\', out); *last_nl = 0; break;
+            case '"': fputc('"', out); *last_nl = 0; break;
+            case '\0': return;
+            default: fputc('\\', out); fputc(*p, out); *last_nl = 0; break;
+            }
+        } else if (*p == '%') {
+            p++;
+            if (!*p) { fputc('%', out); *last_nl = 0; break; }
+            stat_fs_emit(out, *p, path, sv, st, last_nl);
+        } else {
+            fputc(*p, out);
+            *last_nl = (*p == '\n');
+        }
+    }
 }
 
 static void stat_emit_spec(FILE *out, char spec, const char *path, const struct stat *st,
@@ -377,7 +446,7 @@ int pb_stat(int argc, char **argv, const char *name)
 {
     (void)name;
     const char *fmt = NULL;
-    int printf_mode = 0, deref = 0, nfiles = 0;
+    int printf_mode = 0, deref = 0, nfiles = 0, fs_mode = 0;
     char **files = (char **)malloc(sizeof(char *) * (size_t)(argc > 0 ? argc : 1));
     if (!files) { pb_err("out of memory"); return 1; }
     for (int i = 1; i < argc; i++) {
@@ -405,6 +474,7 @@ int pb_stat(int argc, char **argv, const char *name)
             continue;
         }
         if (!strcmp(a, "-L") || !strcmp(a, "--dereference")) { deref = 1; continue; }
+        if (!strcmp(a, "-f") || !strcmp(a, "--file-system")) { fs_mode = 1; continue; }
         if (a[0] == '-' && a[1]) { pb_err("unsupported option %s", a); free(files); return 1; }
         files[nfiles++] = a;
     }
@@ -420,6 +490,23 @@ int pb_stat(int argc, char **argv, const char *name)
         if (ok != 0) {
             pb_err("%s: %s", files[k], strerror(errno));
             rc = 1;
+            continue;
+        }
+        if (fs_mode) {
+            struct statvfs sv;
+            if (statvfs(files[k], &sv) != 0) {
+                pb_err("%s: %s", files[k], strerror(errno));
+                rc = 1;
+                continue;
+            }
+            if (fmt) {
+                int last_nl = 1;
+                stat_fs_print_format(stdout, fmt, files[k], &sv, &st, printf_mode, &last_nl);
+                if (!printf_mode && !last_nl) fputc('\n', stdout);
+            } else {
+                if (k > 0) fputc('\n', stdout);
+                stat_fs_default(files[k], &sv, &st);
+            }
             continue;
         }
         if (fmt) {
