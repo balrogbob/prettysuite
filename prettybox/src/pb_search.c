@@ -378,6 +378,7 @@ static int grep_file(const GrepOpts *o, const char *path, FILE *fp, const char *
             selected = o->invert ? !matched : matched;
         }
         if (selected) {
+            if (o->have_max && o->max_count == 0) break;
             selected_lines++;
             selected_any = 1;
             if (o->list_match) {
@@ -638,6 +639,15 @@ int pb_grep(int argc, char **argv, const char *name)
             if (!strncmp(a, "--max-count=", 12)) {
                 long long v = 0;
                 if (pb_parse_ll(a + 12, &v) != 0 || v < 0) { pb_err("invalid --max-count"); goto done; }
+                o.have_max = 1; o.max_count = (int)v;
+                continue;
+            }
+            if (!strcmp(a, "--max-count")) {
+                long long v = 0;
+                if (i + 1 >= argc || pb_parse_ll(argv[i + 1], &v) != 0 || v < 0) {
+                    pb_err("invalid --max-count"); goto done;
+                }
+                i++;
                 o.have_max = 1; o.max_count = (int)v;
                 continue;
             }

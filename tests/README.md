@@ -41,6 +41,7 @@ release preflight. `PRETTY_TEST_PYTHON` overrides the interpreter used by the
   engine unit in `c/chk_reuse_test.c` (38 assertions for incremental verify
   cache reuse/invalidation).
 - `test_json_validate.py` — jsonpretty optional strict UTF-8 validation for strings/keys in headless and GUI states (48 checks, Windows + Linux).
+- `test_prettybox_grep_maxzero.py` — grep `-m 0`/`--max-count=0` no-selection semantics with count/list/quiet and validation (14 checks, Windows + Linux).
 - `test_prettybox_grep_label.py` — grep `--label` naming for standard input across prefix/context/count/list/only-match/binary output (13 checks, Windows + Linux).
 - `test_prettybox_grep_separator.py` — grep context `--group-separator=SEP`/`--no-group-separator`, empty/spaced separators and NUL records (10 checks, Windows + Linux).
 - `test_prettybox_grep_zero.py` — grep -z/--null-data NUL record matching, context, only-matching and stdin (14 checks, Windows + Linux).

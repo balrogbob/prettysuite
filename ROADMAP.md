@@ -745,7 +745,8 @@ verified; see [`prettybox/README.md`](prettybox/README.md).
   `--group-separator=SEP` / `--no-group-separator` context separators are
   implemented and tested, Round 264. `--label=LABEL` / `--label LABEL`
   naming for standard input across grep output modes is implemented and tested,
-  Round 265.
+  Round 265. `-m 0`/`--max-count=0` no-selection semantics (and separate
+  `--max-count N`) are fixed and tested, Round 266.
   find `-exec ... {} +` batching with traversal-order argument vectors is
   implemented and tested, Round 255. Per-directory `-execdir ... ';'` with
   cwd restoration and `./basename` substitution is implemented and tested,

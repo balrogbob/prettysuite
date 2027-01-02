@@ -458,3 +458,10 @@ Verification: `tests/test_prettybox_grep_separator.py` passes **10 checks on nat
 `prettybox grep` now supports `--label=LABEL` and `--label LABEL` to replace the default `(standard input)` filename when standard input is shown with `-H`, multiple-file prefixes, `-l`, `-c`, context, only-matching, line numbers or binary-match summaries. Empty labels are accepted (`:match` prefix). Labels are ignored for named disk files. A bare `--label` without a following argument exits 2 with a diagnostic. Default stdin output is unchanged.
 
 Verification: `tests/test_prettybox_grep_label.py` passes **13 checks on native Windows and Linux ELF**: default stdin behavior, custom equals/separate forms, context/prefix variants, count/list/only-matching, binary summary, empty label, disk-file ignore, no-match status and missing argument. Both prettybox builds rebuilt; all 23 Linux apps compile.
+
+
+### grep `-m 0` / `--max-count=0` fix (Round 266)
+
+`prettybox grep -m 0` now selects no lines instead of emitting the first match: it exits 1 with no output, `-n` emits nothing, `-c` reports `0`, `-q` exits 1, `-l` lists nothing, and `-L` lists files without matches. Both `--max-count=0` and the separate `--max-count 0` form are accepted; missing/negative/non-numeric counts still exit 2. Positive `-m` limits are unchanged.
+
+Verification: `tests/test_prettybox_grep_maxzero.py` passes **14 checks on native Windows and Linux ELF**. Both prettybox builds rebuilt; all 23 Linux apps compile.
