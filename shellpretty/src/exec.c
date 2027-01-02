@@ -3893,6 +3893,7 @@ static int eval_simple(Cmd *c)
         if (!ish_redfail) {
             if (nw_exp >= 3 && !strcmp(words[1], "-c")) {
                 sh.arg0 = nw_exp >= 4 ? words[3] : dupstr("shellpretty"); sh.args = nw_exp > 4 ? words + 4 : NULL; sh.nargs = nw_exp > 4 ? nw_exp - 4 : 0;
+                var_set("BASH_EXECUTION_STRING", words[2], 0);
                 char ish_err[400]; Cmd *ish_root = NULL;
                 if (parse_script(words[2], &ish_root, ish_err, sizeof(ish_err)) != 0) { fprintf(stderr, "shellpretty: %s\n", ish_err); ish_r = 2; }
                 else { ish_r = eval_cmd(ish_root); if (sh.exit_req) ish_r = sh.exit_code; }
@@ -3947,7 +3948,7 @@ static int eval_simple(Cmd *c)
         for (int k = 0; k < np; k++) { var_set(prefix_names[k], prefix_vals[k], 1); setenv(prefix_names[k], prefix_vals[k], 1); }
         for (Var *v = sh.vars; v; v = v->next) if (v->exported) setenv(v->name, v->val, 1);
         if (!strcmp(argv0, "sh") || !strcmp(argv0, "bash") || !strcmp(argv0, "shellpretty")) {
-            if (nw_exp >= 3 && !strcmp(words[1], "-c")) { sh.arg0 = nw_exp >= 4 ? words[3] : pc_strdup("shellpretty"); sh.args = nw_exp > 4 ? words + 4 : NULL; sh.nargs = nw_exp > 4 ? nw_exp - 4 : 0; char e[400]; Cmd *r = NULL; if (parse_script(words[2], &r, e, sizeof(e)) != 0) { fprintf(stderr, "shellpretty: %s\n", e); child_exit(2); } int rc = eval_cmd(r); child_exit(sh.exit_req ? sh.exit_code : rc); }
+            if (nw_exp >= 3 && !strcmp(words[1], "-c")) { sh.arg0 = nw_exp >= 4 ? words[3] : pc_strdup("shellpretty"); sh.args = nw_exp > 4 ? words + 4 : NULL; sh.nargs = nw_exp > 4 ? nw_exp - 4 : 0; var_set("BASH_EXECUTION_STRING", words[2], 0); char e[400]; Cmd *r = NULL; if (parse_script(words[2], &r, e, sizeof(e)) != 0) { fprintf(stderr, "shellpretty: %s\n", e); child_exit(2); } int rc = eval_cmd(r); child_exit(sh.exit_req ? sh.exit_code : rc); }
             if (nw_exp >= 2) child_exit(run_script_child(words[1], words + 2, nw_exp - 2));
             _exit(0);
         }
@@ -4595,6 +4596,11 @@ int main(int argc, char **argv)
     }
     var_set("BASH_VERSION", "5.3.9(1)-release", 0);
     var_set("BASH_VERSINFO", "5", 0);
+    var_set("BASH", (g_self_path && *g_self_path) ? g_self_path : "shellpretty", 0);
+    var_set("OPTIND", "1", 0);
+    var_set("PS4", "+ ", 0);
+    var_set("IFS", " \t\n", 0);
+    var_set("COMP_WORDBREAKS", " \t\n\"'@><=;|&(:", 0);
     if (!internal_stage) {
         const char *benv = getenv("BASH_ENV");
         if (benv && *benv) {
@@ -4620,6 +4626,7 @@ int main(int argc, char **argv)
         sh.nargs = argc > 4 ? argc - 4 : 0; sh.args = argc > 4 ? argv + 4 : NULL;
         char err[512]; Cmd *root = NULL;
         if (parse_script(argv[2], &root, err, sizeof(err)) != 0) { sp_err(0, "%s", err); return 2; }
+        var_set("BASH_EXECUTION_STRING", argv[2], 0);
         sh.root = root; sp_call_init_main(NULL); int rc = eval_cmd(root);
         if (sh.exit_req) rc = sh.exit_code;
         fflush(stdout); return finish_exit_trap(rc);
