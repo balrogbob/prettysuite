@@ -701,7 +701,7 @@ static char *sp_trans_P(const char *s)
             case 'r': pc_buf_appendc(&b, '\r'); break;
             case '\\': pc_buf_appendc(&b, '\\'); break;
             case '[': case ']': break;
-            case '$': pc_buf_appendc(&b, geteuid() == 0 ? '#' : '$'); break;
+            case '$': if (geteuid() == 0) pc_buf_appendc(&b, '#'); else pc_buf_append(&b, "\\$", 2); break;
             case 'u': {
                 struct passwd *pw = getpwuid(geteuid()); const char *un = pw && pw->pw_name ? pw->pw_name : var_get("USER");
                 if (un) pc_buf_append(&b, un, strlen(un)); break;
@@ -721,7 +721,7 @@ static char *sp_trans_P(const char *s)
                 if (c == 'W') { const char *sl = strrchr(disp, '/'); if (!sl) sl = strrchr(disp, '\\'); disp = sl ? sl + 1 : disp; if (!*disp) disp = "/"; }
                 pc_buf_append(&b, disp, strlen(disp)); break;
             }
-            case 's': pc_buf_append(&b, "shellpretty", 11); break;
+            case 's': pc_buf_append(&b, "bash", 4); break;
             case 'v': pc_buf_append(&b, "5.3", 3); break;
             case 'V': pc_buf_append(&b, "5.3.9", 5); break;
             case '#': case '!': pc_buf_appendc(&b, '1'); break;
@@ -733,6 +733,21 @@ static char *sp_trans_P(const char *s)
                     size_t dn = strftime(tmp, sizeof(tmp), fmt, &tmv); if (dn) pc_buf_append(&b, tmp, dn);
                 }
                 break;
+            }
+            case 'D': {
+                if (*p == '{') {
+                    const unsigned char *close = (const unsigned char *)strchr((const char *)p + 1, '}');
+                    if (close) {
+                        size_t fl = (size_t)(close - (p + 1));
+                        if (fl < 255) {
+                            char dfmt[256]; if (fl == 0) { strcpy(dfmt, "%H:%M:%S"); } else { memcpy(dfmt, p + 1, fl); dfmt[fl] = 0; }
+                            time_t now = time(NULL); struct tm tmv; memset(&tmv, 0, sizeof(tmv));
+                            if (localtime_r(&now, &tmv)) { size_t dn = strftime(tmp, sizeof(tmp), dfmt, &tmv); if (dn) pc_buf_append(&b, tmp, dn); }
+                            p = close + 1; break;
+                        }
+                    }
+                }
+                pc_buf_appendc(&b, '\\'); pc_buf_appendc(&b, 'D'); break;
             }
             default:
                 if (c >= '0' && c <= '7') { int v = c - '0', k = 1; while (k < 3 && *p >= '0' && *p <= '7') { v = v * 8 + (*p++ - '0'); k++; } pc_buf_appendc(&b, (char)(v & 0xff)); }
@@ -873,6 +888,11 @@ static char *sp_quote_Q(const char *s)
             if (c == '\n') pc_buf_append(&b, "\\n", 2);
             else if (c == '\t') pc_buf_append(&b, "\\t", 2);
             else if (c == '\r') pc_buf_append(&b, "\\r", 2);
+            else if (c == '\a') pc_buf_append(&b, "\\a", 2);
+            else if (c == '\b') pc_buf_append(&b, "\\b", 2);
+            else if (c == '\v') pc_buf_append(&b, "\\v", 2);
+            else if (c == '\f') pc_buf_append(&b, "\\f", 2);
+            else if (c == 0x1b) pc_buf_append(&b, "\\E", 2);
             else if (c == '\\') pc_buf_append(&b, "\\\\", 2);
             else if (c == '\'') pc_buf_append(&b, "\\'", 2);
             else if (c < 0x20 || c == 0x7f) { char esc[8]; snprintf(esc, sizeof(esc), "\\%03o", (unsigned)c); pc_buf_append(&b, esc, strlen(esc)); }
@@ -1191,7 +1211,7 @@ static char *param_expand(const char *raw, size_t *used, int *quoted)
     }
     if (isdigit((unsigned char)*p)) { int idx = 0; while (isdigit((unsigned char)*p)) { idx = idx * 10 + (*p - '0'); p++; *used += 1; } *used = (size_t)(p - raw); if (idx >= 1 && idx <= sh.nargs) return dupstr(sh.args[idx - 1]); if (sh.opt_u) { char nb[32]; snprintf(nb, sizeof(nb), "$%d", idx); sp_err(sp_line, "%s: unbound variable", nb); sh.exit_req = 1; sh.exit_code = 1; } return dupstr(""); }
     if (isalpha((unsigned char)*p) || *p == '_') { const char *s = p; while (isalnum((unsigned char)*p) || *p == '_') p++; size_t n = (size_t)(p - s); char nm[128]; if (n >= sizeof(nm)) n = sizeof(nm) - 1; memcpy(nm, s, n); nm[n] = 0; *used = (size_t)(p - raw); char *v = var_get(nm); if (!v && sh.opt_u) { sp_err(sp_line, "%s: unbound variable", nm); sh.exit_req = 1; sh.exit_code = 1; } return dupstr(v ? v : ""); }
-    *used = 1; return dupstr("$");
+    *used = 0; return dupstr("$");
 }
 
 static int field_wild(const char *s) { int q = 0; for (; *s; s++) { if (*s == '\\') { if (s[1]) s++; continue; } if (*s == '*' || *s == '?' || *s == '[') q = 1; if ((sp_shopt_opts & 1) && (*s == '@' || *s == '+' || *s == '?' || *s == '*' || *s == '!') && s[1] == '(') q = 1; } return q; }
