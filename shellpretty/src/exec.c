@@ -2618,7 +2618,7 @@ static int sp_do_decl(Cmd *node, char **v, int n, int readonly_mode)
     int rc = 0;
     for (; i < n; i++) {
         char *arg = v[i]; char *eq = strchr(arg, '=');
-        if (pf && !eq) { if (sp_print_decl(arg, outkw)) rc = 1; continue; }
+        if (pf && !readonly_mode && !eq) { if (sp_print_decl(arg, outkw)) rc = 1; continue; }
         size_t nl = eq ? (size_t)(eq - arg) : strlen(arg); if (nl == 0) { sp_err(node->line, "%s: %s: invalid variable name", kw, arg); rc = 1; continue; }
         char name[128]; if (nl >= sizeof(name)) nl = sizeof(name) - 1; memcpy(name, arg, nl); name[nl] = 0;
         if (nf || unmark_ref) sp_unmark_ref(name);
@@ -2638,7 +2638,7 @@ static int sp_do_decl(Cmd *node, char **v, int n, int readonly_mode)
             if (nf) sp_mark_ref(name);
             if (rf) sp_mark_readonly(sp_ref_resolve(name));
         } else {
-            if (pf) { if (sp_print_decl(arg, outkw)) rc = 1; continue; }
+            if (pf && !readonly_mode) { if (sp_print_decl(arg, outkw)) rc = 1; continue; }
             if (!vfind(name) && !rf && !readonly_mode && !iflag && !unmark_int && !uf && !lf && !unmark_upper && !unmark_lower) var_set(name, "", xf ? 1 : 0);
             if (unexp) { Var *uv = vfind(name); if (uv) uv->exported = 0; unsetenv(name); }
             if (rf) sp_mark_readonly(sp_ref_resolve(name));
@@ -3334,19 +3334,25 @@ static int builtin(char **v, int n, Cmd *node)
         int noexp = 0, funcs = 0, pf = 0, i = 1;
         while (i < n && v[i][0] == '-' && v[i][1]) {
             if (!strcmp(v[i], "--")) { i++; break; }
-            if (!strcmp(v[i], "-n")) { noexp = 1; i++; continue; }
-            if (!strcmp(v[i], "-f")) { funcs = 1; i++; continue; }
-            if (!strcmp(v[i], "-p")) { pf = 1; i++; continue; }
-            sp_err(node->line, "export: %s: invalid option", v[i]); return 2;
+            for (const char *q = v[i] + 1; *q; q++) {
+                if (*q == 'n') noexp = 1;
+                else if (*q == 'f') funcs = 1;
+                else if (*q == 'p') pf = 1;
+                else { sp_err(node->line, "export: -%c: invalid option", *q); return 2; }
+            }
+            i++;
         }
         if (i >= n && pf && !funcs && !noexp) { sp_list_exported(); return 0; }
         if (i >= n && !funcs && !noexp) { sp_list_exported(); return 0; }
         int rc = 0;
         for (; i < n; i++) {
             if (funcs) { if (!sp_find_func(v[i])) { sp_err(node->line, "export: %s: not a function", v[i]); rc = 1; } continue; }
+            char *eq = strchr(v[i], '=');
+            size_t xnl = eq ? (size_t)(eq - v[i]) : strlen(v[i]); int xok = xnl > 0 && (isalpha((unsigned char)v[i][0]) || v[i][0] == '_');
+            for (size_t xk = 1; xok && xk < xnl; xk++) if (!isalnum((unsigned char)v[i][xk]) && v[i][xk] != '_') xok = 0;
+            if (!xok) { sp_err(node->line, "export: `%s': not a valid identifier", v[i]); rc = 1; continue; }
             const char *etn = sp_is_ref(v[i]) ? sp_ref_resolve(v[i]) : v[i];
             if (noexp) { Var *va = vfind(etn); if (va) va->exported = 0; unsetenv(etn); continue; }
-            char *eq = strchr(v[i], '=');
             if (eq) { char *nm = strndup(v[i], (size_t)(eq - v[i])); var_set(nm, eq + 1, 1); free(nm); }
             else { Var *va = vfind(etn); if (va) va->exported = 1; else { char *cv = dupstr(""); var_set(etn, cv, 1); free(cv); } }
         }
@@ -3692,12 +3698,12 @@ static int builtin(char **v, int n, Cmd *node)
     if (!strcmp(c, "return")) { if (sh.func_depth <= 0 && sp_source_depth <= 0) { sp_err(node->line, "return: can only `return' from a function or sourced script"); return 2; } int rv; if (n > 1) { char *re = NULL; errno = 0; long rlong = strtol(v[1], &re, 10); if (re == v[1] || (re && *re)) { sp_err(node->line, "return: %s: numeric argument required", v[1]); rv = 2; } else rv = (int)(((rlong % 256) + 256) % 256); } else rv = sh.status & 255; sp_return_prev_status = sh.status & 255; sh.ret_code = rv; sh.ret_flag = 1; return rv; }
     if (!strcmp(c, "local")) {
         if (sh.func_depth <= 0) { sp_err(node->line, "local: can only be used in a function"); return 1; }
-        int l_int = 0, l_ro = 0, l_x = 0, l_u = 0, l_l = 0, l_n = 0, l_p = 0, li = 1;
+        int l_int = 0, l_ro = 0, l_x = 0, l_u = 0, l_l = 0, l_n = 0, l_p = 0, l_g = 0, li = 1;
         while (li < n && v[li][0] == '-' && v[li][1]) {
             if (!strcmp(v[li], "--")) { li++; break; }
             for (const char *fq = v[li] + 1; *fq; fq++) {
                 if (*fq == 'i') l_int = 1; else if (*fq == 'r') l_ro = 1; else if (*fq == 'x') l_x = 1; else if (*fq == 'u') l_u = 1; else if (*fq == 'l') l_l = 1; else if (*fq == 'n') l_n = 1; else if (*fq == 'p') l_p = 1;
-                else if (*fq == 'g') { }
+                else if (*fq == 'g') { l_g = 1; }
                 else if (*fq == 'a' || *fq == 'A') { sp_err(node->line, "local: arrays are not supported"); return 2; }
                 else { sp_err(node->line, "local: -%c: invalid option", *fq); return 2; }
             }
@@ -3717,6 +3723,16 @@ static int builtin(char **v, int n, Cmd *node)
         for (int i = li; i < n; i++) {
             char *eq = strchr(v[i], '='); char nm[128]; size_t l = eq ? (size_t)(eq - v[i]) : strlen(v[i]); if (l >= sizeof(nm)) l = sizeof(nm) - 1; memcpy(nm, v[i], l); nm[l] = 0;
             if (sp_is_readonly(nm)) { sp_err(node->line, "local: %s: readonly variable", nm); return 1; }
+            if (l_g) {
+                if (l_n) sp_mark_ref(nm);
+                if (l_int) sp_mark_integer(nm);
+                if (l_u) { sp_mark_upper(nm); sp_unmark_lower(nm); }
+                if (l_l) { sp_mark_lower(nm); sp_unmark_upper(nm); }
+                if (eq) var_set(nm, eq + 1, l_x ? 1 : 0);
+                else if (l_x) { Var *gv = vfind(nm); if (gv) gv->exported = 1; }
+                if (l_ro) sp_mark_readonly(sp_ref_resolve(nm));
+                continue;
+            }
             Local *lo = calloc(1, sizeof(Local)); lo->name = dupstr(nm); Var *ovv = vfind(nm); char *ov = ovv ? ovv->val : NULL; lo->had = ov != NULL; lo->val = ov ? dupstr(ov) : NULL;
             lo->had_int = sp_is_integer(nm); lo->had_ro = sp_is_readonly(nm); Var *ove = vfind(nm); lo->had_exp = ove ? ove->exported : 0;
             lo->had_u = sp_is_upper(nm); lo->had_l = sp_is_lower(nm); lo->had_ref = sp_is_ref(nm); lo->scope = sp_local_cur_scope;
@@ -4390,6 +4406,7 @@ static int sp_pipe_stage_classify(SpawnStage *ss, const char *pb)
 static int native_spawn_pipeline(Cmd *c, int *handled)
 {
     *handled = 0;
+    fflush(stdout); fflush(stderr);
     Cmd *todo[64]; int nt = 0; Cmd *stages[SP_PIPE_MAX]; int ns = 0;
     todo[nt++] = c;
     while (nt > 0) {
