@@ -3353,12 +3353,22 @@ static int builtin(char **v, int n, Cmd *node)
         return rc;
     }
     if (!strcmp(c, "unset")) {
-        int funcs = 0, ref_only = 0, i = 1;
-        while (i < n && v[i][0] == '-' && v[i][1]) { if (!strcmp(v[i], "-f")) funcs = 1; else if (!strcmp(v[i], "-n")) ref_only = 1; else if (strcmp(v[i], "-v")) { sp_err(node->line, "unset: unsupported option %s", v[i]); return 2; } i++; }
+        int funcs = 0, ref_only = 0, varsflag = 0, i = 1;
+        while (i < n && v[i][0] == '-' && v[i][1]) {
+            if (!strcmp(v[i], "--")) { i++; break; }
+            for (const char *q = v[i] + 1; *q; q++) {
+                if (*q == 'f') funcs = 1;
+                else if (*q == 'n') ref_only = 1;
+                else if (*q == 'v') varsflag = 1;
+                else { sp_err(node->line, "unset: unsupported option %s", v[i]); return 2; }
+            }
+            i++;
+        }
+        if (funcs && varsflag) { sp_err(node->line, "unset: cannot simultaneously unset a function and a variable"); return 1; }
         int rc = 0;
         for (; i < n; i++) {
             if (funcs) { if (sp_is_ro_func(v[i])) { sp_err(node->line, "unset: %s: cannot unset: readonly function", v[i]); rc = 1; continue; } Func **fp = &sh.funcs; while (*fp) { Func *ff = *fp; if (!strcmp(ff->name, v[i])) { *fp = ff->next; free(ff->name); free(ff); } else fp = &ff->next; } continue; }
-            if (ref_only) { var_unset(v[i]); sp_unmark_ref(v[i]); sp_unmark_integer(v[i]); sp_unmark_upper(v[i]); sp_unmark_lower(v[i]); continue; }
+            if (ref_only) { if (sp_is_ref(v[i])) { var_unset(v[i]); sp_unmark_ref(v[i]); sp_unmark_integer(v[i]); sp_unmark_upper(v[i]); sp_unmark_lower(v[i]); } continue; }
             const char *tgt = sp_is_ref(v[i]) ? sp_ref_resolve(v[i]) : v[i];
             if (sp_is_readonly(tgt)) { sp_err(node->line, "unset: %s: cannot unset: readonly variable", tgt); rc = 1; continue; }
             var_unset(tgt); sp_unmark_integer(tgt); sp_unmark_upper(tgt); sp_unmark_lower(tgt);
