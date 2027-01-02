@@ -267,6 +267,14 @@ static char *sp_dyn_bashopts(void)
 static const char *sp_ro_names[256]; static int sp_ro_count = 0;
 static const char *sp_int_names[256]; static int sp_int_count = 0; static int sp_in_int_assign = 0;
 static char sp_ar_detail[640]; static int sp_ar_depth = 0;
+static void sp_ar_lit_error(const char *kind, const char *src, const char *start, const char *end)
+{
+    if (!src) src = "";
+    if (!start) start = end ? end : src;
+    int tl = (end && end >= start) ? (int)(end - start) : 0;
+    if (tl > 200) tl = 200;
+    snprintf(sp_ar_detail, sizeof(sp_ar_detail), "%.*s: %s (error token is \"%.*s\")", tl, start, kind, tl, start);
+}
 static long long arith(const char *s, int *bad);
 static int sp_is_readonly(const char *n) { for (int i = 0; i < sp_ro_count; i++) if (!strcmp(sp_ro_names[i], n)) return 1; return 0; }
 static void sp_mark_readonly(const char *n) { if (!sp_is_readonly(n) && sp_ro_count < 256) sp_ro_names[sp_ro_count++] = dupstr(n); }
@@ -564,10 +572,11 @@ static long long ar_prim(Ar *a)
         const char *q = a->p; unsigned long long base = 0; int nd = 0;
         while (isdigit((unsigned char)*q)) { base = base * 10 + (unsigned long long)(*q - '0'); q++; nd++; }
         if (*q == '#' && nd >= 1) {
-            q++;
-            if (base < 2 || base > 64) { a->bad = 1; a->p = q; return 0; }
+            const char *bstart = a->p; q++;
+            const char *tend = q; while (isalnum((unsigned char)*tend) || *tend == '_' || *tend == '@') tend++;
+            if (base < 2 || base > 64) { a->bad = 1; sp_ar_lit_error("invalid arithmetic base", a->src, bstart, tend); a->p = tend; return 0; }
             unsigned long long v = 0; int n = 0;
-            while (*q) {
+            while (q < tend) {
                 int d = -1; unsigned char ch = (unsigned char)*q;
                 if (ch >= '0' && ch <= '9') d = ch - '0';
                 else if (ch >= 'a' && ch <= 'z') d = 10 + ch - 'a';
@@ -576,24 +585,33 @@ static long long ar_prim(Ar *a)
                 if (d < 0 || (unsigned long long)d >= base) break;
                 v = v * base + (unsigned long long)d; q++; n++;
             }
-            if (n == 0) { a->bad = 1; a->p = q; return 0; }
-            a->p = (char *)q; return (long long)v;
+            if (q < tend) { a->bad = 1; sp_ar_lit_error("value too great for base", a->src, bstart, tend); a->p = tend; return 0; }
+            if (n == 0) {
+                const char *after = a->p; after++; if (*after == '#') after++;
+                a->bad = 1;
+                if (tend > after) sp_ar_lit_error("value too great for base", a->src, bstart, tend);
+                else sp_ar_lit_error("invalid integer constant", a->src, bstart, after);
+                a->p = tend; return 0;
+            }
+            a->p = (char *)tend; return (long long)v;
         }
         const char *lit = a->p;
         if (lit[0] == '0' && (lit[1] == 'x' || lit[1] == 'X')) {
             const char *h = lit + 2; unsigned long long hv = 0; int hn = 0;
             while (isxdigit((unsigned char)*h)) { int d = *h <= '9' ? *h - '0' : ((*h | 32) - 'a' + 10); hv = hv * 16 + (unsigned long long)d; h++; hn++; }
+            const char *full = h; while (isalnum((unsigned char)*full) || *full == '_' || *full == '@') full++;
+            if (full > h) { a->bad = 1; sp_ar_lit_error("value too great for base", a->src, lit, full); a->p = full; return 0; }
             a->p = h; (void)hn; return (long long)hv;
         }
         if (lit[0] == '0' && (lit[1] == 'b' || lit[1] == 'B')) {
-            const char *bq = lit + 1; while (isalnum((unsigned char)*bq) || *bq == '_') bq++;
-            a->bad = 1; a->p = (char *)bq; return 0;
+            const char *bq = lit + 2; while (isalnum((unsigned char)*bq) || *bq == '_' || *bq == '@') bq++;
+            a->bad = 1; sp_ar_lit_error("value too great for base", a->src, lit, bq); a->p = (char *)bq; return 0;
         }
         if (lit[0] == '0' && isdigit((unsigned char)lit[1])) {
             const char *oq = lit; unsigned long long ov = 0;
             while (isdigit((unsigned char)*oq)) {
                 int d = *oq - '0';
-                if (d >= 8) { a->bad = 1; while (isdigit((unsigned char)*oq)) oq++; a->p = (char *)oq; return 0; }
+                if (d >= 8) { const char *odend = oq; while (isdigit((unsigned char)*odend)) odend++; a->bad = 1; sp_ar_lit_error("value too great for base", a->src, lit, odend); a->p = (char *)odend; return 0; }
                 ov = ov * 8 + (unsigned long long)d; oq++;
             }
             a->p = (char *)oq; return (long long)ov;
