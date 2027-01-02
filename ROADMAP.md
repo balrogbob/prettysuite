@@ -742,6 +742,8 @@ verified; see [`prettybox/README.md`](prettybox/README.md).
   output and summary-mode interactions are implemented and tested, Round 261.
   `-z`/`--null-data` NUL-delimited record input/output including context and
   `-o` is implemented and tested, Round 262.
+  `--group-separator=SEP` / `--no-group-separator` context separators are
+  implemented and tested, Round 264.
   find `-exec ... {} +` batching with traversal-order argument vectors is
   implemented and tested, Round 255. Per-directory `-execdir ... ';'` with
   cwd restoration and `./basename` substitution is implemented and tested,

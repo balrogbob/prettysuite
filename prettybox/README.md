@@ -444,3 +444,10 @@ The built-in gzip applet now covers the remaining standard convenience modes:
 - Works with stdin, files, `-n`, `-o`, `-c`, `-l`, multiple `-e` patterns, case folding, inversion and before/after context (`--` group separators use the NUL terminator). Embedded LFs stay part of the record and are printed byte-for-byte.
 - Without `-z`, existing LF/CRLF stripping and raw-byte legacy behavior are unchanged (including binary data with NUL bytes). Binary `--binary-files=binary` summaries also use NUL termination under `-z`.
 - Verification: `tests/test_prettybox_grep_zero.py` passes **14 checks on native Windows and Linux ELF**: legacy default, NUL records with embedded LF, long/clustered forms, line numbers, -o/-c/-l, context before/after, multiple patterns, inversion, stdin, no-match status and case-insensitive matching. Both prettybox builds rebuilt; all 23 Linux apps compile.
+
+
+### grep context group separators (Round 264)
+
+`prettybox grep` adds `--group-separator=SEP` and `--no-group-separator` for context output. Custom separators may contain spaces or be empty (emitting a blank separator record); `--no-group-separator` suppresses separators entirely, including when combined with a custom separator. Separators use the active record terminator, so `-z` emits NUL-terminated separator records. `--group-separator` requires the `=VALUE` form; bare use exits 2. Default `--` context grouping remains unchanged.
+
+Verification: `tests/test_prettybox_grep_separator.py` passes **10 checks on native Windows and Linux ELF**: default grouping, custom text/spaces/empty separators, suppression and precedence, NUL-data groups, missing value diagnostic and no-match silence. Both prettybox builds rebuilt; all 23 Linux apps compile.
