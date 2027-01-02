@@ -60,6 +60,9 @@ static void child_exit(int c) { fflush(stdout); fflush(stderr); _exit(c); }
 #define SP_MAX_KIDS 64
 static pid_t sp_kids[SP_MAX_KIDS];
 static volatile sig_atomic_t sp_nkids = 0;
+static char *sp_sig_traps[65];
+static volatile sig_atomic_t sp_pending_sig[65];
+static int sp_in_sig_trap = 0;
 #ifndef __ANDOC_WINDOWS__
 static int sp_child_proc = 0;
 static void sp_enter_child(void) { if (!sp_child_proc) { setpgid(0, 0); } sp_child_proc = 1; }
@@ -83,12 +86,36 @@ static void sp_signal_cleanup(int sig)
     }
     _exit(128 + sig);
 }
+static void sp_sig_dispatch(int sig)
+{
+    if (sig > 0 && sig < 65) sp_pending_sig[sig] = 1;
+}
 static void sp_install_handlers(void)
 {
     signal(SIGINT, sp_signal_cleanup);
     signal(SIGTERM, sp_signal_cleanup);
 #ifdef SIGHUP
     signal(SIGHUP, sp_signal_cleanup);
+#endif
+}
+static void sp_sig_install(int sn, const char *action)
+{
+#ifndef __ANDOC_WINDOWS__
+    if (sn <= 0 || sn > 64) return;
+    if (sn == SIGKILL || sn == SIGSTOP) return;
+    if (!action) {
+        sp_pending_sig[sn] = 0;
+        if (sn == SIGINT || sn == SIGTERM) signal(sn, sp_signal_cleanup);
+#ifdef SIGHUP
+        else if (sn == SIGHUP) signal(sn, sp_signal_cleanup);
+#endif
+        else if (sn < 32) signal(sn, SIG_DFL);
+        return;
+    }
+    if (action[0] == 0) { signal(sn, SIG_IGN); sp_pending_sig[sn] = 0; return; }
+    if (sn < 32) { sp_pending_sig[sn] = 0; signal(sn, sp_sig_dispatch); }
+#else
+    (void)sn; (void)action;
 #endif
 }
 
@@ -2879,7 +2906,6 @@ static int sp_do_times(Cmd *node, char **v, int n)
     return 0;
 #endif
 }
-static char *sp_sig_traps[65];
 static const char *sp_sig_primary[32] = { "", "HUP","INT","QUIT","ILL","TRAP","ABRT","BUS","FPE","KILL","USR1","SEGV","USR2","PIPE","ALRM","TERM","STKFLT","CHLD","CONT","STOP","TSTP","TTIN","TTOU","URG","XCPU","XFSZ","VTALRM","PROF","WINCH","IO","PWR","SYS" };
 static int sp_sig_num_from_spec(const char *s)
 {
@@ -2976,7 +3002,16 @@ static int sp_do_kill(Cmd *node, char **v, int n)
         char *ep = NULL; long pid = strtol(v[i], &ep, 10);
         if (!*v[i] || !ep || *ep) { sp_err(node->line, "kill: %s: arguments must be process or job IDs", v[i]); rc = 1; continue; }
 #ifdef __ANDOC_WINDOWS__
-        if (pid == (long)getpid() && sig == 0) continue;
+        if (pid == (long)getpid()) {
+            if (sig == 0) continue;
+            if (sig > 0 && sig < 65) {
+                int tsn = sig;
+                if (sp_sig_traps[tsn] != NULL) {
+                    if (sp_sig_traps[tsn][0] == 0) continue;
+                    sp_pending_sig[tsn] = 1; continue;
+                }
+            }
+        }
         sp_err(node->line, "kill: (%ld) - %s", pid, "operation not supported");
         rc = 1;
 #else
@@ -3494,7 +3529,11 @@ static int builtin(char **v, int n, Cmd *node)
         return last ? 0 : 1;
     }
     if (!strcmp(c, "trap")) {
-        if (n == 1) return 0;
+        if (n == 1) {
+            sp_trap_print(sh.trap_exit, "EXIT"); sp_trap_print(sh.trap_err, "ERR"); sp_trap_print(sh.trap_ret, "RETURN");
+            for (int sn = 1; sn <= 64; sn++) if (sp_sig_traps[sn]) { char cb[32]; sp_sig_canonical(sn, cb, sizeof(cb)); sp_trap_print(sp_sig_traps[sn], cb); }
+            return 0;
+        }
         if (n >= 2 && !strcmp(v[1], "-l")) {
             static const char *sigs[] = { "", "SIGHUP", "SIGINT", "SIGQUIT", "SIGILL", "SIGTRAP", "SIGABRT", "SIGBUS", "SIGFPE", "SIGKILL", "SIGUSR1", "SIGSEGV", "SIGUSR2", "SIGPIPE", "SIGALRM", "SIGTERM", "SIGSTKFLT", "SIGCHLD", "SIGCONT", "SIGSTOP", "SIGTSTP", "SIGTTIN", "SIGTTOU", "SIGURG", "SIGXCPU", "SIGXFSZ", "SIGVTALRM", "SIGPROF", "SIGWINCH", "SIGIO", "SIGPWR", "SIGSYS" };
             int col = 0;
@@ -3539,7 +3578,7 @@ static int builtin(char **v, int n, Cmd *node)
             if (slot) {
                 free(*slot); *slot = NULL;
                 if (!isreset && action) *slot = dupstr(action);
-            } else { int sn = sp_sig_num_from_spec(tgt); if (sn > 0) { free(sp_sig_traps[sn]); sp_sig_traps[sn] = NULL; if (!isreset && action) sp_sig_traps[sn] = dupstr(action); } else { sp_err(node->line, "trap: %s: invalid signal specification", tgt); trc = 1; } }
+            } else { int sn = sp_sig_num_from_spec(tgt); if (sn > 0) { free(sp_sig_traps[sn]); sp_sig_traps[sn] = NULL; if (!isreset && action) sp_sig_traps[sn] = dupstr(action); sp_sig_install(sn, sp_sig_traps[sn]); } else { sp_err(node->line, "trap: %s: invalid signal specification", tgt); trc = 1; } }
         }
         return trc;
     }
@@ -4615,9 +4654,28 @@ static int eval_inner(Cmd *c)
     }
     return 0;
 }
+static void sp_check_pending_traps(void)
+{
+    if (sp_in_sig_trap) return;
+    for (int sn = 1; sn <= 64; sn++) {
+        if (!sp_pending_sig[sn]) continue;
+        sp_pending_sig[sn] = 0;
+        char *act = sp_sig_traps[sn] ? dupstr(sp_sig_traps[sn]) : NULL;
+        if (act && act[0]) {
+            sp_in_sig_trap = 1;
+            int sv = sh.status; char e[256]; Cmd *tr = NULL;
+            if (parse_script(act, &tr, e, sizeof(e)) == 0) eval_cmd(tr);
+            sh.status = sv;
+            sp_in_sig_trap = 0;
+        }
+        free(act);
+        if (sh.exit_req) break;
+    }
+}
 int eval_cmd(Cmd *c)
 {
     if (!c) return 0;
+    if (!sp_in_sig_trap) sp_check_pending_traps();
     if (sp_noexec()) { sh.status = 0; return 0; }
     if (sh.exit_req) return sh.exit_code;
     if (sp_eval_depth == 0) sp_err_trap_ran = 0;
@@ -4644,6 +4702,7 @@ int eval_cmd(Cmd *c)
     if (sh.opt_e && !sh.no_errexit && rc != 0 && c->kind != C_LIST && c->kind != C_AND && c->kind != C_OR && c->kind != C_IF && c->kind != C_WHILE) sh.exit_req = 1, sh.exit_code = rc;
     if (c->kind != C_PIPE) { int pv[1] = { rc }; sp_set_pipestatus(pv, 1); }
     sp_eval_depth--; if (sp_eval_depth == 0) sp_err_trap_ran = 0;
+    if (!sp_in_sig_trap) { sp_check_pending_traps(); if (sh.exit_req) return sh.exit_code; }
     return rc;
 }
 
