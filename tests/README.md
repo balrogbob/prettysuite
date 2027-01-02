@@ -41,6 +41,7 @@ release preflight. `PRETTY_TEST_PYTHON` overrides the interpreter used by the
   engine unit in `c/chk_reuse_test.c` (38 assertions for incremental verify
   cache reuse/invalidation).
 - `test_json_validate.py` — jsonpretty optional strict UTF-8 validation for strings/keys in headless and GUI states (48 checks, Windows + Linux).
+- `test_prettybox_xargs_interactive.py` — xargs -p/--interactive prompts, selective skipping, default echo, -I/-r/-P and status handling on Windows + Linux (25 checks).
 - `test_prettybox_find_execdir.py` — find per-directory execution, ./-prefixed substitution, cwd restoration and errors on Windows + Linux (17 checks).
 - `test_prettybox_find_exec_plus.py` — find batched `-exec ... {} +` with real child processes, ordering, failure exits and semicolon regression (17 checks, Windows + Linux).
 - `test_prettybox_neobalrog.py` — neobalrog system-fetch JSON/platform fields, environment overrides, original artwork, plain/ANSI layout and options (62 checks, Windows + Linux).

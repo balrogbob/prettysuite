@@ -1875,6 +1875,30 @@ static int xargs_spawn(char *const argv[], int trace)
     return xargs_wait_pid(pid);
 }
 
+static int xargs_confirm(char *const argv[])
+{
+    for (int i = 0; argv[i]; i++) {
+        if (i) fputc(' ', stderr);
+        fputs(argv[i], stderr);
+    }
+    fputs(" ?...", stderr);
+    fflush(stderr);
+    FILE *ask = NULL;
+    int close_ask = 0;
+    if (isatty(0)) {
+        ask = fopen("/dev/tty", "r");
+        if (!ask) ask = fopen("CONIN$", "r");
+        if (ask) close_ask = 1;
+    }
+    if (!ask) ask = stdin;
+    char answer[64];
+    int yes = 0;
+    if (fgets(answer, sizeof(answer), ask)) yes = (answer[0] == 'y' || answer[0] == 'Y');
+    if (close_ask) fclose(ask);
+    fputc('\n', stderr);
+    return yes;
+}
+
 static char *xargs_replace_all(const char *arg, const char *rep, const char *item)
 {
     if (!rep || !rep[0]) return pb_xstrdup(arg);
@@ -1910,20 +1934,22 @@ static void xargs_usage(void)
            "  -P N                    run up to N commands in parallel (1-256)\n"
            "  -r, --no-run-if-empty   do not run COMMAND without input\n"
            "  -t, --verbose           print commands before running them\n"
+           "  -p, --interactive       prompt on the terminal/stdin before each command;\n"
+           "                          only answers beginning with y or Y run it (forces -P 1)\n"
            "Default COMMAND is echo; items are split on whitespace with quotes and\n"
            "backslash escapes (or read as lines with -I/-L, raw delimiters with -d).\n"
            "Command-line size counts each argv word plus its terminating NUL. -E is\n"
            "ignored with -0/-d. -x makes an -s overflow an error instead of shortening\n"
            "the batch (a single oversized item always fails with -s).\n"
            "Exit 123 if a command exits 1-125, 124 for 255, 125 for a signal, 126/127\n"
-           "for spawn failure. Subset: no -p confirmation or -L trailing-blank\n"
+           "for spawn failure. Subset: -L trailing-blank\n"
            "continuation beyond per-line grouping.\n");
 }
 
 int pb_xargs(int argc, char **argv, const char *name)
 {
     (void)name;
-    int null_input = 0, no_run_empty = 0, trace = 0;
+    int null_input = 0, no_run_empty = 0, trace = 0, interactive = 0;
     int batch_n = 0, line_mode = 0, delim_set = 0, max_procs = 1;
     int max_chars_set = 0, exit_if_size = 0;
     size_t max_chars = 0;
@@ -1939,6 +1965,7 @@ int pb_xargs(int argc, char **argv, const char *name)
         if (!strcmp(a, "-0") || !strcmp(a, "--null")) { null_input = 1; continue; }
         if (!strcmp(a, "-r") || !strcmp(a, "--no-run-if-empty")) { no_run_empty = 1; continue; }
         if (!strcmp(a, "-t") || !strcmp(a, "--verbose")) { trace = 1; continue; }
+        if (!strcmp(a, "-p") || !strcmp(a, "--interactive")) { interactive = 1; continue; }
         if (!strcmp(a, "-x") || !strcmp(a, "--exit")) { exit_if_size = 1; continue; }
         if (!strcmp(a, "-n") || !strcmp(a, "-I") || !strcmp(a, "-L") || !strcmp(a, "-d") ||
             !strcmp(a, "-P") || !strcmp(a, "-a") || !strcmp(a, "-E") || !strcmp(a, "-s")) {
@@ -2038,6 +2065,7 @@ int pb_xargs(int argc, char **argv, const char *name)
         free(replace);
         return 2;
     }
+    if (interactive) max_procs = 1;
     int default_used = (i >= argc);
     char **cmd = i < argc ? argv + i : NULL;
     int ncmd = i < argc ? argc - i : 0;
@@ -2079,6 +2107,10 @@ int pb_xargs(int argc, char **argv, const char *name)
         free(group_ends);
         if (no_run_empty) { sv_free(&items); free(replace); return 0; }
         if (default_used) {
+            if (interactive) {
+                char *prompt_av[] = { (char *)"echo", NULL };
+                if (!xargs_confirm(prompt_av)) { sv_free(&items); free(replace); return 0; }
+            }
             if (trace) fputs("echo\n", stderr);
             fputc('\n', stdout);
             sv_free(&items);
@@ -2089,6 +2121,9 @@ int pb_xargs(int argc, char **argv, const char *name)
         memset(&av, 0, sizeof(av));
         for (int k = 0; k < ncmd; k++) sv_push(&av, pb_xstrdup(cmd[k]));
         sv_push(&av, NULL);
+        if (interactive && !xargs_confirm(av.v)) {
+            sv_free(&av); sv_free(&items); free(replace); return 0;
+        }
         final = xargs_spawn(av.v, trace);
         sv_free(&av);
         sv_free(&items);
@@ -2104,6 +2139,10 @@ int pb_xargs(int argc, char **argv, const char *name)
                 if (max_chars_set && strlen("echo") + 1 + strlen(items.v[idx]) + 1 > max_chars) {
                     pb_err("argument list too long (max-chars %zu)", max_chars);
                     final = 1; stop = 1; break;
+                }
+                if (interactive) {
+                    char *prompt_av[] = { (char *)"echo", items.v[idx], NULL };
+                    if (!xargs_confirm(prompt_av)) continue;
                 }
                 if (trace) {
                     fputs("echo ", stderr);
@@ -2128,6 +2167,7 @@ int pb_xargs(int argc, char **argv, const char *name)
                 }
             }
             if (max_procs <= 1) {
+                if (interactive && !xargs_confirm(av.v)) { sv_free(&av); continue; }
                 int rc = xargs_spawn(av.v, trace);
                 sv_free(&av);
                 final = xargs_merge_status(final, rc);
@@ -2203,6 +2243,15 @@ int pb_xargs(int argc, char **argv, const char *name)
             }
             if (take < 1) take = 1;
             if (default_used) {
+                if (interactive) {
+                    char **prompt_av = (char **)calloc((size_t)take + 2, sizeof(char *));
+                    if (!prompt_av) { pb_err("out of memory"); final = 1; stop = 1; break; }
+                    prompt_av[0] = (char *)"echo";
+                    for (int k = 0; k < take; k++) prompt_av[k + 1] = items.v[start + k];
+                    int yes = xargs_confirm(prompt_av);
+                    free(prompt_av);
+                    if (!yes) { start += take; continue; }
+                }
                 if (trace) {
                     fputs("echo", stderr);
                     for (int k = 0; k < take; k++) { fputc(' ', stderr); fputs(items.v[start + k], stderr); }
@@ -2220,6 +2269,7 @@ int pb_xargs(int argc, char **argv, const char *name)
                 for (int k = 0; k < take; k++) sv_push(&av, pb_xstrdup(items.v[start + k]));
                 sv_push(&av, NULL);
                 if (max_procs <= 1) {
+                    if (interactive && !xargs_confirm(av.v)) { sv_free(&av); start += take; continue; }
                     int rc = xargs_spawn(av.v, trace);
                     sv_free(&av);
                     final = xargs_merge_status(final, rc);

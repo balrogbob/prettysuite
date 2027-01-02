@@ -160,7 +160,7 @@ work is marked done; everything else is backlog.
   in-place `-i` with block+`w`; rebuilt regressions pass: existing ELF sed 58,
   round46 ELF 63, round46 native 58, native sed/df 39. Final sizes native
   `prettybox.exe` 932,352 bytes, Linux ELF `prettybox` 693,544 bytes; native
-  total 524 checks. Backlog: `xargs -p`, find `-exec ... +`/`-execdir`/`-ok`/
+  total 524 checks. Subsequent rounds shipped `xargs -p`, find `-exec ... +`/`-execdir ... ;`, df extended modes and other additions below. Backlog then was find `-execdir ... +`/`-ok`/
   `-user`/`-group`/`-perm`/`-empty`/`-depth`/printf widths, sed capture
   backreferences/`e`/`s///w`/`y///w` flags/`q` exit code/`-z` and other
   extended options below. See `prettybox/README.md`; further extended options
@@ -717,9 +717,9 @@ verified; see [`prettybox/README.md`](prettybox/README.md).
   subscripts, ARGV/ENVIRON), grep
   binary-file options, extended `sed` commands/backrefs/options,
   remaining find/xargs options
-  (`find -ok`/`-user`/`-group`/`-perm`/`-empty`/`-depth`, `xargs -p`;
-  find `-printf`/`-newer`/`-exec ... +`/single-action `-execdir ... ;`,
-  and `xargs -a/-E/-s/-x` already ship; `-execdir ... +` remains backlog),
+  (`find -ok`/`-user`/`-group`/`-perm`/`-empty`/`-depth`; find
+  `-printf`/`-newer`/`-exec ... +`/single-action `-execdir ... ;`, and
+  `xargs -a/-E/-s/-x/-p` already ship; `-execdir ... +` remains backlog),
   and extended archive options (tar append/update/delete or bzip2/xz, encrypted
   ZIP). *(Recursive `diff -r` with directory traversal,
   only-in reports, normal/unified/brief/binary modes and clustered flags is
@@ -736,7 +736,9 @@ verified; see [`prettybox/README.md`](prettybox/README.md).
   find `-exec ... {} +` batching with traversal-order argument vectors is
   implemented and tested, Round 255. Per-directory `-execdir ... ';'` with
   cwd restoration and `./basename` substitution is implemented and tested,
-  Round 256.)*
+  Round 256. xargs `-p`/`--interactive` confirmation for explicit, echo,
+  replacement and batched invocations with serial prompting is implemented and
+  tested, Round 257.)*
 - [x] Installer/profile alias symlinks/wrappers for a pretty-only PATH (suite
   root `install.ps1`/`install.sh` create `.cmd` wrappers or relative symlinks
   for all 69 modes, plus `env-pretty` private PATH profiles); natural-language/
