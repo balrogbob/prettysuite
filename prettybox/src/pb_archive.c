@@ -9,6 +9,7 @@
 #include "search.h"
 
 #include <ctype.h>
+#include <dirent.h>
 #include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -74,23 +75,26 @@ static int arc_path_exists(const char *path)
 static void gzip_usage(const char *name)
 {
     printf("%s - compress or expand files (gzip format; from-scratch deflate)\n"
-           "Usage: %s [-cdfkftqv123456789] [FILE...]\n"
+           "Usage: %s [-cdfkftqv123456789] [-S SUF] [-rl] [FILE...]\n"
            "  -c, --stdout       write output to standard output and keep input files\n"
            "  -d, --decompress   decompress (gunzip defaults to this)\n"
            "  -k, --keep         keep original files when writing FILE.gz / FILE\n"
            "  -f, --force        overwrite existing output files\n"
            "  -t, --test         test compressed data integrity\n"
            "  -q, --quiet        suppress non-error messages\n"
+           "  -l, --list         list compressed size, uncompressed size, ratio and name\n"
+           "  -r, --recursive    recurse into directories (regular files only)\n"
+           "  -S SUF, --suffix=SUF  compression suffix (default .gz)\n"
            "  -v, --verbose      accepted (no extra diagnostics in this subset)\n"
            "  -1 .. -9           accepted; the built-in fixed-Huffman LZ77 deflater is used\n"
            "No FILE (or FILE '-'): read stdin/write stdout. -d expects a .gz input\n"
            "file (or .tgz -> .tar); concatenated gzip members are supported.\n"
-           "Subset: no directory recursion, no original-name/mtime header fields,\n"
-           "no external pack programs and no -S suffix option.\n", name, name);
+           "Subset: no original-name/mtime header fields and no external pack programs.\n", name, name);
 }
 
 typedef struct {
-    int decompress, to_stdout, keep, force, test, quiet, verbose;
+    int decompress, to_stdout, keep, force, test, quiet, verbose, list, recursive;
+    const char *suffix;
 } GzipOpts;
 
 static int gzip_transform(const uint8_t *in, size_t inlen, int decompress,
@@ -139,24 +143,59 @@ static int gzip_one(const GzipOpts *o, const char *path)
         pb_err("%s: %s", path, strerror(errno));
         return 1;
     }
+    const char *suffix = o->suffix ? o->suffix : ".gz";
+    size_t suffix_len = strlen(suffix);
+    if (o->list) {
+        uint8_t *plain = NULL;
+        size_t plain_len = 0;
+        char lerr[256] = "";
+        if (gzip_decompress(in, inlen, &plain, &plain_len, ARCHIVE_MAX_FILE,
+                            NULL, 0, lerr, sizeof(lerr)) != 0) {
+            pb_err("%s: %s", path, lerr[0] ? lerr : "not in gzip format");
+            free(in);
+            return 1;
+        }
+        free(plain);
+        char name[4096];
+        size_t n = strlen(path);
+        snprintf(name, sizeof(name), "%s", path);
+        if (arc_ci_suffix(path, suffix) && n > suffix_len) {
+            memcpy(name, path, n - suffix_len);
+            name[n - suffix_len] = '\0';
+        } else if (!strcmp(suffix, ".gz") && arc_ci_suffix(path, ".tgz") && n > 4) {
+            memcpy(name, path, n - 4);
+            memcpy(name + n - 4, ".tar", 5);
+        }
+        double ratio = plain_len ? (1.0 - (double)inlen / (double)plain_len) * 100.0 : 0.0;
+        printf("%19llu %18llu %6.1f%% %s\n", (unsigned long long)inlen,
+               (unsigned long long)plain_len, ratio, name);
+        free(in);
+        return 0;
+    }
     char outpath[4096];
     outpath[0] = '\0';
     if (!o->to_stdout && !o->test) {
         if (!o->decompress) {
-            if (arc_ci_suffix(path, ".gz") || arc_ci_suffix(path, ".tgz")) {
-                pb_err("%s: already has .gz/.tgz suffix -- unchanged", path);
+            if (arc_ci_suffix(path, suffix) ||
+                (!strcmp(suffix, ".gz") && arc_ci_suffix(path, ".tgz"))) {
+                pb_err("%s: already has compression suffix -- unchanged", path);
                 free(in);
                 return 1;
             }
-            if (strlen(path) + 4 >= sizeof(outpath)) { pb_err("%s: path too long", path); free(in); return 1; }
-            snprintf(outpath, sizeof(outpath), "%s.gz", path);
+            if (strlen(path) + suffix_len >= sizeof(outpath)) { pb_err("%s: path too long", path); free(in); return 1; }
+            memcpy(outpath, path, strlen(path));
+            memcpy(outpath + strlen(path), suffix, suffix_len + 1);
         } else {
             size_t n = strlen(path);
-            if (arc_ci_suffix(path, ".gz") && n > 3) {
+            if (arc_ci_suffix(path, suffix) && n > suffix_len) {
+                if (n - suffix_len >= sizeof(outpath)) { pb_err("%s: path too long", path); free(in); return 1; }
+                memcpy(outpath, path, n - suffix_len);
+                outpath[n - suffix_len] = '\0';
+            } else if (strcmp(suffix, ".gz") && arc_ci_suffix(path, ".gz") && n > 3) {
                 if (n - 3 >= sizeof(outpath)) { pb_err("%s: path too long", path); free(in); return 1; }
                 memcpy(outpath, path, n - 3);
                 outpath[n - 3] = '\0';
-            } else if (arc_ci_suffix(path, ".tgz") && n > 4) {
+            } else if (!strcmp(suffix, ".gz") && arc_ci_suffix(path, ".tgz") && n > 4) {
                 if (n - 4 + 4 >= sizeof(outpath)) { pb_err("%s: path too long", path); free(in); return 1; }
                 memcpy(outpath, path, n - 4);
                 memcpy(outpath + n - 4, ".tar", 5);
@@ -199,6 +238,64 @@ static int gzip_one(const GzipOpts *o, const char *path)
     return rc;
 }
 
+static int gzip_entry_is_gz(const GzipOpts *o, const char *path)
+{
+    const char *suffix = o->suffix ? o->suffix : ".gz";
+    return arc_ci_suffix(path, suffix) ||
+           (!strcmp(suffix, ".gz") && arc_ci_suffix(path, ".tgz"));
+}
+
+static int gzip_walk(const GzipOpts *o, const char *dir)
+{
+    DIR *d = opendir(dir);
+    if (!d) { pb_err("%s: %s", dir, strerror(errno)); return 1; }
+    char **names = NULL;
+    int n = 0, cap = 0, rc = 0;
+    struct dirent *de;
+    while ((de = readdir(d)) != NULL) {
+        if (!strcmp(de->d_name, ".") || !strcmp(de->d_name, "..")) continue;
+        if (n == cap) {
+            int nc = cap ? cap * 2 : 16;
+            char **nv = (char **)realloc(names, sizeof(char *) * (size_t)nc);
+            if (!nv) { rc = 1; break; }
+            names = nv; cap = nc;
+        }
+        names[n] = pb_xstrdup(de->d_name);
+        n++;
+    }
+    closedir(d);
+    for (int i = 0; i < n; i++) {
+        size_t dl = strlen(dir), nl = strlen(names[i]);
+        char *p = (char *)malloc(dl + nl + 2);
+        if (!p) { rc = 1; free(names[i]); continue; }
+        memcpy(p, dir, dl);
+        if (dl == 0 || p[dl - 1] != '/') p[dl++] = '/';
+        memcpy(p + dl, names[i], nl + 1);
+        struct stat st;
+        if (stat(p, &st) != 0) {
+            pb_err("%s: %s", p, strerror(errno));
+            rc = 1;
+        } else if (S_ISDIR(st.st_mode)) {
+            if (gzip_walk(o, p) != 0) rc = 1;
+        } else if (S_ISREG(st.st_mode)) {
+            int is_gz = gzip_entry_is_gz(o, p);
+            /* Recursive compression skips archives, decompression/list skip
+               names that are not in the selected archive format. */
+            if (o->list) {
+                if (is_gz && gzip_one(o, p) != 0) rc = 1;
+            } else if (o->decompress) {
+                if (is_gz && gzip_one(o, p) != 0) rc = 1;
+            } else if (!is_gz) {
+                if (gzip_one(o, p) != 0) rc = 1;
+            }
+        }
+        free(p);
+        free(names[i]);
+    }
+    free(names);
+    return rc;
+}
+
 int pb_gzip(int argc, char **argv, const char *name)
 {
     GzipOpts o;
@@ -220,6 +317,15 @@ int pb_gzip(int argc, char **argv, const char *name)
             else if (!strcmp(a, "--test")) { o.test = 1; o.decompress = 1; }
             else if (!strcmp(a, "--quiet")) o.quiet = 1;
             else if (!strcmp(a, "--verbose")) o.verbose = 1;
+            else if (!strcmp(a, "--list")) { o.list = 1; o.decompress = 1; }
+            else if (!strcmp(a, "--recursive")) o.recursive = 1;
+            else if (!strncmp(a, "--suffix=", 9)) {
+                if (!a[9]) { pb_err("--suffix requires a non-empty suffix"); free(files); return 1; }
+                o.suffix = a + 9;
+            } else if (!strcmp(a, "--suffix")) {
+                if (i + 1 >= argc || !argv[i + 1][0]) { pb_err("--suffix requires a non-empty suffix"); free(files); return 1; }
+                o.suffix = argv[++i];
+            }
             else if (!strcmp(a, "--help")) { gzip_usage(name); free(files); return 0; }
             else { pb_err("unsupported option %s", a); free(files); return 1; }
             continue;
@@ -236,6 +342,16 @@ int pb_gzip(int argc, char **argv, const char *name)
                 else if (c == 'v') o.verbose = 1;
                 else if (c >= '1' && c <= '9') { /* fixed built-in deflater */ }
                 else if (c == 'n') { /* no name/time header fields */ }
+                else if (c == 'l') { o.list = 1; o.decompress = 1; }
+                else if (c == 'r') o.recursive = 1;
+                else if (c == 'S') {
+                    const char *v = NULL;
+                    if (a[k + 1]) v = a + k + 1;
+                    else if (i + 1 < argc) v = argv[++i];
+                    if (!v || !v[0]) { pb_err("-S requires a non-empty suffix"); free(files); return 1; }
+                    o.suffix = v;
+                    break;
+                }
                 else if (c == 'h') { gzip_usage(name); free(files); return 0; }
                 else { pb_err("unsupported option -%c", c); free(files); return 1; }
             }
@@ -250,8 +366,19 @@ int pb_gzip(int argc, char **argv, const char *name)
         return rc;
     }
     int rc = 0;
-    for (int i = 0; i < nfiles; i++)
-        if (gzip_one(&o, files[i]) != 0) rc = 1;
+    if (o.list)
+        printf("%19s %18s %6s %s\n", "compressed", "uncompressed", "ratio", "uncompressed_name");
+    for (int i = 0; i < nfiles; i++) {
+        struct stat st;
+        if (!strcmp(files[i], "-") || stat(files[i], &st) != 0 || !S_ISDIR(st.st_mode)) {
+            if (gzip_one(&o, files[i]) != 0) rc = 1;
+        } else if (!o.recursive) {
+            pb_err("%s is a directory -- ignored (use -r)", files[i]);
+            rc = 1;
+        } else if (gzip_walk(&o, files[i]) != 0) {
+            rc = 1;
+        }
+    }
     free(files);
     return rc;
 }

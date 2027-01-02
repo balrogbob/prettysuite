@@ -719,11 +719,12 @@ verified; see [`prettybox/README.md`](prettybox/README.md).
   extended `df` modes (`-a/-T/-i/-l/--output`), remaining find/xargs options
   (`find -exec ... +`/`-execdir`/`-printf`/`-newer`, `xargs -a/-E/-s/-x/-p`),
   and extended archive options (tar append/update/delete or bzip2/xz, encrypted
-  ZIP, gzip -r/-S/-l). *(Recursive `diff -r` with directory traversal,
+  ZIP). *(Recursive `diff -r` with directory traversal,
   only-in reports, normal/unified/brief/binary modes and clustered flags is
   implemented and tested on Windows + Linux, Round 247. Portable `stat -f`
   filesystem output and format directives are implemented and tested, Round
-  248.)*
+  248. gzip `-l` size listing, `-S/--suffix` and recursive `-r` directory
+  compression/decompression/listing are implemented and tested, Round 250.)*
 - [x] Installer/profile alias symlinks/wrappers for a pretty-only PATH (suite
   root `install.ps1`/`install.sh` create `.cmd` wrappers or relative symlinks
   for all 66 modes, plus `env-pretty` private PATH profiles); natural-language/

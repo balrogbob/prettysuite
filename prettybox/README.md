@@ -321,3 +321,14 @@ Copyright 2026 balrogbob. Source, documentation and tests in this project are li
 - With `-c FORMAT` / `--printf=FORMAT`, filesystem directives are `%n` file, `%i` hex ID, `%l` name max, `%t` type ID (`0`), `%T` type name (`unknown`), `%b` total blocks, `%f` free blocks, `%a` available blocks, `%s` block size, `%S` fundamental block size, `%c` total inodes, `%d` free inodes. `%%` and standard backslash escapes / `--printf` newline behavior match file-stat formatting.
 - Multiple operands work, missing paths report `stat: PATH: ...` and exit 1. Existing file-status modes (`stat FILE`, `stat -c`, `stat --printf`, `-L`) are unchanged.
 - Verification: `tests/test_prettybox_stat_f.py` passes **29 checks on native Windows and Linux ELF** (default layout/line count, all twelve directives and numeric/hex types, `--file-system`/`--printf`, multiple operands, missing path error, `-c` file regression and default file output). Both prettybox builds rebuilt; all 23 Linux apps compile.
+
+
+### gzip `-l`, `-S SUF` and `-r` (Round 250)
+
+The built-in gzip applet now covers the remaining standard convenience modes:
+
+- **`-l` / `--list`** validates and decompresses each archive in memory, then prints the GNU-style four-column table: compressed bytes, uncompressed bytes, ratio percentage and original name (strips `.gz`, maps `.tgz` to `.tar`, and honours `-S`). Invalid input prints a clear error and exits 1.
+- **`-S SUF` / `--suffix=SUF` / `--suffix SUF`** selects a non-default compression suffix (for example `.z`) for output names and decompression stripping; `.gz` fallback remains available when decompressing. Empty suffixes are rejected.
+- **`-r` / `--recursive`** walks directories recursively in stable directory order. Compression skips names already carrying the archive suffix; decompression and listing process only matching archives. Regular files only; files become paths below each directory. A directory operand without `-r` is refused with `is a directory -- ignored (use -r)` and exit 1. Clustered flags such as `-rl`, `-rdk` and `-r -d -k` work, as do `-S` attached/separate values and long forms.
+- Existing gzip behavior (`-c/-d/-k/-f/-t/-q/-1..9`, concatenated members, `.tgz` to `.tar`) is unchanged and regression-tested.
+- Verification: `tests/test_prettybox_gzip_ext.py` passes **42 checks on native Windows and Linux ELF**: basic `-l` header/columns/size/ratio/name/round-trip, custom suffix compress/list/decompress, long `--suffix`, suffix-presence error, recursive compress/list/decompress with nested/empty files and byte-exact restoration, recursive custom suffix, directory-without-`-r` refusal, and invalid archive listing. Both prettybox builds were rebuilt; all 23 Linux apps compile.

@@ -43,6 +43,7 @@ release preflight. `PRETTY_TEST_PYTHON` overrides the interpreter used by the
 - `test_json_validate.py` — jsonpretty optional strict UTF-8 validation for strings/keys in headless and GUI states (48 checks, Windows + Linux).
 - `test_prettybox_stat_f.py` — portable filesystem status/output directives via `prettybox stat -f` on Windows and Linux (29 checks).
 - `test_andoc_vendor_fixes.py` — compiles and runs AndoC issue #32 regressions natively through the vendored `andoc.exe`/`andoc++.exe`: held pthread mutex/rwlock try-lock results, aligned `new[]`/`delete[]`, and `std::random_device`.
+- `test_prettybox_gzip_ext.py` — gzip size listing, custom compression suffix and recursive directory transform on Windows and Linux (42 checks).
 - `test_prettybox_diff_r.py` — recursive directory diff reports/modes and exit codes on Windows and Linux (24 checks).
 - `test_bcpretty_engine.py` — bcpretty radix literals/output, bitwise/shift/complement operators, XOR functions, RPN stack mode and error handling (59 checks, Windows + Linux).
 - `test_json_sort.py` — jsonpretty recursive/stable key sorting via `--sort-keys` in format/query modes and offscreen Source/Tree renders on Windows and Linux; on WSLg it also sends real Ctrl+E / Ctrl+Shift+E / Ctrl+Shift+C to a live window and checks distinct PNG captures.
