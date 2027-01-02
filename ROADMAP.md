@@ -1140,11 +1140,12 @@ conversion; it serves the roadmap's `bcpretty`/`unitspretty` slot (no separate
   variables/ans; Ctrl+Q) passing on dev gcc, built Linux ELF and ASan/UBSan,
   and 51-check native CLI/render/window suite; native `bcpretty.exe` about
   1.09 MB and Linux ELF about 474 KB.
-- [ ] Optional backlog: hex/binary/octal and bitwise ops, RPN/`dc` mode,
-  statement lists, user-defined functions, arbitrary-precision arithmetic,
-  complex numbers, currencies/live rates, full compound-unit algebra (beyond
-  built-in speed units), auto-prefix selection, calendar-aware month/year
-  conversions, configurable precision.
+- [ ] Optional backlog: statement lists, user-defined functions,
+  arbitrary-precision arithmetic, complex numbers, currencies/live rates, full
+  compound-unit algebra (beyond built-in speed units), auto-prefix selection,
+  configurable precision. *(Hex/binary/octal literals and `--base N` output,
+  bitwise/shift/complement/logical-not operators, `xor`/`bxor`, and RPN stack
+  evaluator via `--rpn` are implemented and tested, Round 245.)*
 
 ### netpretty (shipped)
 

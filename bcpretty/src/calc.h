@@ -24,6 +24,12 @@ typedef struct {
 void calc_format_number(double v, char *out, size_t cap);
 int calc_eval(const char *expr, CalcVar *vars, int nvars, double ans, CalcResult *out,
               char *err, size_t errcap);
+/* Format an exact-range integer with an optional radix prefix (2:0b, 8:0o,
+ * 16:0x; bases 2..36 supported, lowercase digits). Returns 0 or -1. */
+int calc_format_radix(double v, int base, char *out, size_t cap);
+/* Reverse-polish calculator: whitespace-separated operands/operators using
+ * the same literals/operators as calc_eval (e.g. "3 4 + 0x10 <<"). */
+int calc_eval_rpn(const char *expr, CalcResult *out, char *err, size_t errcap);
 int calc_is_reserved(const char *name);
 int calc_find_var(const CalcVar *vars, int nvars, const char *name);
 

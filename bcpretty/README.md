@@ -219,3 +219,14 @@ The engine suite covers number formatting (`0`, `-0`, fractions, exponents, `inf
 ### License
 
 Original bcpretty code is Apache-2.0 (see [`LICENSE`](LICENSE)); see [`NOTICE`](NOTICE) for stb attribution and the AndoC build credit.
+
+
+### Bitwise operators, radix literals/output and RPN mode (Round 245)
+
+Calculator expressions now support exact integer bit operations and explicit bases:
+
+- Literals: `0x`/`0X` hexadecimal, `0b`/`0B` binary and `0o`/`0O` octal; decimal/scientific literals remain unchanged. Results can be printed in bases 2..36 with `bcpretty --eval EXPR --base N` (also `--base=N`): 2 uses `0b`, 8 uses `0o`, 16 uses `0x` lowercase prefixes; base 36 uses digits/letters. Non-integer/out-of-exact-range values are rejected for non-decimal formatting (exit 1).
+- Operators: bitwise AND `&`, OR `|`, left/right shifts `<<`/`>>` (count 0..63), unary complement `~`, and logical NOT `!`. `^` remains exponentiation for compatibility. Bitwise XOR is available as `xor(a,b)` or alias `bxor(a,b)`. Precedence follows C: shifts bind looser than `+`/`-`, then `&`, then `|`; parentheses always work.
+- Values are checked as integers in the exact double range (±2^53); fractional operands give a clear error. Signed negative values use two's-complement-style integer results (`~5` = -6, `-7 & 3` = 1).
+- Reverse-polish mode: `bcpretty --rpn "3 4 +"` (also `--rpn=...`) consumes whitespace-separated operands/operators on a stack and builds the equivalent expression, supporting `+ - * / % ^ & | << >> ~ ! neg xor bxor`, all base literals and `--base`. Stack underflow, leftover operands, empty input and non-finite/divide-by-zero errors are diagnosed. `--eval`, `--rpn` and `--convert` are mutually exclusive.
+- Verification: `tests/test_bcpretty_engine.py` passes **59 checks on native Windows and Linux ELF**: 25 existing/new expression results, six rejection cases, seven base outputs, eleven RPN results, four RPN errors and three CLI conflict/range checks. Existing exponentiation, functions, unary signs and division regression-tested; all 23 Linux apps still compile.

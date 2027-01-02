@@ -690,6 +690,9 @@ static void print_help(void)
 "\n"
 "Options:\n"
 "  --eval EXPR               Headless Calculator: variables start empty, ans = 0\n"
+"  --rpn EXPR                Headless reverse-polish Calculator (tokens separated by spaces)\n"
+"  --base N                  With --eval/--rpn: print exact-range integers in base 2..36\n"
+"                            (2/8/16 use 0b/0o/0x prefixes; default 10)\n"
 "  --convert EXPR            Headless Units conversion/arithmetic\n"
 "  --view calc|units         Initial GUI view (default calc)\n"
 "  --expr EXPR               Initial GUI expression for the active view (evaluated)\n"
@@ -774,6 +777,8 @@ static void app_free(BcApp *s)
 int main(int argc, char **argv)
 {
     const char *eval_expr = NULL;
+    const char *rpn_expr = NULL;
+    int out_base = 10;
     const char *convert_expr = NULL;
     const char *gui_expr = NULL;
     int view = BCP_VIEW_CALC;
@@ -786,12 +791,21 @@ int main(int argc, char **argv)
         const char *a = argv[i];
         if (!strcmp(a, "--help") || !strcmp(a, "-h")) { print_help(); return 0; }
         if (!strcmp(a, "--version")) { printf("bcpretty 1.0\n"); return 0; }
-        if (!strcmp(a, "--eval") || !strcmp(a, "--convert") || !strcmp(a, "--view") ||
+        if (!strcmp(a, "--eval") || !strcmp(a, "--rpn") || !strcmp(a, "--base") ||
+            !strcmp(a, "--convert") || !strcmp(a, "--view") ||
             !strcmp(a, "--expr") || !strcmp(a, "--theme") || !strcmp(a, "--render") ||
             !strcmp(a, "--width") || !strcmp(a, "--height")) {
             if (i + 1 >= argc) { fprintf(stderr, "bcpretty: %s needs a value\n", a); return 2; }
             const char *v = argv[++i];
             if (!strcmp(a, "--eval")) eval_expr = v;
+            else if (!strcmp(a, "--rpn")) rpn_expr = v;
+            else if (!strcmp(a, "--base")) {
+                long long bn = 0;
+                if (pc_parse_i64(v, &bn) != 0 || bn < 2 || bn > 36) {
+                    fprintf(stderr, "bcpretty: --base must be an integer 2..36\n"); return 2;
+                }
+                out_base = (int)bn;
+            }
             else if (!strcmp(a, "--convert")) convert_expr = v;
             else if (!strcmp(a, "--expr")) {
                 if (strlen(v) >= BCP_INPUT_MAX) { fprintf(stderr, "bcpretty: expression is too long\n"); return 2; }
@@ -817,6 +831,15 @@ int main(int argc, char **argv)
             continue;
         }
         if (!strncmp(a, "--eval=", 7)) { eval_expr = a + 7; continue; }
+        if (!strncmp(a, "--rpn=", 6)) { rpn_expr = a + 6; continue; }
+        if (!strncmp(a, "--base=", 7)) {
+            long long bn = 0;
+            if (pc_parse_i64(a + 7, &bn) != 0 || bn < 2 || bn > 36) {
+                fprintf(stderr, "bcpretty: --base must be an integer 2..36\n"); return 2;
+            }
+            out_base = (int)bn;
+            continue;
+        }
         if (!strncmp(a, "--convert=", 10)) { convert_expr = a + 10; continue; }
         if (!strncmp(a, "--expr=", 7)) {
             if (strlen(a + 7) >= BCP_INPUT_MAX) { fprintf(stderr, "bcpretty: expression is too long\n"); return 2; }
@@ -852,25 +875,34 @@ int main(int argc, char **argv)
         return 2;
     }
 
-    if (eval_expr && convert_expr) {
-        fprintf(stderr, "bcpretty: choose either --eval or --convert\n");
+    if ((eval_expr != NULL) + (rpn_expr != NULL) + (convert_expr != NULL) > 1) {
+        fprintf(stderr, "bcpretty: choose only one of --eval, --rpn or --convert\n");
         return 2;
     }
-    int headless = eval_expr != NULL || convert_expr != NULL;
+    int headless = eval_expr != NULL || rpn_expr != NULL || convert_expr != NULL;
+    if (out_base != 10 && !eval_expr && !rpn_expr) {
+        fprintf(stderr, "bcpretty: --base applies only to --eval/--rpn\n");
+        return 2;
+    }
     if (headless) {
         if (gui_expr || view_set || render_out) {
-            fprintf(stderr, "bcpretty: --eval/--convert cannot be combined with --expr/--view/--render\n");
+            fprintf(stderr, "bcpretty: --eval/--rpn/--convert cannot be combined with --expr/--view/--render\n");
             return 2;
         }
-        if (eval_expr) {
+        if (eval_expr || rpn_expr) {
             CalcResult r;
             char err[240] = "";
-            if (calc_eval(eval_expr, NULL, 0, 0.0, &r, err, sizeof(err)) != 0) {
+            int erc = rpn_expr ? calc_eval_rpn(rpn_expr, &r, err, sizeof(err)) :
+                      calc_eval(eval_expr, NULL, 0, 0.0, &r, err, sizeof(err));
+            if (erc != 0) {
                 fprintf(stderr, "bcpretty: %s\n", err[0] ? err : "invalid expression");
                 return 1;
             }
             char num[80];
-            calc_format_number(r.value, num, sizeof(num));
+            if (calc_format_radix(r.value, out_base, num, sizeof(num)) != 0) {
+                fprintf(stderr, "bcpretty: base-%d output needs an integer in the exact double range\n", out_base);
+                return 1;
+            }
             printf("%s\n", num);
             return 0;
         } else {

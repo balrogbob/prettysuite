@@ -34,7 +34,7 @@ static int calc_known_function(const char *name)
         "sqrt", "cbrt", "abs", "fabs", "ln", "log", "log2", "exp", "sin", "cos",
         "tan", "asin", "acos", "atan", "sinh", "cosh", "tanh", "asinh", "acosh",
         "atanh", "floor", "ceil", "round", "trunc", "sign", "deg", "rad",
-        "atan2", "pow", "min", "max", "hypot", NULL
+        "atan2", "pow", "min", "max", "hypot", "xor", "bxor", NULL
     };
     for (int i = 0; fns[i]; i++) if (!strcmp(name, fns[i])) return 1;
     return 0;
@@ -99,7 +99,7 @@ static int cident_char(unsigned char c)
     return isalnum(c) || c == '_';
 }
 
-static int c_parse_expr(CP *p, double *out);
+static int c_parse_or(CP *p, double *out);
 
 static int c_read_ident(CP *p, char *out, size_t cap)
 {
@@ -118,6 +118,37 @@ static int c_parse_number(CP *p, double *out)
 {
     cskip(p);
     size_t start = p->pos;
+    /* Explicit base literals: 0x/0X hex, 0b/0B binary, 0o/0O octal. */
+    if (p->pos + 1 < p->len && p->s[p->pos] == '0' &&
+        (p->s[p->pos + 1] == 'x' || p->s[p->pos + 1] == 'X' ||
+         p->s[p->pos + 1] == 'b' || p->s[p->pos + 1] == 'B' ||
+         p->s[p->pos + 1] == 'o' || p->s[p->pos + 1] == 'O')) {
+        char kind = (char)tolower((unsigned char)p->s[p->pos + 1]);
+        int base = kind == 'x' ? 16 : (kind == 'b' ? 2 : 8);
+        p->pos += 2;
+        size_t digstart = p->pos;
+        unsigned long long u = 0;
+        int overflow = 0;
+        while (p->pos < p->len) {
+            unsigned char ch = (unsigned char)p->s[p->pos];
+            int d = ch >= '0' && ch <= '9' ? ch - '0' :
+                    (ch >= 'a' && ch <= 'f' ? ch - 'a' + 10 :
+                     (ch >= 'A' && ch <= 'F' ? ch - 'A' + 10 : -1));
+            if (d < 0 || d >= base) break;
+            if (u > (0xffffffffffffffffULL - (unsigned)d) / (unsigned)base) overflow = 1;
+            else u = u * (unsigned)base + (unsigned)d;
+            p->pos++;
+        }
+        if (p->pos == digstart) {
+            cderr(p, "base-%d literal needs digits after '0%c'", base, p->s[start + 1]);
+            return -1;
+        }
+        if (p->pos - start >= 128) { cderr(p, "number is too long"); return -1; }
+        if (overflow) { cderr(p, "number is out of range"); return -1; }
+        *out = (double)u;
+        if (!isfinite(*out)) { cderr(p, "number is out of range"); return -1; }
+        return 0;
+    }
     int digits = 0;
     while (p->pos < p->len && isdigit((unsigned char)p->s[p->pos])) { p->pos++; digits++; }
     if (p->pos < p->len && p->s[p->pos] == '.') {
@@ -156,7 +187,7 @@ static int c_apply_function(CP *p, const char *name, const double *args, int nar
         "tan", "asin", "acos", "atan", "sinh", "cosh", "tanh", "asinh", "acosh",
         "atanh", "floor", "ceil", "round", "trunc", "sign", "deg", "rad", NULL
     };
-    static const char *two[] = { "atan2", "pow", "min", "max", "hypot", NULL };
+    static const char *two[] = { "atan2", "pow", "min", "max", "hypot", "xor", "bxor", NULL };
     for (int i = 0; one[i]; i++) if (!strcmp(name, one[i])) { need = 1; break; }
     if (!need) for (int i = 0; two[i]; i++) if (!strcmp(name, two[i])) { need = 2; break; }
     if (!need) { cderr(p, "unknown function '%s()'", name); return -1; }
@@ -212,6 +243,13 @@ static int c_apply_function(CP *p, const char *name, const double *args, int nar
     else if (!strcmp(name, "min")) r = a < b ? a : b;
     else if (!strcmp(name, "max")) r = a > b ? a : b;
     else if (!strcmp(name, "hypot")) r = hypot(a, b);
+    else if (!strcmp(name, "xor") || !strcmp(name, "bxor")) {
+        if (a != trunc(a) || b != trunc(b) || fabs(a) > 9007199254740992.0 || fabs(b) > 9007199254740992.0) {
+            cderr(p, "%s() needs integers in the exact double range", name);
+            return -1;
+        }
+        r = (double)((long long)a ^ (long long)b);
+    }
     if (!isfinite(r)) { cderr(p, "result is not finite"); return -1; }
     *out = r;
     return 0;
@@ -224,7 +262,7 @@ static int c_parse_primary(CP *p, double *out)
     char ch = p->s[p->pos];
     if (ch == '(') {
         p->pos++;
-        if (c_parse_expr(p, out) != 0) return -1;
+        if (c_parse_or(p, out) != 0) return -1;
         cskip(p);
         if (p->pos >= p->len || p->s[p->pos] != ')') { cderr(p, "expected ')'"); return -1; }
         p->pos++;
@@ -247,7 +285,7 @@ static int c_parse_primary(CP *p, double *out)
             } else {
                 for (;;) {
                     double v = 0.0;
-                    if (c_parse_expr(p, &v) != 0) return -1;
+                    if (c_parse_or(p, &v) != 0) return -1;
                     if (nargs < (int)(sizeof(args) / sizeof(args[0]))) args[nargs] = v;
                     nargs++;
                     cskip(p);
@@ -283,14 +321,33 @@ static int c_parse_primary(CP *p, double *out)
 
 static int c_parse_power(CP *p, double *out);
 
+static int c_bit_int(CP *p, double v, long long *out, const char *op)
+{
+    if (!isfinite(v) || v != trunc(v) || fabs(v) > 9007199254740992.0) {
+        cderr(p, "operator %s needs an integer in the exact double range", op);
+        return -1;
+    }
+    *out = (long long)v;
+    return 0;
+}
+
 static int c_parse_unary(CP *p, double *out)
 {
     cskip(p);
-    if (p->pos < p->len && (p->s[p->pos] == '+' || p->s[p->pos] == '-')) {
+    if (p->pos < p->len && (p->s[p->pos] == '+' || p->s[p->pos] == '-' ||
+                            p->s[p->pos] == '~' || p->s[p->pos] == '!')) {
         char op = p->s[p->pos++];
         double v = 0.0;
         if (c_parse_unary(p, &v) != 0) return -1;
-        *out = op == '-' ? -v : v;
+        if (op == '~') {
+            long long iv = 0;
+            if (c_bit_int(p, v, &iv, "~") != 0) return -1;
+            *out = (double)(~iv);
+        } else if (op == '!') {
+            *out = v == 0.0 ? 1.0 : 0.0;
+        } else {
+            *out = op == '-' ? -v : v;
+        }
         return 0;
     }
     return c_parse_power(p, out);
@@ -342,7 +399,7 @@ static int c_parse_term(CP *p, double *out)
     return 0;
 }
 
-static int c_parse_expr(CP *p, double *out)
+static int c_parse_add(CP *p, double *out)
 {
     double a = 0.0;
     if (c_parse_term(p, &a) != 0) return -1;
@@ -357,6 +414,68 @@ static int c_parse_expr(CP *p, double *out)
         double r = op == '+' ? a + b : a - b;
         if (!isfinite(r)) { cderr(p, "result is not finite"); return -1; }
         a = r;
+    }
+    *out = a;
+    return 0;
+}
+
+static int c_parse_shift(CP *p, double *out)
+{
+    double a = 0.0;
+    if (c_parse_add(p, &a) != 0) return -1;
+    for (;;) {
+        cskip(p);
+        if (p->pos + 1 >= p->len) break;
+        int left = p->s[p->pos] == '<' && p->s[p->pos + 1] == '<';
+        int right = p->s[p->pos] == '>' && p->s[p->pos + 1] == '>';
+        if (!left && !right) break;
+        const char *op = left ? "<<" : ">>";
+        p->pos += 2;
+        double b = 0.0;
+        if (c_parse_add(p, &b) != 0) return -1;
+        long long ia = 0, ib = 0;
+        if (c_bit_int(p, a, &ia, op) != 0 || c_bit_int(p, b, &ib, op) != 0) return -1;
+        if (ib < 0 || ib >= 64) { cderr(p, "shift count must be 0..63"); return -1; }
+        if (left) a = (double)(long long)((unsigned long long)ia << (unsigned)ib);
+        else a = (double)(ia >> (unsigned)ib);
+    }
+    *out = a;
+    return 0;
+}
+
+static int c_parse_bitand(CP *p, double *out)
+{
+    double a = 0.0;
+    if (c_parse_shift(p, &a) != 0) return -1;
+    for (;;) {
+        cskip(p);
+        if (p->pos >= p->len || p->s[p->pos] != '&' ||
+            (p->pos + 1 < p->len && p->s[p->pos + 1] == '&')) break;
+        p->pos++;
+        double b = 0.0;
+        if (c_parse_shift(p, &b) != 0) return -1;
+        long long ia = 0, ib = 0;
+        if (c_bit_int(p, a, &ia, "&") != 0 || c_bit_int(p, b, &ib, "&") != 0) return -1;
+        a = (double)(ia & ib);
+    }
+    *out = a;
+    return 0;
+}
+
+static int c_parse_or(CP *p, double *out)
+{
+    double a = 0.0;
+    if (c_parse_bitand(p, &a) != 0) return -1;
+    for (;;) {
+        cskip(p);
+        if (p->pos >= p->len || p->s[p->pos] != '|' ||
+            (p->pos + 1 < p->len && p->s[p->pos + 1] == '|')) break;
+        p->pos++;
+        double b = 0.0;
+        if (c_parse_bitand(p, &b) != 0) return -1;
+        long long ia = 0, ib = 0;
+        if (c_bit_int(p, a, &ia, "|") != 0 || c_bit_int(p, b, &ib, "|") != 0) return -1;
+        a = (double)(ia | ib);
     }
     *out = a;
     return 0;
@@ -405,7 +524,7 @@ int calc_eval(const char *expr, CalcVar *vars, int nvars, double ans, CalcResult
             return -1;
         }
         double v = 0.0;
-        if (c_parse_expr(&p, &v) != 0) return -1;
+        if (c_parse_or(&p, &v) != 0) return -1;
         cskip(&p);
         if (p.pos < p.len) { cderr(&p, "unexpected trailing text near '%.12s'", p.s + p.pos); return -1; }
         if (out) {
@@ -418,11 +537,115 @@ int calc_eval(const char *expr, CalcVar *vars, int nvars, double ans, CalcResult
     }
     p.pos = save;
     double v = 0.0;
-    if (c_parse_expr(&p, &v) != 0) return -1;
+    if (c_parse_or(&p, &v) != 0) return -1;
     cskip(&p);
     if (p.pos < p.len) { cderr(&p, "unexpected trailing text near '%.12s'", p.s + p.pos); return -1; }
     if (out) out->value = v;
     return 0;
+}
+
+int calc_format_radix(double v, int base, char *out, size_t cap)
+{
+    if (!out || cap == 0) return -1;
+    out[0] = '\0';
+    if (base < 2 || base > 36) return -1;
+    if (base == 10) { calc_format_number(v, out, cap); return 0; }
+    if (!isfinite(v) || v != trunc(v) || fabs(v) > 9007199254740992.0) return -1;
+    long long iv = (long long)v;
+    int neg = iv < 0;
+    unsigned long long u = neg ? (unsigned long long)(-iv) : (unsigned long long)iv;
+    static const char digits[] = "0123456789abcdefghijklmnopqrstuvwxyz";
+    char rev[72];
+    int n = 0;
+    do { rev[n++] = digits[u % (unsigned)base]; u /= (unsigned)base; } while (u && n < (int)sizeof(rev));
+    const char *prefix = base == 2 ? "0b" : (base == 8 ? "0o" : (base == 16 ? "0x" : ""));
+    size_t need = strlen(prefix) + (size_t)n + (size_t)neg + 1;
+    if (need > cap) return -1;
+    char *p = out;
+    if (neg) *p++ = '-';
+    while (*prefix) *p++ = *prefix++;
+    while (n) *p++ = rev[--n];
+    *p = '\0';
+    return 0;
+}
+
+static char *rpn_dup(const char *s)
+{
+    size_t n = strlen(s) + 1;
+    char *r = (char *)malloc(n);
+    if (r) memcpy(r, s, n);
+    return r;
+}
+
+int calc_eval_rpn(const char *expr, CalcResult *out, char *err, size_t errcap)
+{
+    if (out) memset(out, 0, sizeof(*out));
+    if (err && errcap) err[0] = '\0';
+    if (!expr) { snprintf(err, errcap, "empty RPN expression"); return -1; }
+    size_t elen = strlen(expr);
+    char *work = (char *)malloc(elen * 4 + 512);
+    if (!work) { snprintf(err, errcap, "out of memory"); return -1; }
+    char *stack[128];
+    int sp = 0;
+    const char *p = expr;
+    int failed = 0;
+    while (*p) {
+        while (*p && isspace((unsigned char)*p)) p++;
+        if (!*p) break;
+        const char *st = p;
+        while (*p && !isspace((unsigned char)*p)) p++;
+        size_t n = (size_t)(p - st);
+        char tok[160];
+        if (n >= sizeof(tok)) { snprintf(err, errcap, "RPN token is too long"); failed = 1; break; }
+        memcpy(tok, st, n); tok[n] = '\0';
+        int binary = !strcmp(tok, "+") || !strcmp(tok, "-") || !strcmp(tok, "*") ||
+                     !strcmp(tok, "/") || !strcmp(tok, "%") || !strcmp(tok, "^") ||
+                     !strcmp(tok, "&") || !strcmp(tok, "|") || !strcmp(tok, "<<") ||
+                     !strcmp(tok, ">>") || !strcmp(tok, "xor") || !strcmp(tok, "bxor");
+        int unary = !strcmp(tok, "~") || !strcmp(tok, "!") || !strcmp(tok, "neg");
+        if (binary) {
+            if (sp < 2) { snprintf(err, errcap, "RPN stack underflow at '%s'", tok); failed = 1; break; }
+            char *b = stack[--sp], *a = stack[--sp];
+            if (!strcmp(tok, "xor") || !strcmp(tok, "bxor")) {
+                size_t need = strlen(a) + strlen(b) + 16;
+                char *v = (char *)malloc(need);
+                if (!v) failed = 1;
+                else { snprintf(v, need, "xor(%s,%s)", a, b); stack[sp++] = v; }
+            } else {
+                size_t need = strlen(a) + strlen(b) + 8;
+                char *v = (char *)malloc(need);
+                if (!v) failed = 1;
+                else { snprintf(v, need, "(%s%s%s)", a, tok, b); stack[sp++] = v; }
+            }
+            free(a); free(b);
+            if (failed) { snprintf(err, errcap, "out of memory"); break; }
+        } else if (unary) {
+            if (sp < 1) { snprintf(err, errcap, "RPN stack underflow at '%s'", tok); failed = 1; break; }
+            char *a = stack[--sp];
+            size_t need = strlen(a) + 8;
+            char *v = (char *)malloc(need);
+            if (!v) { free(a); snprintf(err, errcap, "out of memory"); failed = 1; break; }
+            if (!strcmp(tok, "neg")) snprintf(v, need, "(-%s)", a);
+            else snprintf(v, need, "(%s%s)", tok, a);
+            free(a); stack[sp++] = v;
+        } else {
+            if (sp >= (int)(sizeof(stack) / sizeof(stack[0]))) {
+                snprintf(err, errcap, "RPN stack is too deep"); failed = 1; break;
+            }
+            stack[sp] = rpn_dup(tok);
+            if (!stack[sp]) { snprintf(err, errcap, "out of memory"); failed = 1; break; }
+            sp++;
+        }
+    }
+    if (!failed && sp == 0) { snprintf(err, errcap, "empty RPN expression"); failed = 1; }
+    if (!failed && sp != 1) { snprintf(err, errcap, "RPN expression left %d values on the stack", sp); failed = 1; }
+    if (!failed) {
+        snprintf(work, elen * 4 + 512, "%s", stack[0]);
+        if (calc_eval(work, NULL, 0, 0.0, out, err, errcap) != 0) failed = 1;
+    }
+    for (int i = 0; i < sp; i++) free(stack[i]);
+    free(work);
+    return failed ? -1 : 0;
 }
 
 /* ------------------------------------------------------------------ */
