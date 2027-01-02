@@ -64,6 +64,12 @@ Installer contents/behaviour:
   PE machine `0x8664`, 7,173,778 bytes at version 1.0.0, smoke install found
   23/23 apps + 44 icons, both CLI checks returned `1.0`, and silent uninstall
   completed with exit 0. CI's exact workflow run still requires GitHub runners.
+- Actual GitHub run [53261278053](https://github.com/balrogbob/prettysuite/actions/runs/53261278053)
+  (commit `32e843b`) completed both platform jobs successfully and uploaded
+  `pretty-suite-windows` (34,676,120 bytes) and `pretty-suite-linux`
+  (14,034,072 bytes). The Windows job installed Inno Setup 7.1.1 x64, compiled
+  and smoke-installed the installer; the Linux job built the Debian package and
+  passed `test-deb.sh`.
 - The installer is currently unsigned (no code-signing certificate in this
   repository); Windows SmartScreen may warn until an Authenticode certificate
   and signing secret are configured. Inno 7 output itself is a 64-bit stub and
