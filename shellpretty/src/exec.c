@@ -2163,9 +2163,21 @@ static void sp_print_var_decl(const char *name, const char *kw)
     }
     printf("\"\n");
 }
+static unsigned long sp_local_scope_seq = 0, sp_local_cur_scope = 0;
+static Local *sp_local_find(const char *name)
+{
+    for (Local *l = sh.locals; l; l = l->next) if (l->scope == sp_local_cur_scope && !strcmp(l->name, name)) return l;
+    return NULL;
+}
+static void sp_local_print_entry(const char *name)
+{
+    if (vfind(name)) { sp_print_var_decl(name, "declare"); return; }
+    char flags[8]; sp_print_decl_flags(name, flags, sizeof(flags));
+    printf("declare %s %s\n", flags, name);
+}
 static int sp_print_decl(const char *name, const char *kw)
 {
-    if (!vfind(name)) { sp_err(sp_line, "%s: %s: not found", kw, name); return 1; }
+    if (!vfind(name)) { if (sp_local_find(name)) { sp_local_print_entry(name); return 0; } sp_err(sp_line, "%s: %s: not found", kw, name); return 1; }
     sp_print_var_decl(name, kw); return 0;
 }
 static void sp_list_decl(const char *kw, int only_ro, int only_exp)
@@ -3162,11 +3174,11 @@ static int builtin(char **v, int n, Cmd *node)
     if (!strcmp(c, "return")) { if (sh.func_depth <= 0 && sp_source_depth <= 0) { sp_err(node->line, "return: can only `return' from a function or sourced script"); return 2; } sh.ret_code = n > 1 ? atoi(v[1]) : sh.status; sh.ret_flag = 1; return sh.ret_code; }
     if (!strcmp(c, "local")) {
         if (sh.func_depth <= 0) { sp_err(node->line, "local: can only be used in a function"); return 1; }
-        int l_int = 0, l_ro = 0, l_x = 0, l_u = 0, l_l = 0, l_n = 0, li = 1;
+        int l_int = 0, l_ro = 0, l_x = 0, l_u = 0, l_l = 0, l_n = 0, l_p = 0, li = 1;
         while (li < n && v[li][0] == '-' && v[li][1]) {
             if (!strcmp(v[li], "--")) { li++; break; }
             for (const char *fq = v[li] + 1; *fq; fq++) {
-                if (*fq == 'i') l_int = 1; else if (*fq == 'r') l_ro = 1; else if (*fq == 'x') l_x = 1; else if (*fq == 'u') l_u = 1; else if (*fq == 'l') l_l = 1; else if (*fq == 'n') l_n = 1;
+                if (*fq == 'i') l_int = 1; else if (*fq == 'r') l_ro = 1; else if (*fq == 'x') l_x = 1; else if (*fq == 'u') l_u = 1; else if (*fq == 'l') l_l = 1; else if (*fq == 'n') l_n = 1; else if (*fq == 'p') l_p = 1;
                 else if (*fq == 'g') { }
                 else if (*fq == 'a' || *fq == 'A') { sp_err(node->line, "local: arrays are not supported"); return 2; }
                 else { sp_err(node->line, "local: -%c: invalid option", *fq); return 2; }
@@ -3174,19 +3186,28 @@ static int builtin(char **v, int n, Cmd *node)
             li++;
         }
         if (l_u && l_l) { sp_err(node->line, "local: cannot have both -l and -u"); return 1; }
+        if (l_p) {
+            if (li >= n) {
+                Local *la[256]; int ln = 0; for (Local *l = sh.locals; l && ln < 256; l = l->next) if (l->scope == sp_local_cur_scope) la[ln++] = l;
+                const char *seen[256]; int sn = 0;
+                for (int lk = ln - 1; lk >= 0; lk--) { int dup = 0; for (int sj = 0; sj < sn; sj++) if (!strcmp(seen[sj], la[lk]->name)) { dup = 1; break; } if (dup) continue; seen[sn++] = la[lk]->name; sp_local_print_entry(la[lk]->name); }
+                return 0;
+            }
+            int prc = 0; for (int pi = li; pi < n; pi++) { if (!sp_local_find(v[pi])) { sp_err(node->line, "local: %s: not found", v[pi]); prc = 1; continue; } sp_local_print_entry(v[pi]); }
+            return prc;
+        }
         for (int i = li; i < n; i++) {
             char *eq = strchr(v[i], '='); char nm[128]; size_t l = eq ? (size_t)(eq - v[i]) : strlen(v[i]); if (l >= sizeof(nm)) l = sizeof(nm) - 1; memcpy(nm, v[i], l); nm[l] = 0;
             if (sp_is_readonly(nm)) { sp_err(node->line, "local: %s: readonly variable", nm); return 1; }
             Local *lo = calloc(1, sizeof(Local)); lo->name = dupstr(nm); Var *ovv = vfind(nm); char *ov = ovv ? ovv->val : NULL; lo->had = ov != NULL; lo->val = ov ? dupstr(ov) : NULL;
             lo->had_int = sp_is_integer(nm); lo->had_ro = sp_is_readonly(nm); Var *ove = vfind(nm); lo->had_exp = ove ? ove->exported : 0;
-            lo->had_u = sp_is_upper(nm); lo->had_l = sp_is_lower(nm); lo->had_ref = sp_is_ref(nm);
+            lo->had_u = sp_is_upper(nm); lo->had_l = sp_is_lower(nm); lo->had_ref = sp_is_ref(nm); lo->scope = sp_local_cur_scope;
             lo->next = sh.locals; sh.locals = lo;
             sp_unmark_ref(nm);
             if (l_int) sp_mark_integer(nm); else sp_unmark_integer(nm);
             sp_unmark_upper(nm); sp_unmark_lower(nm);
             if (l_u) sp_mark_upper(nm); if (l_l) sp_mark_lower(nm);
             if (eq) var_set(nm, eq + 1, 0);
-            else if (!l_int) var_set(nm, "", 0);
             else var_unset(nm);
             if (l_n) sp_mark_ref(nm);
             if (l_ro) sp_mark_readonly(sp_ref_resolve(nm));
@@ -3529,6 +3550,7 @@ static int eval_simple(Cmd *c)
             sp_call_n++; call_pushed = 1;
         }
         Local *marker = sh.locals;
+        unsigned long save_scope = sp_local_cur_scope; sp_local_cur_scope = ++sp_local_scope_seq;
         int fsave[3] = { -1, -1, -1 }; int fredfail = 0;
         if (c->redirs) {
             fflush(stdout); fflush(stderr);
@@ -3563,6 +3585,7 @@ static int eval_simple(Cmd *c)
             else { var_unset(prefix_names[fk]); unsetenv(prefix_names[fk]); }
             free(fp_old[fk]);
         }
+        sp_local_cur_scope = save_scope;
         sp_err_trap_ran = 0;
         sh.args = oldargs; sh.nargs = oldn; sh.arg0 = old0; free(words); return rc;
     }
