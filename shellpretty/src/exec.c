@@ -1367,12 +1367,26 @@ static void brace_expand_raw(const char *raw, SV *out, int depth)
             PcBuf mid; memset(&mid, 0, sizeof(mid)); pc_buf_init(&mid); pc_buf_append(&mid, raw + i + 1, (size_t)(close - i - 1));
             char *content = mid.s ? mid.s : pc_strdup("");
             int hascomma = 0, hasrange = 0;
-            for (char *q = content; *q; q++) { if (*q == ',') hascomma = 1; if (q[0] == '.' && q[1] == '.') hasrange = 1; }
+            int bdepth = 0; char bq = 0;
+            for (char *q = content; *q; q++) {
+                if (*q == '\\' && bq != '\'' && q[1]) { q++; continue; }
+                if (bq) { if (*q == bq) bq = 0; continue; }
+                if (*q == '\'' || *q == '"') { bq = *q; continue; }
+                if (*q == '{') { bdepth++; continue; }
+                if (*q == '}') { if (bdepth > 0) bdepth--; continue; }
+                if (bdepth == 0) { if (*q == ',') hascomma = 1; if (q[0] == '.' && q[1] == '.') hasrange = 1; }
+            }
             if (!hascomma && !hasrange) { pc_buf_free(&mid); continue; }
             char *parts[256]; int np = 0;
             if (hascomma) {
-                char *q = content; parts[np++] = q;
-                for (; *q; q++) { if (*q == ',') { *q = 0; if (np < 256) parts[np++] = q + 1; } }
+                char *q = content; parts[np++] = q; int cdepth = 0; char cq = 0;
+                for (; *q; q++) {
+                    if (*q == '\\' && cq != '\'' && q[1]) { q++; continue; }
+                    if (cq) { if (*q == cq) cq = 0; continue; }
+                    if (*q == '\'' || *q == '"') { cq = *q; continue; }
+                    if (*q == '{') cdepth++; else if (*q == '}') { if (cdepth > 0) cdepth--; }
+                    else if (*q == ',' && cdepth == 0) { *q = 0; if (np < 256) parts[np++] = q + 1; }
+                }
             } else {
                 char *dots = strstr(content, ".."); if (dots) {
                     *dots = 0; char *stepstr = strstr(dots + 2, ".."); long step = 1; if (stepstr) { *stepstr = 0; step = atol(stepstr + 2); if (!step) step = 1; if (step < 0) step = -step; }
@@ -1405,7 +1419,8 @@ int expand_words(Word *w, int nw, char ***outv)
 {
     SV raw; memset(&raw, 0, sizeof(raw));
     free(sp_failglob_pat); sp_failglob_pat = NULL; sp_failglob_pending = 0;
-    for (int i = 0; i < nw; i++) { SV bre; memset(&bre, 0, sizeof(bre)); brace_expand_raw(w[i].raw, &bre, 0); for (int k = 0; k < bre.n; k++) expand_add(bre.v[k], &raw, 0); svfree(&bre); }
+    int brace_on = (sh.opt_extra & (1u << 1)) != 0;
+    for (int i = 0; i < nw; i++) { SV bre; memset(&bre, 0, sizeof(bre)); if (brace_on) brace_expand_raw(w[i].raw, &bre, 0); else svadd(&bre, w[i].raw); for (int k = 0; k < bre.n; k++) expand_add(bre.v[k], &raw, 0); svfree(&bre); }
     SV fin; memset(&fin, 0, sizeof(fin));
     for (int i = 0; i < raw.n; i++) glob_add(&fin, raw.v[i]);
     svfree(&raw);
