@@ -42,6 +42,7 @@ typedef struct {
     int npats;
     int fixed, icase, invert, only, line_num, count, list_match, list_nomatch;
     int quiet, no_messages, with_name, no_name, recursive;
+    int binary_files; /* 0 legacy raw text, 1 without-match (-I), 2 text (-a), 3 report */
     int word, whole;
     int have_max;
     int max_count;
@@ -334,6 +335,10 @@ static int grep_file(const GrepOpts *o, const char *path, FILE *fp, const char *
         return -1;
     }
     size_t len = ulen;
+    int is_binary = memchr(data, 0, len) != NULL;
+    if (is_binary && o->binary_files == 1) { free(data); return 0; }
+    int report_binary = is_binary && o->binary_files == 3 && !o->only &&
+                        !o->count && !o->quiet && !o->list_match && !o->list_nomatch;
     size_t pos = 0;
     int lineno = 0;
     int selected_lines = 0;
@@ -386,7 +391,8 @@ static int grep_file(const GrepOpts *o, const char *path, FILE *fp, const char *
                 }
                 if (last_printed > 0 && lineno > last_printed + 1) fputs("--\n", stdout);
             }
-            if (!o->count && !o->quiet) grep_emit_line(o, label, lineno, data + start, end - start, 1, matched);
+            if (!o->count && !o->quiet && !report_binary)
+                grep_emit_line(o, label, lineno, data + start, end - start, 1, matched);
             if (context_mode) { last_printed = lineno; after_remaining = o->after; }
             if (o->quiet) {
                 free(ring);
@@ -422,6 +428,7 @@ static int grep_file(const GrepOpts *o, const char *path, FILE *fp, const char *
         pos++;
     }
     free(ring);
+    if (report_binary && selected_any) printf("Binary file %s matches\n", label ? label : path);
     if (!o->quiet) {
         if (o->count) {
             if (o->with_name && label) { fputs(label, stdout); fputc(':', stdout); }
@@ -528,12 +535,15 @@ static void grep_usage(void)
            "  -i, -v, -n, -c, -l, -L  ignore case, invert, line numbers, count,\n"
            "                          files with matches / without matches\n"
            "  -o, -w, -x, -q, -s      only matching, word/line match, quiet, no messages\n"
+           "  -I                      skip binary files (containing NUL bytes)\n"
+           "  -a, --binary-files=TYPE TYPE text|binary|without-match (default legacy text;\n"
+           "                          binary prints 'Binary file NAME matches')\n"
            "  -r, -R                  recurse into directories\n"
            "  -h, -H, -m N            suppress/force filenames, stop after N matches/file\n"
            "  -A N, -B N, -C N        print N lines after/before/around matches\n"
            "  --after-context=N, --before-context=N, --context[=N]  long context forms\n"
            "  --include=GLOB, --exclude=GLOB   recursive filename filters\n"
-           "Supported subset: context does not combine with -o/-c/-q/-l/-L; no binary-file special cases,\n"
+           "Supported subset: context does not combine with -o/-c/-q/-l/-L;\n"
            "color, PCRE, or -z/--null-data; multiple patterns use the leftmost match.\n");
 }
 
@@ -565,6 +575,14 @@ int pb_grep(int argc, char **argv, const char *name)
             if (!strcmp(a, "--word-regexp")) { o.word = 1; continue; }
             if (!strcmp(a, "--line-regexp")) { o.whole = 1; continue; }
             if (!strcmp(a, "--recursive")) { o.recursive = 1; continue; }
+            if (!strncmp(a, "--binary-files=", 15)) {
+                const char *t = a + 15;
+                if (!strcmp(t, "without-match")) o.binary_files = 1;
+                else if (!strcmp(t, "text")) o.binary_files = 2;
+                else if (!strcmp(t, "binary")) o.binary_files = 3;
+                else { pb_err("invalid --binary-files type '%s'", t); goto done; }
+                continue;
+            }
             if (!strcmp(a, "--fixed-strings")) { o.fixed = 1; continue; }
             if (!strcmp(a, "--extended-regexp") || !strcmp(a, "--basic-regexp")) { o.fixed = 0; continue; }
             if (!strcmp(a, "--no-filename")) { o.no_name = 1; continue; }
@@ -668,7 +686,8 @@ int pb_grep(int argc, char **argv, const char *name)
                 case 'h': o.no_name = 1; break;
                 case 'H': o.with_name = 1; break;
                 case 's': o.no_messages = 1; break;
-                case 'a': break;
+                case 'a': o.binary_files = 2; break;
+                case 'I': o.binary_files = 1; break;
                 default:
                     pb_err("unsupported option -%c", c);
                     goto done;

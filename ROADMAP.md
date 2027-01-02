@@ -719,7 +719,7 @@ verified; see [`prettybox/README.md`](prettybox/README.md).
 - [ ] Further v2 backlog (all principal modes are now present): extended
   `awk` (user functions, getline, redirection/pipes/system, multidimensional
   subscripts, ARGV/ENVIRON), grep
-  binary-file options, extended `sed` commands/backrefs/options,
+  extended `sed` commands/backrefs/options,
   remaining find/xargs options
   (`find -user`/`-group`/`-perm`/`-empty`/`-depth`; find
   `-printf`/`-newer`/`-exec ... +`/single-action `-execdir ... ;`/`-ok ... ;`/
@@ -737,7 +737,9 @@ verified; see [`prettybox/README.md`](prettybox/README.md).
   `/proc/self/mounts` on Linux (all vs local/network filtering) and fall back
   to the current filesystem on native Windows, Round 252. grep context output
   `-A/-B/-C`, long forms and legacy `-NUM` with grouping/prefixes/max-count
-  is implemented and tested, Round 253; binary-file options remain backlog.
+  is implemented and tested, Round 253. Opt-in binary-file modes
+  (`-I`, `-a`, `--binary-files=text|binary|without-match`) with summary
+  output and summary-mode interactions are implemented and tested, Round 261.
   find `-exec ... {} +` batching with traversal-order argument vectors is
   implemented and tested, Round 255. Per-directory `-execdir ... ';'` with
   cwd restoration and `./basename` substitution is implemented and tested,
