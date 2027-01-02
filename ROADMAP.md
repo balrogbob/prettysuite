@@ -274,8 +274,10 @@ controls. Target contents:
   original non-UI helpers (`PcBuf`, paths, files, formatting, UTF-8).
 - [ ] Icons beyond the shell's built-ins; reusable list/table rows and
   scrollbars beyond the picker; output drawer/toast widgets.
-- [ ] Shared helpers: config/recent handling; shared CLI option parsing for
-  `--help`/`--version`/`--theme`/`--width`/`--height`/`--render`.
+- [ ] Shared helpers: shared CLI option parsing for
+  `--help`/`--version`/`--theme`/`--width`/`--height`/`--render`. *(prettycore
+  config/recent persistence is implemented and tested, Round 258; shared CLI
+  parsing remains backlog.)*
 - [x] Test hook: offscreen `pui_render_png` and
   `PRETTY_TEST_SYNTHETIC_ONLY=1` synthetic-input filtering are in the shell.
 
@@ -325,7 +327,9 @@ Migration status:
 ### 3. Cross-app "Open with…" and recent files
 
 - [ ] Shared recent-files store and settings in XDG-style locations under
-  `~/.config/prettysuite/` and `~/.local/share/prettysuite/` (no telemetry).
+  `~/.config/prettysuite/` and `~/.local/share/prettysuite/` (no telemetry). *(Reusable `PcRecentList`/`PcSettings` XDG
+  storage is implemented in prettycore and tested, Round 258; migrating every
+  app's UI/menus to consume the shared store remains backlog.)*
 - [ ] Extension→app associations (`.md` → mdpretty/editpretty, images →
   paintpretty, archives → shrinkpretty, `.c` → editpretty, etc.) and an
   "Open with…" submenu/dialog listing installed pretty apps.

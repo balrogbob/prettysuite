@@ -67,6 +67,44 @@ int pc_mkdir_p(const char *path);
 int pc_remove_file(const char *path);
 int pc_rename_file(const char *from, const char *to);
 
+/* ------------------------------------------------------------------ */
+/* Shared per-app recents and settings                                 */
+/* ------------------------------------------------------------------ */
+
+#define PC_RECENT_MAX 32
+#define PC_SETTINGS_MAX 128
+
+/* Recents live in <pc_data_dir()>/<app>/recent.txt, newest first, one
+ * percent-escaped path per line. Load never modifies the list on failure. */
+typedef struct {
+    char *paths[PC_RECENT_MAX];
+    int count;
+} PcRecentList;
+
+void pc_recent_init(PcRecentList *list);
+void pc_recent_free(PcRecentList *list);
+int pc_recent_load(PcRecentList *list, const char *app, char *err, size_t errcap);
+int pc_recent_save(const PcRecentList *list, const char *app, char *err, size_t errcap);
+int pc_recent_add(PcRecentList *list, const char *app, const char *path, char *err, size_t errcap);
+int pc_recent_remove(PcRecentList *list, const char *app, const char *path, char *err, size_t errcap);
+int pc_recent_clear(PcRecentList *list, const char *app, char *err, size_t errcap);
+
+/* Settings live in <pc_config_dir()>/<app>/settings.conf as percent-encoded
+ * key=value lines. Keys match [A-Za-z0-9_.-]+; values may be arbitrary text
+ * without embedded NUL. set updates memory only; call save to persist. */
+typedef struct {
+    char *keys[PC_SETTINGS_MAX];
+    char *values[PC_SETTINGS_MAX];
+    int count;
+} PcSettings;
+
+void pc_settings_init(PcSettings *settings);
+void pc_settings_free(PcSettings *settings);
+int pc_settings_load(PcSettings *settings, const char *app, char *err, size_t errcap);
+int pc_settings_save(const PcSettings *settings, const char *app, char *err, size_t errcap);
+int pc_settings_set(PcSettings *settings, const char *key, const char *value);
+const char *pc_settings_get(const PcSettings *settings, const char *key);
+
 /* Read a whole file (cap in bytes; 0 means a sensible 256 MB limit).  Returns
  * a NUL-terminated malloc'd buffer and sets *out_len to the byte length, or
  * NULL and fills err. */

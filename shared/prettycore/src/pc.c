@@ -718,3 +718,313 @@ size_t pc_utf8_truncate(const char *s, size_t len, size_t max_bytes)
     while (len > 0 && (((unsigned char)s[len]) & 0xC0u) == 0x80u) len--;
     return len;
 }
+
+/* ------------------------------------------------------------------ */
+/* Shared per-app recents and settings                                 */
+/* ------------------------------------------------------------------ */
+
+static int pc_pref_fail(char *err, size_t cap, const char *msg)
+{
+    if (err && cap) snprintf(err, cap, "%s", msg ? msg : "preference error");
+    return -1;
+}
+
+static int pc_pref_app_ok(const char *app)
+{
+    if (!app || !app[0] || strlen(app) > 63) return 0;
+    if (!strcmp(app, ".") || !strcmp(app, "..")) return 0;
+    for (const unsigned char *p = (const unsigned char *)app; *p; p++) {
+        if (!(isalnum(*p) || *p == '.' || *p == '_' || *p == '-')) return 0;
+    }
+    return 1;
+}
+
+static int pc_pref_key_ok(const char *key)
+{
+    if (!key || !key[0] || strlen(key) > 63) return 0;
+    for (const unsigned char *p = (const unsigned char *)key; *p; p++) {
+        if (!(isalnum(*p) || *p == '.' || *p == '_' || *p == '-')) return 0;
+    }
+    return 1;
+}
+
+static void pc_pref_append_encoded(PcBuf *b, const char *s)
+{
+    static const char hex[] = "0123456789ABCDEF";
+    for (const unsigned char *p = (const unsigned char *)(s ? s : ""); *p; p++) {
+        if (*p == '%' || *p == '\n' || *p == '\r') {
+            char e[3] = { '%', hex[*p >> 4], hex[*p & 15] };
+            pc_buf_append(b, e, 3);
+        } else {
+            pc_buf_appendc(b, (char)*p);
+        }
+    }
+}
+
+static char *pc_pref_decode(const char *s, size_t len)
+{
+    char *out = (char *)malloc(len + 1);
+    if (!out) return NULL;
+    size_t o = 0;
+    for (size_t i = 0; i < len; i++) {
+        unsigned char c = (unsigned char)s[i];
+        if (c == '%') {
+            if (i + 2 >= len) { free(out); return NULL; }
+            int hi = -1, lo = -1;
+            unsigned char a = (unsigned char)s[i + 1], b = (unsigned char)s[i + 2];
+            if (a >= '0' && a <= '9') hi = a - '0'; else if (a >= 'A' && a <= 'F') hi = a - 'A' + 10;
+            if (b >= '0' && b <= '9') lo = b - '0'; else if (b >= 'A' && b <= 'F') lo = b - 'A' + 10;
+            if (hi < 0 || lo < 0) { free(out); return NULL; }
+            c = (unsigned char)((hi << 4) | lo);
+            if (c == 0) { free(out); return NULL; }
+            i += 2;
+        }
+        out[o++] = (char)c;
+    }
+    out[o] = '\0';
+    return out;
+}
+
+void pc_recent_init(PcRecentList *list)
+{
+    if (list) memset(list, 0, sizeof(*list));
+}
+
+void pc_recent_free(PcRecentList *list)
+{
+    if (!list) return;
+    for (int i = 0; i < list->count; i++) free(list->paths[i]);
+    memset(list, 0, sizeof(*list));
+}
+
+static int pc_recent_path(const char *app, char *out, size_t cap, char *err, size_t errcap)
+{
+    if (!pc_pref_app_ok(app)) return pc_pref_fail(err, errcap, "invalid app name");
+    char dir[2048];
+    if (pc_path_join(dir, sizeof(dir), pc_data_dir(), app) != 0 ||
+        pc_path_join(out, cap, dir, "recent.txt") != 0)
+        return pc_pref_fail(err, errcap, "recent path is too long");
+    return 0;
+}
+
+int pc_recent_load(PcRecentList *list, const char *app, char *err, size_t errcap)
+{
+    if (!list) return pc_pref_fail(err, errcap, "missing recent list");
+    char path[4096];
+    if (pc_recent_path(app, path, sizeof(path), err, errcap) != 0) return -1;
+    if (!pc_file_exists(path)) { pc_recent_free(list); return 0; }
+    size_t len = 0;
+    char rerr[128] = "";
+    char *data = pc_read_text(path, 1048576, &len, rerr, sizeof(rerr));
+    if (!data) return pc_pref_fail(err, errcap, rerr[0] ? rerr : "cannot read recent list");
+    PcRecentList tmp;
+    pc_recent_init(&tmp);
+    size_t pos = 0;
+    while (pos < len) {
+        size_t end = pos;
+        while (end < len && data[end] != '\n') end++;
+        size_t ll = end - pos;
+        if (ll && data[pos + ll - 1] == '\r') ll--;
+        if (ll) {
+            char *decoded = pc_pref_decode(data + pos, ll);
+            if (!decoded) {
+                pc_recent_free(&tmp);
+                free(data);
+                return pc_pref_fail(err, errcap, "malformed recent-list entry");
+            }
+            int dup = 0;
+            for (int i = 0; i < tmp.count; i++)
+                if (!strcmp(tmp.paths[i], decoded)) { dup = 1; break; }
+            if (dup || tmp.count >= PC_RECENT_MAX) free(decoded);
+            else tmp.paths[tmp.count++] = decoded;
+        }
+        pos = end < len ? end + 1 : end;
+    }
+    free(data);
+    pc_recent_free(list);
+    *list = tmp;
+    return 0;
+}
+
+int pc_recent_save(const PcRecentList *list, const char *app, char *err, size_t errcap)
+{
+    if (!list) return pc_pref_fail(err, errcap, "missing recent list");
+    char path[4096], dir[2048];
+    if (pc_recent_path(app, path, sizeof(path), err, errcap) != 0) return -1;
+    if (pc_path_join(dir, sizeof(dir), pc_data_dir(), app) != 0)
+        return pc_pref_fail(err, errcap, "recent directory path is too long");
+    PcBuf b;
+    pc_buf_init(&b);
+    for (int i = 0; i < list->count; i++) {
+        pc_pref_append_encoded(&b, list->paths[i]);
+        pc_buf_appendc(&b, '\n');
+    }
+    int rc = 0;
+    if (pc_mkdir_p(dir) != 0) rc = pc_pref_fail(err, errcap, "cannot create recent directory");
+    else if (pc_write_file_atomic(path, b.s ? b.s : "", b.len, err, errcap) != 0) rc = -1;
+    pc_buf_free(&b);
+    return rc;
+}
+
+int pc_recent_add(PcRecentList *list, const char *app, const char *path, char *err, size_t errcap)
+{
+    if (!list || !path || !path[0]) return pc_pref_fail(err, errcap, "missing recent path");
+    for (int i = 0; i < list->count; i++) {
+        if (!strcmp(list->paths[i], path)) {
+            free(list->paths[i]);
+            if (i + 1 < list->count)
+                memmove(&list->paths[i], &list->paths[i + 1], sizeof(char *) * (size_t)(list->count - i - 1));
+            list->count--;
+            break;
+        }
+    }
+    if (list->count >= PC_RECENT_MAX) free(list->paths[--list->count]);
+    memmove(&list->paths[1], &list->paths[0], sizeof(char *) * (size_t)list->count);
+    list->paths[0] = pc_strdup(path);
+    if (!list->paths[0]) return pc_pref_fail(err, errcap, "out of memory");
+    list->count++;
+    return pc_recent_save(list, app, err, errcap);
+}
+
+int pc_recent_remove(PcRecentList *list, const char *app, const char *path, char *err, size_t errcap)
+{
+    if (!list || !path) return pc_pref_fail(err, errcap, "missing recent path");
+    for (int i = 0; i < list->count; i++) {
+        if (!strcmp(list->paths[i], path)) {
+            free(list->paths[i]);
+            if (i + 1 < list->count)
+                memmove(&list->paths[i], &list->paths[i + 1], sizeof(char *) * (size_t)(list->count - i - 1));
+            list->count--;
+            return pc_recent_save(list, app, err, errcap);
+        }
+    }
+    return 0;
+}
+
+int pc_recent_clear(PcRecentList *list, const char *app, char *err, size_t errcap)
+{
+    if (!list) return pc_pref_fail(err, errcap, "missing recent list");
+    for (int i = 0; i < list->count; i++) free(list->paths[i]);
+    list->count = 0;
+    return pc_recent_save(list, app, err, errcap);
+}
+
+void pc_settings_init(PcSettings *settings)
+{
+    if (settings) memset(settings, 0, sizeof(*settings));
+}
+
+void pc_settings_free(PcSettings *settings)
+{
+    if (!settings) return;
+    for (int i = 0; i < settings->count; i++) {
+        free(settings->keys[i]);
+        free(settings->values[i]);
+    }
+    memset(settings, 0, sizeof(*settings));
+}
+
+const char *pc_settings_get(const PcSettings *settings, const char *key)
+{
+    if (!settings || !key) return NULL;
+    for (int i = 0; i < settings->count; i++)
+        if (!strcmp(settings->keys[i], key)) return settings->values[i];
+    return NULL;
+}
+
+int pc_settings_set(PcSettings *settings, const char *key, const char *value)
+{
+    if (!settings || !pc_pref_key_ok(key) || !value) return -1;
+    for (int i = 0; i < settings->count; i++) {
+        if (!strcmp(settings->keys[i], key)) {
+            char *v = pc_strdup(value);
+            if (!v) return -1;
+            free(settings->values[i]);
+            settings->values[i] = v;
+            return 0;
+        }
+    }
+    if (settings->count >= PC_SETTINGS_MAX) return -1;
+    char *k = pc_strdup(key), *v = pc_strdup(value);
+    if (!k || !v) { free(k); free(v); return -1; }
+    int i = settings->count++;
+    settings->keys[i] = k;
+    settings->values[i] = v;
+    return 0;
+}
+
+static int pc_settings_path(const char *app, char *out, size_t cap, char *err, size_t errcap)
+{
+    if (!pc_pref_app_ok(app)) return pc_pref_fail(err, errcap, "invalid app name");
+    char dir[2048];
+    if (pc_path_join(dir, sizeof(dir), pc_config_dir(), app) != 0 ||
+        pc_path_join(out, cap, dir, "settings.conf") != 0)
+        return pc_pref_fail(err, errcap, "settings path is too long");
+    return 0;
+}
+
+int pc_settings_load(PcSettings *settings, const char *app, char *err, size_t errcap)
+{
+    if (!settings) return pc_pref_fail(err, errcap, "missing settings");
+    char path[4096];
+    if (pc_settings_path(app, path, sizeof(path), err, errcap) != 0) return -1;
+    if (!pc_file_exists(path)) { pc_settings_free(settings); return 0; }
+    size_t len = 0;
+    char rerr[128] = "";
+    char *data = pc_read_text(path, 4194304, &len, rerr, sizeof(rerr));
+    if (!data) return pc_pref_fail(err, errcap, rerr[0] ? rerr : "cannot read settings");
+    PcSettings tmp;
+    pc_settings_init(&tmp);
+    size_t pos = 0;
+    while (pos < len) {
+        size_t end = pos;
+        while (end < len && data[end] != '\n') end++;
+        size_t ll = end - pos;
+        if (ll && data[pos + ll - 1] == '\r') ll--;
+        if (ll) {
+            const char *eq = memchr(data + pos, '=', ll);
+            if (!eq) {
+                pc_settings_free(&tmp); free(data);
+                return pc_pref_fail(err, errcap, "malformed settings line (missing '=')");
+            }
+            size_t kl = (size_t)(eq - (data + pos));
+            char *k = pc_pref_decode(data + pos, kl);
+            char *v = pc_pref_decode(eq + 1, ll - kl - 1);
+            if (!k || !v || pc_settings_set(&tmp, k, v) != 0) {
+                free(k); free(v); pc_settings_free(&tmp); free(data);
+                return pc_pref_fail(err, errcap, "invalid settings entry");
+            }
+            free(k); free(v);
+        }
+        pos = end < len ? end + 1 : end;
+    }
+    free(data);
+    pc_settings_free(settings);
+    *settings = tmp;
+    return 0;
+}
+
+int pc_settings_save(const PcSettings *settings, const char *app, char *err, size_t errcap)
+{
+    if (!settings) return pc_pref_fail(err, errcap, "missing settings");
+    char path[4096], dir[2048];
+    if (pc_settings_path(app, path, sizeof(path), err, errcap) != 0) return -1;
+    for (int i = 0; i < settings->count; i++)
+        if (!pc_pref_key_ok(settings->keys[i]))
+            return pc_pref_fail(err, errcap, "invalid setting key");
+    if (pc_path_join(dir, sizeof(dir), pc_config_dir(), app) != 0)
+        return pc_pref_fail(err, errcap, "settings directory path is too long");
+    PcBuf b;
+    pc_buf_init(&b);
+    for (int i = 0; i < settings->count; i++) {
+        pc_buf_append(&b, settings->keys[i], strlen(settings->keys[i]));
+        pc_buf_appendc(&b, '=');
+        pc_pref_append_encoded(&b, settings->values[i]);
+        pc_buf_appendc(&b, '\n');
+    }
+    int rc = 0;
+    if (pc_mkdir_p(dir) != 0) rc = pc_pref_fail(err, errcap, "cannot create settings directory");
+    else if (pc_write_file_atomic(path, b.s ? b.s : "", b.len, err, errcap) != 0) rc = -1;
+    pc_buf_free(&b);
+    return rc;
+}
