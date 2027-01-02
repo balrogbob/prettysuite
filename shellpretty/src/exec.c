@@ -4247,7 +4247,8 @@ static int eval_inner(Cmd *c)
     case C_OR: { sh.no_errexit++; int r = eval_cmd(c->left); sh.no_errexit--; if (sh.exit_req || sh.brk || sh.cont || sh.ret_flag) return r; if (r != 0) return eval_cmd(c->right); return r; }
     case C_PIPE: {
 #ifdef __ANDOC_WINDOWS__
-        { int p_handled = 0; int p_rc = native_spawn_pipeline(c, &p_handled); if (p_handled) return p_rc; }
+        int np_lastpipe = ((sp_shopt_opts >> 7) & 1) && !((sh.opt_extra >> 12) & 1);
+        if (!np_lastpipe) { int p_handled = 0; int p_rc = native_spawn_pipeline(c, &p_handled); if (p_handled) return p_rc; }
         /* Native BP fallback for stages that are not plain external/applet commands: sequential temp file.
          * Connect stages sequentially through a private temp file in the
          * current directory, redirecting this process's fds around each stage. */
@@ -4263,13 +4264,48 @@ static int eval_inner(Cmd *c)
         int r1 = sp_ns_end(&ns1, raw1);
         fflush(stdout); if (save1 >= 0) { dup2(save1, 1); close(save1); }
         int save0 = dup(0); fd = open(tpath, O_RDONLY); int r2 = 1;
-        if (fd >= 0) { dup2(fd, 0); if (fd > 0) close(fd); Cmd *rcnode = c->right; if (rcnode && !rcnode->redirs && (rcnode->kind == C_SUBSHELL || rcnode->kind == C_GROUP)) rcnode = rcnode->left; NativeSnap ns2 = sp_ns_begin(); int raw2 = eval_cmd(rcnode); r2 = sp_ns_end(&ns2, raw2); fflush(stdout); if (save0 >= 0) { dup2(save0, 0); close(save0); } }
+        if (fd >= 0) { dup2(fd, 0); if (fd > 0) close(fd); Cmd *rcnode = c->right; if (np_lastpipe) { r2 = eval_cmd(rcnode); } else { if (rcnode && !rcnode->redirs && (rcnode->kind == C_SUBSHELL || rcnode->kind == C_GROUP)) rcnode = rcnode->left; NativeSnap ns2 = sp_ns_begin(); int raw2 = eval_cmd(rcnode); r2 = sp_ns_end(&ns2, raw2); } fflush(stdout); if (save0 >= 0) { dup2(save0, 0); close(save0); } }
         else if (save0 >= 0) close(save0);
         unlink(tpath);
         { int pv[2] = { r1, r2 }; sp_set_pipestatus(pv, 2); }
         if (sh.pipefail) return r2 ? r2 : r1; return r2;
 #else
         Cmd *pstages[32]; int pns = 0;
+        int lastpipe_on = ((sp_shopt_opts >> 7) & 1) && !((sh.opt_extra >> 12) & 1);
+        if (lastpipe_on && sp_pipe_collect(c, pstages, &pns) && pns >= 2) {
+            int lpp[31][2]; int lpkn = pns - 1; int lpmade = 0, lpbad = 0;
+            for (int li = 0; li < lpkn; li++) { if (pipe(lpp[li]) != 0) { lpbad = 1; break; } lpmade++; }
+            if (!lpbad) {
+                fflush(stdout); fflush(stderr);
+                pid_t lpid[32]; int lpnk = 0, lpfail = 0;
+                for (int li = 0; li < lpkn; li++) {
+                    pid_t cp = fork();
+                    if (cp == 0) {
+                        sp_enter_child();
+                        if (li > 0) dup2(lpp[li - 1][0], 0);
+                        dup2(lpp[li][1], 1);
+                        for (int lj = 0; lj < lpmade; lj++) { close(lpp[lj][0]); close(lpp[lj][1]); }
+                        int rr = eval_cmd(pstages[li]); child_exit(sh.exit_req ? sh.exit_code : rr);
+                    }
+                    if (cp < 0) { lpfail = 1; break; }
+                    lpid[li] = cp; lpnk++; sp_add_kid(cp);
+                }
+                int save0 = dup(0);
+                if (!lpfail) dup2(lpp[lpkn - 1][0], 0);
+                for (int lj = 0; lj < lpmade; lj++) { close(lpp[lj][0]); close(lpp[lj][1]); }
+                int lrc = 1;
+                if (!lpfail) lrc = eval_cmd(pstages[pns - 1]);
+                fflush(stdout); fflush(stderr);
+                if (save0 >= 0) { dup2(save0, 0); close(save0); }
+                int pv[32]; for (int li = 0; li < pns; li++) pv[li] = 1;
+                for (int li = 0; li < lpnk; li++) { int st = 0; waitpid(lpid[li], &st, 0); sp_del_kid(lpid[li]); pv[li] = WIFEXITED(st) ? WEXITSTATUS(st) : (WIFSIGNALED(st) ? 128 + WTERMSIG(st) : 1); }
+                pv[pns - 1] = sh.exit_req ? sh.exit_code : lrc;
+                sp_set_pipestatus(pv, pns);
+                if (sh.pipefail) { for (int pi = pns - 1; pi >= 0; pi--) if (pv[pi] != 0) return pv[pi]; return 0; }
+                return pv[pns - 1];
+            }
+            for (int lj = 0; lj < lpmade; lj++) { close(lpp[lj][0]); close(lpp[lj][1]); }
+        }
         if (sp_pipe_collect(c, pstages, &pns) && pns >= 2) {
             int pfd[31][2]; int pmade = 0, pfail = 0;
             for (int pi = 0; pi < pns - 1; pi++) { if (pipe(pfd[pi]) != 0) { pfail = 1; break; } pmade++; }
