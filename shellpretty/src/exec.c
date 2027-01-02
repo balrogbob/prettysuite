@@ -1685,7 +1685,7 @@ static int apply_redirs(Redir *r)
         else if (r->kind == 9) {
             PcBuf hb; memset(&hb, 0, sizeof(hb)); pc_buf_init(&hb); pc_buf_append(&hb, t, strlen(t)); pc_buf_appendc(&hb, '\n');
             int hfd = make_mem_input(hb.s ? hb.s : "", hb.len); pc_buf_free(&hb); free(t); if (hfd < 0) return -1;
-            dup2(hfd, 0); if (hfd > 0) close(hfd); continue;
+            int hdest = r->fd >= 0 ? r->fd : 0; if (dup2(hfd, hdest) < 0) { close(hfd); return -1; } if (hfd != hdest) close(hfd); continue;
         }
         free(t);
         if (fd < 0) return -1;
@@ -1983,6 +1983,14 @@ static char *sp_printf_q(const char *s)
     }
     size_t n = b.len; char *r = pc_buf_take(&b, &n); return r ? r : dupstr("''");
 }
+static void sp_read_last_field(PcBuf *f, const char *p, const char *ifs, int raw)
+{
+    const char *end = p + strlen(p);
+    while (end > p && sp_is_ifs_ws(end[-1], ifs)) end--;
+    int nnonws = 0; for (const char *q = p; q < end; q++) if (sp_is_ifs_nonws(*q, ifs)) nnonws++;
+    if (nnonws == 1 && end > p && sp_is_ifs_nonws(end[-1], ifs)) { end--; while (end > p && sp_is_ifs_ws(end[-1], ifs)) end--; }
+    for (const char *q = p; q < end; q++) { if (!raw && *q == '\\' && q + 1 < end) q++; pc_buf_appendc(f, *q); }
+}
 static int sp_do_read(Cmd *node, char **v, int n)
 {
     int raw = 0, i = 1, delim = '\n', nchars = -1, exact_n = 0, rfd = 0;
@@ -2001,6 +2009,7 @@ static int sp_do_read(Cmd *node, char **v, int n)
         if (!strcmp(v[i], "-")) break;
         sp_err(node->line, "read: unsupported option %s", v[i]); return 2;
     }
+    for (int vk = i; vk < n; vk++) { const char *vn = v[vk]; int okn = vn && (isalpha((unsigned char)vn[0]) || vn[0] == '_'); if (okn) for (const char *vq = vn + 1; *vq; vq++) if (!isalnum((unsigned char)*vq) && *vq != '_') { okn = 0; break; } if (!okn) { sp_err(node->line, "read: `%s': not a valid identifier", vn ? vn : ""); return 1; } }
     if (rfd < 0 || fcntl(rfd, F_GETFD) < 0) { sp_err(node->line, "read: %d: invalid file descriptor: %s", rfd, strerror(errno)); return 1; }
     double deadline = 0;
     if (timeout_given) {
@@ -2081,8 +2090,7 @@ static int sp_do_read(Cmd *node, char **v, int n)
                 else if (*p && sp_is_ifs_nonws(*p, ifs)) { p++; while (*p && sp_is_ifs_ws(*p, ifs)) p++; }
             } else {
                 while (*p && sp_is_ifs_ws(*p, ifs)) p++;
-                const char *end = p + strlen(p); while (end > p && strchr(ifs, end[-1])) end--;
-                for (const char *q = p; q < end; q++) { if (!raw && *q == '\\' && q + 1 < end) q++; pc_buf_appendc(&f, *q); }
+                sp_read_last_field(&f, p, ifs, raw);
                 var_set(v[i + k], f.s ? f.s : "", 0); p += strlen(p);
             }
             pc_buf_free(&f);
@@ -2099,8 +2107,7 @@ static int sp_do_read(Cmd *node, char **v, int n)
                 while (*p) { if (!raw && *p == '\\') { p++; if (*p) { pc_buf_appendc(&f, *p); p++; } continue; } if (*p == delim) break; pc_buf_appendc(&f, *p); p++; }
                 var_set(v[i + k], f.s ? f.s : "", 0); if (*p == delim) p++;
             } else {
-                const char *end = p + strlen(p); while (end > p && end[-1] == delim) end--;
-                for (const char *q = p; q < end; q++) { if (!raw && *q == '\\' && q + 1 < end) q++; pc_buf_appendc(&f, *q); }
+                sp_read_last_field(&f, p, ifs, raw);
                 var_set(v[i + k], f.s ? f.s : "", 0); p += strlen(p);
             }
             pc_buf_free(&f); continue;
@@ -2109,8 +2116,7 @@ static int sp_do_read(Cmd *node, char **v, int n)
             while (*p) { if (!raw && *p == '\\') { p++; if (*p) { pc_buf_appendc(&f, *p); p++; } continue; } if (*p == ' ' || *p == '\t') break; pc_buf_appendc(&f, *p); p++; }
             var_set(v[i + k], f.s ? f.s : "", 0);
         } else {
-            const char *end = p + strlen(p); while (end > p && (end[-1] == ' ' || end[-1] == '\t')) end--;
-            for (const char *q = p; q < end; q++) { if (!raw && *q == '\\' && q + 1 < end) q++; pc_buf_appendc(&f, *q); }
+            sp_read_last_field(&f, p, ifs, raw);
             var_set(v[i + k], f.s ? f.s : "", 0); p += strlen(p);
         }
         pc_buf_free(&f);
@@ -3708,7 +3714,7 @@ static int sp_pipe_stage_ok(Cmd *st)
     for (Redir *r = st->redirs; r; r = r->next) {
         if (nr >= SP_PIPE_MAX_REDIRS) return 0;
         if (r->kind == 6 || r->kind == 7) { nr++; continue; }
-        if (r->kind == 9) { if (!r->target) return 0; nr++; continue; }
+        if (r->kind == 9) { if (!r->target || r->fd != 0) return 0; nr++; continue; }
         if (r->kind == 10 || r->kind == 11) { nr++; continue; }
         if (r->kind == 1 || r->kind == 2 || r->kind == 3 || r->kind == 4 || r->kind == 5 || r->kind == 8) { if (!r->target) return 0; nr++; continue; }
         return 0;
