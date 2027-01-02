@@ -2060,20 +2060,67 @@ static int sp_do_umask(Cmd *node, char **v, int n)
 
 static int sp_is_ifs_ws(char c, const char *ifs) { return (c == ' ' || c == '\t' || c == '\n') && strchr(ifs, c) != NULL; }
 static int sp_is_ifs_nonws(char c, const char *ifs) { return !sp_is_ifs_ws(c, ifs) && strchr(ifs, c) != NULL; }
+static int sp_utf8_seq_len(const unsigned char *q)
+{
+    unsigned char c = q[0];
+    if (c >= 0xC2 && c <= 0xDF) return (q[1] >= 0x80 && q[1] <= 0xBF) ? 2 : 0;
+    if (c >= 0xE0 && c <= 0xEF) {
+        unsigned char b = q[1], d = q[2];
+        if (d < 0x80 || d > 0xBF) return 0;
+        if (c == 0xE0) return (b >= 0xA0 && b <= 0xBF) ? 3 : 0;
+        if (c == 0xED) return (b >= 0x80 && b <= 0x9F) ? 3 : 0;
+        return (b >= 0x80 && b <= 0xBF) ? 3 : 0;
+    }
+    if (c >= 0xF0 && c <= 0xF4) {
+        unsigned char b = q[1], d = q[2], e = q[3];
+        if (d < 0x80 || d > 0xBF || e < 0x80 || e > 0xBF) return 0;
+        if (c == 0xF0) return (b >= 0x90 && b <= 0xBF) ? 4 : 0;
+        if (c == 0xF4) return (b >= 0x80 && b <= 0x8F) ? 4 : 0;
+        return (b >= 0x80 && b <= 0xBF) ? 4 : 0;
+    }
+    return 0;
+}
+static int sp_locale_is_utf8(void)
+{
+    const char *loc = var_get("LC_ALL"); if (!loc || !*loc) loc = var_get("LC_CTYPE"); if (!loc || !*loc) loc = var_get("LANG");
+    if (!loc) loc = getenv("LC_ALL"); if (!loc || !*loc) loc = getenv("LC_CTYPE"); if (!loc || !*loc) loc = getenv("LANG");
+    if (!loc) return 0;
+    for (const char *q = loc; *q; q++) {
+        if ((q[0] == 'u' || q[0] == 'U') && (q[1] == 't' || q[1] == 'T') && (q[2] == 'f' || q[2] == 'F')) {
+            if (q[3] == '8' || q[3] == '-' || q[3] == '_') return 1;
+            if (q[3] == '-' || q[3] == '_') continue;
+        }
+    }
+    return 0;
+}
 static char *sp_printf_q(const char *s)
 {
     if (!*s) return dupstr("''");
-    int safe = 1, ctrl = 0;
-    for (const unsigned char *q = (const unsigned char *)s; *q; q++) {
-        if (*q < 0x20 || *q == 0x7f) { ctrl = 1; break; }
-        if (*q < 0x80 && !(isalnum(*q) || strchr("_@%+=:./-", *q))) { safe = 0; }
+    int utf8 = sp_locale_is_utf8();
+    int safe = 1, ansi = 0;
+    for (const unsigned char *q = (const unsigned char *)s; *q;) {
+        unsigned char c = *q;
+        if (c < 0x20 || c == 0x7f) { ansi = 1; q++; continue; }
+        if (c >= 0x80) {
+            int ul = utf8 ? sp_utf8_seq_len(q) : 0;
+            if (ul > 0) { q += ul; continue; }
+            ansi = 1; q++; continue;
+        }
+        if (!(isalnum(c) || strchr("_@%+=:./-", c))) safe = 0;
+        q++;
     }
-    if (safe && !ctrl) return dupstr(s);
+    if (safe && !ansi) return dupstr(s);
     PcBuf b; memset(&b, 0, sizeof(b)); pc_buf_init(&b);
-    if (ctrl) {
+    if (ansi) {
         pc_buf_append(&b, "$'", 2);
-        for (const unsigned char *q = (const unsigned char *)s; *q; q++) {
+        for (const unsigned char *q = (const unsigned char *)s; *q;) {
             unsigned char c = *q;
+            if (c >= 0x80) {
+                int ul = utf8 ? sp_utf8_seq_len(q) : 0;
+                if (ul > 0) { pc_buf_append(&b, q, (size_t)ul); q += ul; continue; }
+                char esc[8]; snprintf(esc, sizeof(esc), "\\%03o", (unsigned)c); pc_buf_append(&b, esc, strlen(esc)); q++; continue;
+            }
+            q++;
             if (c == '\n') pc_buf_append(&b, "\\n", 2);
             else if (c == '\t') pc_buf_append(&b, "\\t", 2);
             else if (c == '\r') pc_buf_append(&b, "\\r", 2);
@@ -2084,9 +2131,15 @@ static char *sp_printf_q(const char *s)
         }
         pc_buf_appendc(&b, '\'');
     } else {
-        for (const unsigned char *q = (const unsigned char *)s; *q; q++) {
-            if (*q >= 0x80 || isalnum(*q) || strchr("_@%+=:./-", *q)) pc_buf_appendc(&b, (char)*q);
-            else { pc_buf_appendc(&b, '\\'); pc_buf_appendc(&b, (char)*q); }
+        for (const unsigned char *q = (const unsigned char *)s; *q;) {
+            unsigned char c = *q;
+            if (c >= 0x80) {
+                int ul = utf8 ? sp_utf8_seq_len(q) : 0;
+                if (ul > 0) { pc_buf_append(&b, q, (size_t)ul); q += ul; continue; }
+            }
+            if (c >= 0x80 || isalnum(c) || strchr("_@%+=:./-", c)) pc_buf_appendc(&b, (char)c);
+            else { pc_buf_appendc(&b, '\\'); pc_buf_appendc(&b, (char)c); }
+            q++;
         }
     }
     size_t n = b.len; char *r = pc_buf_take(&b, &n); return r ? r : dupstr("''");
@@ -3058,8 +3111,25 @@ static int builtin(char **v, int n, Cmd *node)
                     if (close && close[1] == 'T') {
                         q++; char dfmt[128]; size_t dl = (size_t)(close - q); if (dl >= sizeof(dfmt)) dl = sizeof(dfmt) - 1; memcpy(dfmt, q, dl); dfmt[dl] = 0;
                         time_t tt = time(NULL); any = 1;
-                        if (ai < n) { tt = (time_t)strtoll(v[ai++], NULL, 10); if (tt < 0) tt = time(NULL); }
+                        if (ai < n) { const char *ta = v[ai++]; char *te = NULL; tt = (time_t)strtoll(ta, &te, 10); if (te == ta || (te && *te)) { perr = 1; sp_err(node->line, "printf: %s: invalid number", ta); } if (tt < 0) tt = time(NULL); }
+                        const char *envtz = getenv("TZ"); int had_tz = envtz != NULL; char *old_tz = envtz ? dupstr(envtz) : NULL;
+                        Var *tvz = vfind("TZ"); const char *stz = (tvz && tvz->exported && tvz->val) ? tvz->val : NULL;
+                        if (stz) setenv("TZ", stz, 1);
+#ifdef _WIN32
+                        _tzset();
+#else
+                        tzset();
+#endif
                         struct tm tmv; memset(&tmv, 0, sizeof(tmv)); if (localtime_r(&tt, &tmv)) { char dbuf[512]; size_t dn = strftime(dbuf, sizeof(dbuf), dfmt, &tmv); if (dn) fwrite(dbuf, 1, dn, out); }
+                        if (stz) {
+                            if (had_tz) setenv("TZ", old_tz, 1); else unsetenv("TZ");
+#ifdef _WIN32
+                            _tzset();
+#else
+                            tzset();
+#endif
+                        }
+                        free(old_tz);
                         q = close + 1; continue;
                     }
                 }
@@ -3119,6 +3189,16 @@ static int builtin(char **v, int n, Cmd *node)
                 else if (spec == 'f' || spec == 'F' || spec == 'e' || spec == 'E' || spec == 'g' || spec == 'G') { char *ep = NULL; double nv = strtod(arg, &ep); if (!arg_missing && (ep == arg || (ep && *ep))) { perr = 1; sp_err(node->line, "printf: %s: invalid number", arg); } snprintf(fmt2, sizeof(fmt2), "%s%s%c", flags, width, spec); fprintf(out, fmt2, nv); }
                 else if (spec == 'a' || spec == 'A') { char *ep = NULL; long double nv = strtold(arg, &ep); if (!arg_missing && (ep == arg || (ep && *ep))) { perr = 1; sp_err(node->line, "printf: %s: invalid number", arg); } snprintf(fmt2, sizeof(fmt2), "%s%sL%c", flags, width, spec); fprintf(out, fmt2, nv); }
                 else if (spec == 'q') { char *qv = sp_printf_q(arg); snprintf(fmt2, sizeof(fmt2), "%s%ss", flags, width); fprintf(out, fmt2, qv); free(qv); }
+                else if (spec == 'Q') {
+                    const char *qarg = arg; char *qtrunc = NULL;
+                    const char *qdot = strchr(width, '.');
+                    if (qdot) {
+                        long qprec = atol(qdot + 1);
+                        if (qprec >= 0 && (size_t)qprec < strlen(arg)) { qtrunc = (char *)malloc((size_t)qprec + 1); memcpy(qtrunc, arg, (size_t)qprec); qtrunc[qprec] = 0; qarg = qtrunc; }
+                    }
+                    char *qv = sp_printf_q(qarg); free(qtrunc);
+                    char qw[48]; int qi = 0; while (width[qi] && width[qi] != '.' && qi < 47) { qw[qi] = width[qi]; qi++; } qw[qi] = 0; snprintf(fmt2, sizeof(fmt2), "%s%ss", flags, qw); fprintf(out, fmt2, qv); free(qv);
+                }
                 else { fputc('%', out); fputc(spec, out); }
             }
         } while (any && ai < n && !used_pos);
@@ -3887,10 +3967,10 @@ static int eval_simple(Cmd *c)
         int save[3] = { -1, -1, -1 };
         if (c->redirs) { fflush(stdout); fflush(stderr); for (int k = 0; k < 3; k++) save[k] = dup(k); if (apply_redirs(c->redirs) != 0) { sp_err(c->line, "redirection failed: %s", strerror(errno)); for (int k = 0; k < 3; k++) if (save[k] >= 0) { dup2(save[k], k); close(save[k]); } for (int i = 0; i < nw_exp; i++) free(words[i]); free(words); return 1; } }
         /* temporary prefix env for builtins: visible during the builtin, then restored */
-        char *old_pref_vals[32]; int old_pref_had[32];
-        for (int k = 0; k < np; k++) { char *ov = var_get(prefix_names[k]); old_pref_had[k] = ov != NULL; old_pref_vals[k] = ov ? dupstr(ov) : NULL; var_set(prefix_names[k], prefix_vals[k], 0); }
+        char *old_pref_vals[32]; int old_pref_had[32], old_pref_exp[32];
+        for (int k = 0; k < np; k++) { char *ov = var_get(prefix_names[k]); old_pref_had[k] = ov != NULL; old_pref_vals[k] = ov ? dupstr(ov) : NULL; Var *opv = vfind(prefix_names[k]); old_pref_exp[k] = opv ? opv->exported : 0; var_set(prefix_names[k], prefix_vals[k], 0); Var *npv = vfind(prefix_names[k]); if (npv) { npv->exported = 1; setenv(prefix_names[k], prefix_vals[k], 1); } }
         fflush(stdout); int rc = builtin(words, nw_exp, c);
-        for (int k = 0; k < np; k++) { if (old_pref_had[k]) var_set(prefix_names[k], old_pref_vals[k], 0); else var_unset(prefix_names[k]); free(old_pref_vals[k]); }
+        for (int k = 0; k < np; k++) { if (old_pref_had[k]) { var_set(prefix_names[k], old_pref_vals[k], 0); Var *rpv = vfind(prefix_names[k]); if (rpv) rpv->exported = old_pref_exp[k]; if (old_pref_exp[k]) setenv(prefix_names[k], old_pref_vals[k], 1); else unsetenv(prefix_names[k]); } else { var_unset(prefix_names[k]); unsetenv(prefix_names[k]); } free(old_pref_vals[k]); }
         if (c->redirs) { fflush(stdout); for (int k = 0; k < 3; k++) if (save[k] >= 0) { dup2(save[k], k); close(save[k]); } }
         for (int i = 0; i < nw_exp; i++) free(words[i]); free(words); return rc;
     }
