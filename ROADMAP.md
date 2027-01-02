@@ -1798,7 +1798,7 @@ roadmap scope.
 
 ## Office apps (small and focused)
 
-- [ ] **tablepretty + spreadsheet** — one app, two faces:
+- [x] **tablepretty + spreadsheet** — one app, two faces (table mode, spreadsheet face and `.xlsx` interoperability shipped):
   - [x] Table mode: sort/filter/search, column selection, CSV/TSV/DSV import
     and export, `cut`/`join`/`paste`/`uniq`/`column`-style transformations
     (Keep/Delete column, Join, Copy/Paste column, Unique), undo/redo and
