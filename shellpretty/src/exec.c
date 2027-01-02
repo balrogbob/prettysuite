@@ -2461,7 +2461,7 @@ static int sp_alias_depth = 0;
 static SpAlias *sp_alias_find(const char *name) { for (SpAlias *a = sp_aliases; a; a = a->next) if (!strcmp(a->name, name)) return a; return NULL; }
 static void sp_alias_set(const char *name, const char *val) { SpAlias *a = sp_alias_find(name); if (a) { free(a->val); a->val = dupstr(val); return; } a = (SpAlias *)calloc(1, sizeof(SpAlias)); a->name = dupstr(name); a->val = dupstr(val); a->next = sp_aliases; sp_aliases = a; }
 static int sp_alias_unset(const char *name) { SpAlias **pp = &sp_aliases; for (; *pp; pp = &(*pp)->next) if (!strcmp((*pp)->name, name)) { SpAlias *a = *pp; *pp = a->next; free(a->name); free(a->val); free(a); return 1; } return 0; }
-static void sp_alias_print(const SpAlias *a) { printf("alias %s='", a->name); for (const char *q = a->val; *q; q++) { if (*q == '\'') printf("'\\''"); else putchar((unsigned char)*q); } printf("'\n"); }
+static void sp_alias_print(const SpAlias *a) { printf("alias %s%s='", a->name[0] == '-' ? "-- " : "", a->name); for (const char *q = a->val; *q; q++) { if (*q == '\'') printf("'\\''"); else putchar((unsigned char)*q); } printf("'\n"); }
 static int sp_alias_cmp(const void *x, const void *y) { return strcmp(*(const char *const *)x, *(const char *const *)y); }
 static void sp_alias_list(void) {
     const char *names[512]; int n = 0; for (SpAlias *a = sp_aliases; a && n < 512; a = a->next) names[n++] = a->name;
@@ -3670,18 +3670,27 @@ static int builtin(char **v, int n, Cmd *node)
     if (!strcmp(c, "jobs")) return 0;
     if (!strcmp(c, "declare") || !strcmp(c, "typeset") || !strcmp(c, "readonly")) return sp_do_decl(node, v, n, !strcmp(c, "readonly"));
     if (!strcmp(c, "alias")) {
-        int rc = 0;
-        if (n == 1) { sp_alias_list(); return 0; }
-        for (int i = 1; i < n; i++) {
-            if (!strcmp(v[i], "-p")) { sp_alias_list(); continue; }
-            char *eq = strchr(v[i], '=');
+        int rc = 0, ai = 1;
+        while (ai < n && v[ai][0] == '-' && v[ai][1]) {
+            if (!strcmp(v[ai], "--")) { ai++; break; }
+            for (const char *q = v[ai] + 1; *q; q++) if (*q != 'p') { sp_err(node->line, "alias: -%c: invalid option", *q); sp_err(node->line, "alias: usage: alias [-p] [name[=value] ... ]"); return 2; }
+            ai++;
+        }
+        if (ai >= n) { sp_alias_list(); return 0; }
+        for (int i = ai; i < n; i++) {
+            const char *arg = v[i]; const char *eq = strchr(arg, '=');
             if (eq) {
-                if (eq == v[i]) { sp_err(node->line, "alias: %s: invalid alias name", v[i]); rc = 1; continue; }
-                size_t nl = (size_t)(eq - v[i]); char *nm = (char *)malloc(nl + 1); memcpy(nm, v[i], nl); nm[nl] = 0;
+                int ok = eq > arg;
+                for (const char *q = arg; ok && q < eq; q++) {
+                    unsigned char uc = (unsigned char)*q;
+                    if (uc <= 0x20 || uc == 0x7f || strchr("/$`'\"\\;&|()<>", *q)) ok = 0;
+                }
+                if (!ok) { sp_err(node->line, "alias: %s: invalid alias name", arg); rc = 1; continue; }
+                size_t nl = (size_t)(eq - arg); char *nm = (char *)malloc(nl + 1); memcpy(nm, arg, nl); nm[nl] = 0;
                 sp_alias_set(nm, eq + 1); free(nm);
             } else {
-                SpAlias *a = sp_alias_find(v[i]);
-                if (!a) { sp_err(node->line, "alias: %s: not found", v[i]); rc = 1; }
+                SpAlias *a = sp_alias_find(arg);
+                if (!a) { sp_err(node->line, "alias: %s: not found", arg); rc = 1; }
                 else sp_alias_print(a);
             }
         }
@@ -3689,11 +3698,19 @@ static int builtin(char **v, int n, Cmd *node)
     }
     if (!strcmp(c, "unalias")) {
         if (n < 2) { sp_err(node->line, "unalias: usage: unalias [-a] name [name ...]"); return 2; }
-        int rc = 0;
-        for (int i = 1; i < n; i++) {
-            if (!strcmp(v[i], "-a")) { while (sp_aliases) sp_alias_unset(sp_aliases->name); continue; }
-            if (!sp_alias_unset(v[i])) { sp_err(node->line, "unalias: %s: not found", v[i]); rc = 1; }
+        int all = 0, ui = 1;
+        while (ui < n && v[ui][0] == '-' && v[ui][1]) {
+            if (!strcmp(v[ui], "--")) { ui++; break; }
+            for (const char *q = v[ui] + 1; *q; q++) {
+                if (*q == 'a') all = 1;
+                else { sp_err(node->line, "unalias: -%c: invalid option", *q); sp_err(node->line, "unalias: usage: unalias [-a] name [name ...]"); return 2; }
+            }
+            ui++;
         }
+        if (all) { while (sp_aliases) sp_alias_unset(sp_aliases->name); return 0; }
+        if (ui >= n) { sp_err(node->line, "unalias: usage: unalias [-a] name [name ...]"); return 2; }
+        int rc = 0;
+        for (int i = ui; i < n; i++) if (!sp_alias_unset(v[i])) { sp_err(node->line, "unalias: %s: not found", v[i]); rc = 1; }
         return rc;
     }
     if (!strcmp(c, "getopts")) {
