@@ -4429,9 +4429,9 @@ static int sp_pipe_stage_classify(SpawnStage *ss, const char *pb)
     int map_builtin = 0;
     if (!strcmp(name, "true") || !strcmp(name, "false") || !strcmp(name, "echo")) map_builtin = 1;
     else if (!strcmp(name, "printf")) {
-        map_builtin = 1;
-        if (ss->argv[1] && ss->argv[1][0] == '-') map_builtin = 0;
-        for (int i = 1; i < ss->nstrings && map_builtin; i++) if (strstr(ss->argv[i], "\\u") || strstr(ss->argv[i], "\\U")) map_builtin = 0;
+        /* Use shellpretty's own builtin via a fresh self-child so escapes, %b and modifiers
+           match direct builtin semantics; prettybox's printf applet has different escapes. */
+        map_builtin = 0;
     }
     if (map_builtin) {
         if (!pb) return 0;
