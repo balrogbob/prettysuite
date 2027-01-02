@@ -3219,7 +3219,7 @@ static int builtin(char **v, int n, Cmd *node)
                 else if (e == 'x') { int val = 0, nn = 0; while (nn < 2 && isxdigit((unsigned char)*q)) { char h = *q++; val = val * 16 + (isdigit((unsigned char)h) ? h - '0' : tolower((unsigned char)h) - 'a' + 10); nn++; } if (nn) fputc(val, stdout); else fputs("\\x", stdout); }
                 else if (e == 'u' || e == 'U') { int maxd = e == 'u' ? 4 : 8, val = 0, nn = 0; while (nn < maxd && isxdigit((unsigned char)*q)) { char h = *q++; val = val * 16 + (isdigit((unsigned char)h) ? h - '0' : tolower((unsigned char)h) - 'a' + 10); nn++; } if (nn) { char u8[5]; int un = pc_utf8_encode((unsigned)val, u8); if (un > 0) fwrite(u8, 1, (size_t)un, stdout); } else { fputc('\\', stdout); fputc(e, stdout); } }
                 else if (e == '0') { int val = 0, nn = 0; while (nn < 3 && *q >= '0' && *q <= '7') { val = val * 8 + (*q++ - '0'); nn++; } if (nn) fputc(val, stdout); else fputc(0, stdout); }
-                else if (e >= '1' && e <= '7') { int val = e - '0', nn = 1; while (nn < 3 && *q >= '0' && *q <= '7') { val = val * 8 + (*q++ - '0'); nn++; } fputc(val, stdout); }
+                else if (e >= '1' && e <= '7') { fputc('\\', stdout); fputc(e, stdout); }
                 else { fputc('\\', stdout); fputc(e, stdout); }
             }
         }
@@ -4427,10 +4427,10 @@ static int sp_pipe_stage_classify(SpawnStage *ss, const char *pb)
     if (!strcmp(name, "sh") || !strcmp(name, "bash") || !strcmp(name, "shellpretty")) return 0;
     for (Func *fn = sh.funcs; fn; fn = fn->next) if (!strcmp(fn->name, name)) return 0;
     int map_builtin = 0;
-    if (!strcmp(name, "true") || !strcmp(name, "false") || !strcmp(name, "echo")) map_builtin = 1;
-    else if (!strcmp(name, "printf")) {
-        /* Use shellpretty's own builtin via a fresh self-child so escapes, %b and modifiers
-           match direct builtin semantics; prettybox's printf applet has different escapes. */
+    if (!strcmp(name, "true") || !strcmp(name, "false")) map_builtin = 1;
+    else if (!strcmp(name, "printf") || !strcmp(name, "echo")) {
+        /* Use shellpretty's own builtin via a fresh self-child so escapes (%b, octal, \u/\U)
+           and modifiers match direct builtin semantics; prettybox's applets differ. */
         map_builtin = 0;
     }
     if (map_builtin) {
