@@ -3764,18 +3764,19 @@ static int builtin(char **v, int n, Cmd *node)
                 continue;
             }
             Local *lo = calloc(1, sizeof(Local)); lo->name = dupstr(nm); Var *ovv = vfind(nm); char *ov = ovv ? ovv->val : NULL; lo->had = ov != NULL; lo->val = ov ? dupstr(ov) : NULL;
+            int inherit_local = (((sp_shopt_opts >> 50) & 1ULL) != 0) && !eq && ovv != NULL;
             lo->had_int = sp_is_integer(nm); lo->had_ro = sp_is_readonly(nm); Var *ove = vfind(nm); lo->had_exp = ove ? ove->exported : 0;
             lo->had_u = sp_is_upper(nm); lo->had_l = sp_is_lower(nm); lo->had_ref = sp_is_ref(nm); lo->scope = sp_local_cur_scope;
             lo->next = sh.locals; sh.locals = lo;
-            sp_unmark_ref(nm);
-            if (l_int) sp_mark_integer(nm); else sp_unmark_integer(nm);
-            sp_unmark_upper(nm); sp_unmark_lower(nm);
+            if (!inherit_local) sp_unmark_ref(nm);
+            if (l_int) sp_mark_integer(nm); else if (!inherit_local) sp_unmark_integer(nm);
+            if (!inherit_local) { sp_unmark_upper(nm); sp_unmark_lower(nm); }
             if (l_u) sp_mark_upper(nm); if (l_l) sp_mark_lower(nm);
             if (eq) var_set(nm, eq + 1, 0);
-            else var_unset(nm);
+            else if (!inherit_local) var_unset(nm);
             if (l_n) sp_mark_ref(nm);
             if (l_ro) sp_mark_readonly(sp_ref_resolve(nm));
-            Var *nv = vfind(nm); if (nv) { nv->exported = l_x ? 1 : 0; if (!l_x) unsetenv(nm); }
+            Var *nv = vfind(nm); if (nv) { if (l_x) nv->exported = 1; else if (!inherit_local) { nv->exported = 0; unsetenv(nm); } }
         }
         return 0;
     }
