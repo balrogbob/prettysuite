@@ -46,6 +46,7 @@ typedef struct {
     int zero_data;
     const char *group_separator;
     int no_group_separator;
+    const char *label;
     int word, whole;
     int have_max;
     int max_count;
@@ -559,6 +560,7 @@ static void grep_usage(void)
            "  -z, --null-data         separate input/output records by NUL instead of newline\n"
            "  --group-separator=SEP   line between context groups (default --; may be empty)\n"
            "  --no-group-separator    omit separators between context groups\n"
+           "  --label=LABEL           use LABEL as the filename for standard input\n"
            "  -r, -R                  recurse into directories\n"
            "  -h, -H, -m N            suppress/force filenames, stop after N matches/file\n"
            "  -A N, -B N, -C N        print N lines after/before/around matches\n"
@@ -596,6 +598,12 @@ int pb_grep(int argc, char **argv, const char *name)
             if (!strcmp(a, "--word-regexp")) { o.word = 1; continue; }
             if (!strcmp(a, "--line-regexp")) { o.whole = 1; continue; }
             if (!strcmp(a, "--recursive")) { o.recursive = 1; continue; }
+            if (!strncmp(a, "--label=", 8)) { o.label = a + 8; continue; }
+            if (!strcmp(a, "--label")) {
+                if (i + 1 >= argc) { pb_err("option --label needs an argument"); goto done; }
+                o.label = argv[++i];
+                continue;
+            }
             if (!strcmp(a, "--null-data")) { o.zero_data = 1; continue; }
             if (!strncmp(a, "--group-separator=", 18)) { o.group_separator = a + 18; continue; }
             if (!strcmp(a, "--no-group-separator")) { o.no_group_separator = 1; continue; }
@@ -746,7 +754,8 @@ int pb_grep(int argc, char **argv, const char *name)
     }
     o.with_name = o.with_name || (!o.no_name && (o.recursive || nfiles > 1));
     if (nfiles == 0 && !o.recursive) {
-        int r = grep_file(&o, "(standard input)", stdin, "(standard input)", 1);
+        int r = grep_file(&o, "(standard input)", stdin,
+                          o.label ? o.label : "(standard input)", 1);
         if (r > 0) o.any_selected = 1;
         if (r < 0) o.had_error = 1;
     } else {

@@ -451,3 +451,10 @@ The built-in gzip applet now covers the remaining standard convenience modes:
 `prettybox grep` adds `--group-separator=SEP` and `--no-group-separator` for context output. Custom separators may contain spaces or be empty (emitting a blank separator record); `--no-group-separator` suppresses separators entirely, including when combined with a custom separator. Separators use the active record terminator, so `-z` emits NUL-terminated separator records. `--group-separator` requires the `=VALUE` form; bare use exits 2. Default `--` context grouping remains unchanged.
 
 Verification: `tests/test_prettybox_grep_separator.py` passes **10 checks on native Windows and Linux ELF**: default grouping, custom text/spaces/empty separators, suppression and precedence, NUL-data groups, missing value diagnostic and no-match silence. Both prettybox builds rebuilt; all 23 Linux apps compile.
+
+
+### grep `--label=LABEL` naming for standard input (Round 265)
+
+`prettybox grep` now supports `--label=LABEL` and `--label LABEL` to replace the default `(standard input)` filename when standard input is shown with `-H`, multiple-file prefixes, `-l`, `-c`, context, only-matching, line numbers or binary-match summaries. Empty labels are accepted (`:match` prefix). Labels are ignored for named disk files. A bare `--label` without a following argument exits 2 with a diagnostic. Default stdin output is unchanged.
+
+Verification: `tests/test_prettybox_grep_label.py` passes **13 checks on native Windows and Linux ELF**: default stdin behavior, custom equals/separate forms, context/prefix variants, count/list/only-matching, binary summary, empty label, disk-file ignore, no-match status and missing argument. Both prettybox builds rebuilt; all 23 Linux apps compile.
