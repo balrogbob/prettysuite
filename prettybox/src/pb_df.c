@@ -20,14 +20,135 @@
 static void df_usage(void)
 {
     printf("df - report file system disk space usage\n"
-           "Usage: df [-h] [-k] [-P] [FILE...]\n"
+           "Usage: df [-h] [-k] [-P] [-i] [-T] [-a] [-l] [--output=FIELDS] [FILE...]\n"
            "  -h, --human-readable  print sizes in powers of 1024 (K, M, G, ...)\n"
            "  -k                    use 1K blocks (default)\n"
            "  -P                    POSIX output format (accepted; same columns)\n"
+           "  -i, --inodes          report inode usage instead of blocks\n"
+           "  -T, --print-type      include filesystem type column\n"
+           "  -a, --all             accepted; no pseudo/network mount enumeration on Windows\n"
+           "  -l, --local           accepted; restrict enumeration to local filesystems\n"
+           "  --output=FIELDS       comma-separated: source,fstype,itotal,iused,iavail,ipcent,\n"
+           "                        size,used,avail,pcent,file,target\n"
            "With no FILE, reports the filesystem containing the current directory.\n"
            "Each FILE reports the filesystem containing that path (mount point found\n"
-           "by walking parents with matching st_dev). Subset: no -a/-T/-i/-l/--output,\n"
-           "no mount-table enumeration by default, and no NFS/network pseudo entries.\n");
+           "by walking parents with matching st_dev). No mount-table enumeration: -a/-l\n"
+           "are accepted for compatibility; on Windows all types are '-'; no NFS\n"
+           "enumeration. Use explicit FILE operands for each filesystem.\n");
+}
+
+static void df_human(unsigned long long n, char *out, size_t cap);
+
+enum {
+    DFF_SOURCE, DFF_FSTYPE, DFF_ITOTAL, DFF_IUSED, DFF_IAVAIL, DFF_IPCENT,
+    DFF_SIZE, DFF_USED, DFF_AVAIL, DFF_PCENT, DFF_FILE, DFF_TARGET
+};
+
+static int df_field_id(const char *s, size_t n)
+{
+    static const struct { const char *name; int id; } names[] = {
+        {"source", DFF_SOURCE}, {"fstype", DFF_FSTYPE}, {"itotal", DFF_ITOTAL},
+        {"iused", DFF_IUSED}, {"iavail", DFF_IAVAIL}, {"ipcent", DFF_IPCENT},
+        {"size", DFF_SIZE}, {"used", DFF_USED}, {"avail", DFF_AVAIL},
+        {"pcent", DFF_PCENT}, {"file", DFF_FILE}, {"target", DFF_TARGET}
+    };
+    for (size_t i = 0; i < sizeof(names) / sizeof(names[0]); i++)
+        if (strlen(names[i].name) == n && !strncmp(s, names[i].name, n)) return names[i].id;
+    return -1;
+}
+
+static const char *df_field_header(int f, int human)
+{
+    switch (f) {
+    case DFF_SOURCE: return "Filesystem";
+    case DFF_FSTYPE: return "Type";
+    case DFF_ITOTAL: return "Inodes";
+    case DFF_IUSED: return "IUsed";
+    case DFF_IAVAIL: return "IFree";
+    case DFF_IPCENT: return "IUse%";
+    case DFF_SIZE: return human ? "Size" : "1K-blocks";
+    case DFF_USED: return "Used";
+    case DFF_AVAIL: return "Avail";
+    case DFF_PCENT: return "Use%";
+    case DFF_FILE: return "File";
+    default: return "Mounted on";
+    }
+}
+
+static void df_field_value(int f, char *out, size_t cap, const char *path,
+                           const char *fs, const char *type, const char *mount,
+                           const struct statvfs *sv, int human)
+{
+    unsigned long long frsize = sv->f_frsize ? (unsigned long long)sv->f_frsize : (unsigned long long)sv->f_bsize;
+    unsigned long long total = (unsigned long long)sv->f_blocks * frsize;
+    unsigned long long freeb = (unsigned long long)sv->f_bfree * frsize;
+    unsigned long long avail = (unsigned long long)sv->f_bavail * frsize;
+    unsigned long long used = total > freeb ? total - freeb : 0;
+    unsigned long long itotal = (unsigned long long)sv->f_files;
+    unsigned long long ifree = (unsigned long long)sv->f_ffree;
+    long long iused = (long long)itotal - (long long)ifree;
+    unsigned pct = 0, ipct = 0;
+    if (used + avail > 0) pct = (unsigned)((used * 100ULL + (used + avail) - 1) / (used + avail));
+    if (iused >= 0 && itotal > 0)
+        ipct = (unsigned)(((unsigned long long)iused * 100ULL + itotal - 1) / itotal);
+    switch (f) {
+    case DFF_SOURCE: snprintf(out, cap, "%s", fs); break;
+    case DFF_FSTYPE: snprintf(out, cap, "%s", type); break;
+    case DFF_ITOTAL:
+        if (human) df_human(itotal, out, cap); else snprintf(out, cap, "%llu", itotal);
+        break;
+    case DFF_IUSED:
+        if (human) {
+            if (iused < 0) snprintf(out, cap, "-");
+            else df_human((unsigned long long)iused, out, cap);
+        }
+        else snprintf(out, cap, "%lld", iused);
+        break;
+    case DFF_IAVAIL:
+        if (human) df_human(ifree, out, cap); else snprintf(out, cap, "%llu", ifree);
+        break;
+    case DFF_IPCENT:
+        if (itotal == 0 || iused < 0) snprintf(out, cap, "-"); else snprintf(out, cap, "%u%%", ipct);
+        break;
+    case DFF_SIZE:
+        if (human) df_human(total, out, cap); else snprintf(out, cap, "%llu", (total + 1023ULL) / 1024ULL);
+        break;
+    case DFF_USED:
+        if (human) df_human(used, out, cap); else snprintf(out, cap, "%llu", (used + 1023ULL) / 1024ULL);
+        break;
+    case DFF_AVAIL:
+        if (human) df_human(avail, out, cap); else snprintf(out, cap, "%llu", (avail + 1023ULL) / 1024ULL);
+        break;
+    case DFF_PCENT: snprintf(out, cap, "%u%%", pct); break;
+    case DFF_FILE: snprintf(out, cap, "%s", path); break;
+    default: snprintf(out, cap, "%s", mount); break;
+    }
+}
+
+static int df_field_width(int f)
+{
+    switch (f) {
+    case DFF_SOURCE: case DFF_FILE: return 16;
+    case DFF_FSTYPE: return 10;
+    case DFF_TARGET: return 16;
+    case DFF_ITOTAL: case DFF_IUSED: case DFF_IAVAIL: case DFF_SIZE:
+    case DFF_USED: case DFF_AVAIL: return 12;
+    default: return 6;
+    }
+}
+
+static int df_field_right(int f)
+{
+    return f != DFF_SOURCE && f != DFF_FSTYPE && f != DFF_FILE && f != DFF_TARGET;
+}
+
+static void df_emit_padded(const char *s, int width, int right)
+{
+    int len = (int)strlen(s);
+    int pad = width > len ? width - len : 0;
+    if (right) while (pad-- > 0) putchar(' ');
+    fputs(s, stdout);
+    if (!right) while (pad-- > 0) putchar(' ');
 }
 
 static void df_human(unsigned long long n, char *out, size_t cap)
@@ -160,7 +281,8 @@ static void df_mount_info(const char *mount, char *fs, size_t fscap, char *type,
 int pb_df(int argc, char **argv, const char *name)
 {
     (void)name;
-    int human = 0;
+    int human = 0, inodes = 0, show_type = 0, all = 0, local = 0, custom = 0;
+    const char *fields = NULL;
     char **paths = (char **)malloc(sizeof(char *) * (size_t)(argc > 0 ? argc : 1));
     if (!paths) { pb_err("out of memory"); return 1; }
     int npaths = 0, endopts = 0;
@@ -169,6 +291,12 @@ int pb_df(int argc, char **argv, const char *name)
         if (!endopts && !strcmp(a, "--")) { endopts = 1; continue; }
         if (!endopts && a[0] == '-' && a[1] == '-') {
             if (!strcmp(a, "--human-readable")) human = 1;
+            else if (!strcmp(a, "--inodes")) inodes = 1;
+            else if (!strcmp(a, "--print-type")) show_type = 1;
+            else if (!strcmp(a, "--all")) all = 1;
+            else if (!strcmp(a, "--local")) local = 1;
+            else if (!strncmp(a, "--output=", 9)) { custom = 1; fields = a + 9; }
+            else if (!strcmp(a, "--output")) custom = 1;
             else if (!strcmp(a, "--help")) { df_usage(); free(paths); return 0; }
             else { pb_err("unsupported option %s", a); free(paths); return 1; }
             continue;
@@ -179,14 +307,60 @@ int pb_df(int argc, char **argv, const char *name)
                 if (c == 'h') human = 1;
                 else if (c == 'k') { /* default blocks */ }
                 else if (c == 'P') { /* POSIX format */ }
+                else if (c == 'i') inodes = 1;
+                else if (c == 'T') show_type = 1;
+                else if (c == 'a') all = 1;
+                else if (c == 'l') local = 1;
                 else { pb_err("unsupported option -%c", c); free(paths); return 1; }
             }
             continue;
         }
         paths[npaths++] = a;
     }
+    (void)all;
+    (void)local;
+    int ids[24], nfields = 0;
+    if (custom) {
+        const char *src = (fields && fields[0]) ? fields : "source,size,used,avail,pcent,target";
+        char *copy = pb_xstrdup(src), *save = NULL;
+        for (char *tok = strtok_r(copy, ",", &save); tok; tok = strtok_r(NULL, ",", &save)) {
+            while (*tok == ' ' || *tok == '\t') tok++;
+            size_t tl = strlen(tok);
+            while (tl && (tok[tl - 1] == ' ' || tok[tl - 1] == '\t')) tok[--tl] = '\0';
+            int id = df_field_id(tok, tl);
+            if (id < 0) {
+                pb_err("unknown output field '%s'", tok);
+                free(copy); free(paths); return 1;
+            }
+            if (nfields >= (int)(sizeof(ids) / sizeof(ids[0]))) {
+                pb_err("too many output fields");
+                free(copy); free(paths); return 1;
+            }
+            ids[nfields++] = id;
+        }
+        free(copy);
+        if (nfields == 0) { pb_err("--output needs at least one field"); free(paths); return 1; }
+    }
     if (npaths == 0) paths[npaths++] = ".";
-    if (human)
+    if (custom) {
+        for (int k = 0; k < nfields; k++) {
+            const char *h = df_field_header(ids[k], human);
+            int w = df_field_width(ids[k]);
+            if (k) putchar(' ');
+            df_emit_padded(h, w, df_field_right(ids[k]));
+        }
+        putchar('\n');
+    } else if (inodes) {
+        if (show_type)
+            printf("%-14s %-12s %10s %10s %10s %5s %s\n", "Filesystem", "Type", "Inodes", "IUsed", "IFree", "IUse%", "Mounted on");
+        else
+            printf("%-14s %10s %10s %10s %5s %s\n", "Filesystem", "Inodes", "IUsed", "IFree", "IUse%", "Mounted on");
+    } else if (show_type) {
+        if (human)
+            printf("%-14s %-12s %10s %10s %10s %4s %s\n", "Filesystem", "Type", "Size", "Used", "Avail", "Use%", "Mounted on");
+        else
+            printf("%-14s %-12s %10s %10s %10s %4s %s\n", "Filesystem", "Type", "1K-blocks", "Used", "Available", "Use%", "Mounted on");
+    } else if (human)
         printf("%-14s %10s %10s %10s %4s %s\n", "Filesystem", "Size", "Used", "Avail", "Use%", "Mounted on");
     else
         printf("%-14s %10s %10s %10s %4s %s\n", "Filesystem", "1K-blocks", "Used", "Available", "Use%", "Mounted on");
@@ -210,7 +384,41 @@ int pb_df(int argc, char **argv, const char *name)
         df_mountpoint(resolved, mount, sizeof(mount));
         char fs[1024], type[128];
         df_mount_info(mount, fs, sizeof(fs), type, sizeof(type));
-        (void)type;
+        if (custom) {
+            for (int k = 0; k < nfields; k++) {
+                char val[4096];
+                df_field_value(ids[k], val, sizeof(val), paths[i], fs, type, mount, &sv, human);
+                int w = df_field_width(ids[k]);
+                if (k) putchar(' ');
+                df_emit_padded(val, w, df_field_right(ids[k]));
+            }
+            putchar('\n');
+            continue;
+        }
+        if (inodes) {
+            unsigned long long itotal = (unsigned long long)sv.f_files;
+            unsigned long long ifree = (unsigned long long)sv.f_ffree;
+            long long iused = (long long)itotal - (long long)ifree;
+            char ipct[16] = "-";
+            if (iused >= 0 && itotal > 0)
+                snprintf(ipct, sizeof(ipct), "%u%%", (unsigned)(((unsigned long long)iused * 100ULL + itotal - 1) / itotal));
+            char st[32], su[32], sf[32];
+            if (human) {
+                df_human(itotal, st, sizeof(st));
+                if (iused < 0) snprintf(su, sizeof(su), "-");
+                else df_human((unsigned long long)iused, su, sizeof(su));
+                df_human(ifree, sf, sizeof(sf));
+            } else {
+                snprintf(st, sizeof(st), "%llu", itotal);
+                snprintf(su, sizeof(su), "%lld", iused);
+                snprintf(sf, sizeof(sf), "%llu", ifree);
+            }
+            if (show_type)
+                printf("%-14s %-12s %10s %10s %10s %4s %s\n", fs, type, st, su, sf, ipct, mount);
+            else
+                printf("%-14s %10s %10s %10s %4s %s\n", fs, st, su, sf, ipct, mount);
+            continue;
+        }
         char stot[32], sused[32], sav[32];
         if (human) {
             df_human(total, stot, sizeof(stot));
@@ -221,7 +429,10 @@ int pb_df(int argc, char **argv, const char *name)
             snprintf(sused, sizeof(sused), "%llu", (used + 1023ULL) / 1024ULL);
             snprintf(sav, sizeof(sav), "%llu", (avail + 1023ULL) / 1024ULL);
         }
-        printf("%-14s %10s %10s %10s %3u%% %s\n", fs, stot, sused, sav, pct, mount);
+        if (show_type)
+            printf("%-14s %-12s %10s %10s %10s %3u%% %s\n", fs, type, stot, sused, sav, pct, mount);
+        else
+            printf("%-14s %10s %10s %10s %3u%% %s\n", fs, stot, sused, sav, pct, mount);
     }
     free(paths);
     return rc;

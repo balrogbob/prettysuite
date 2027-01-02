@@ -716,7 +716,7 @@ verified; see [`prettybox/README.md`](prettybox/README.md).
   `awk` (user functions, getline, redirection/pipes/system, multidimensional
   subscripts, ARGV/ENVIRON), grep
   context/binary-file options, extended `sed` commands/backrefs/options,
-  extended `df` modes (`-a/-T/-i/-l/--output`), remaining find/xargs options
+  remaining find/xargs options
   (`find -exec ... +`/`-execdir`/`-printf`/`-newer`, `xargs -a/-E/-s/-x/-p`),
   and extended archive options (tar append/update/delete or bzip2/xz, encrypted
   ZIP). *(Recursive `diff -r` with directory traversal,
@@ -724,7 +724,10 @@ verified; see [`prettybox/README.md`](prettybox/README.md).
   implemented and tested on Windows + Linux, Round 247. Portable `stat -f`
   filesystem output and format directives are implemented and tested, Round
   248. gzip `-l` size listing, `-S/--suffix` and recursive `-r` directory
-  compression/decompression/listing are implemented and tested, Round 250.)*
+  compression/decompression/listing are implemented and tested, Round 250.
+  df `-i`, `-T`, human inode/quantity formatting and custom `--output`
+  fields/order are implemented and tested, Round 251; `-a`/`-l` are accepted
+  but mount-table enumeration remains backlog.)*
 - [x] Installer/profile alias symlinks/wrappers for a pretty-only PATH (suite
   root `install.ps1`/`install.sh` create `.cmd` wrappers or relative symlinks
   for all 66 modes, plus `env-pretty` private PATH profiles); natural-language/
