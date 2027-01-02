@@ -3668,13 +3668,20 @@ static int builtin(char **v, int n, Cmd *node)
         return rc;
     }
     if (!strcmp(c, "getopts")) {
-        if (n < 3) { sp_err(node->line, "getopts: usage: getopts optstring name [arg ...]"); return 2; }
-        const char *optstr = v[1], *name = v[2];
+        int gi = 1;
+        while (gi < n && v[gi][0] == '-' && v[gi][1]) {
+            if (!strcmp(v[gi], "--")) { gi++; break; }
+            sp_err(node->line, "getopts: %s: invalid option", v[gi]);
+            sp_err(node->line, "getopts: usage: getopts optstring name [arg ...]");
+            return 2;
+        }
+        if (n - gi < 2) { sp_err(node->line, "getopts: usage: getopts optstring name [arg ...]"); return 2; }
+        const char *optstr = v[gi], *name = v[gi + 1];
         int silent = optstr[0] == ':';
         const char *ois = var_get("OPTIND"); int optind = ois ? atoi(ois) : 1; if (optind < 1) optind = 1;
         if (optind != sp_getopts_last) sp_getopts_pos = 1;
         int argc = 0; char **argv = NULL;
-        if (n > 3) { argc = n - 3; argv = v + 3; } else { argc = sh.nargs; argv = sh.args; }
+        if (n > gi + 2) { argc = n - gi - 2; argv = v + gi + 2; } else { argc = sh.nargs; argv = sh.args; }
         if (optind > argc) optind = argc + 1;
         for (;;) {
             if (optind > argc) {
