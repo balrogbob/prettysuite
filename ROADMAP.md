@@ -740,6 +740,8 @@ verified; see [`prettybox/README.md`](prettybox/README.md).
   is implemented and tested, Round 253. Opt-in binary-file modes
   (`-I`, `-a`, `--binary-files=text|binary|without-match`) with summary
   output and summary-mode interactions are implemented and tested, Round 261.
+  `-z`/`--null-data` NUL-delimited record input/output including context and
+  `-o` is implemented and tested, Round 262.
   find `-exec ... {} +` batching with traversal-order argument vectors is
   implemented and tested, Round 255. Per-directory `-execdir ... ';'` with
   cwd restoration and `./basename` substitution is implemented and tested,

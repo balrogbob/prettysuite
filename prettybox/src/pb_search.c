@@ -43,6 +43,7 @@ typedef struct {
     int fixed, icase, invert, only, line_num, count, list_match, list_nomatch;
     int quiet, no_messages, with_name, no_name, recursive;
     int binary_files; /* 0 legacy raw text, 1 without-match (-I), 2 text (-a), 3 report */
+    int zero_data;
     int word, whole;
     int have_max;
     int max_count;
@@ -281,7 +282,7 @@ static void grep_emit_context_line(const GrepOpts *o, const char *label, int lin
     if (o->quiet || o->count || o->list_match || o->list_nomatch || o->only) return;
     grep_write_context_prefix(o, label, lineno);
     if (len) fwrite(line, 1, len, stdout);
-    fputc('\n', stdout);
+    fputc(o->zero_data ? '\0' : '\n', stdout);
 }
 
 static int grep_emit_line(const GrepOpts *o, const char *label, int lineno, const char *line,
@@ -299,7 +300,7 @@ static int grep_emit_line(const GrepOpts *o, const char *label, int lineno, cons
             if (!grep_find_any(o, line, len, from, &s, &l)) break;
             grep_write_prefix(o, label, lineno, 1);
             if (l) fwrite(line + s, 1, l, stdout);
-            fputc('\n', stdout);
+            fputc(o->zero_data ? '\0' : '\n', stdout);
             if (s + l <= from) from = s + 1;
             else from = s + l;
             if (from > len) break;
@@ -308,7 +309,7 @@ static int grep_emit_line(const GrepOpts *o, const char *label, int lineno, cons
     }
     grep_write_prefix(o, label, lineno, 1);
     if (len) fwrite(line, 1, len, stdout);
-    fputc('\n', stdout);
+    fputc(o->zero_data ? '\0' : '\n', stdout);
     return 0;
 }
 
@@ -353,11 +354,12 @@ static int grep_file(const GrepOpts *o, const char *path, FILE *fp, const char *
         ring = (CtxLine *)calloc((size_t)o->before, sizeof(CtxLine));
         if (!ring) { free(data); return -1; }
     }
+    const char terminator = o->zero_data ? '\0' : '\n';
     while (pos < len) {
         size_t start = pos;
-        while (pos < len && data[pos] != '\n') pos++;
+        while (pos < len && data[pos] != terminator) pos++;
         size_t end = pos;
-        if (end > start && data[end - 1] == '\r') end--;
+        if (!o->zero_data && end > start && data[end - 1] == '\r') end--;
         lineno++;
         size_t from = 0, s = 0, l = 0;
         int matched = 0, selected = 0;
@@ -383,13 +385,17 @@ static int grep_file(const GrepOpts *o, const char *path, FILE *fp, const char *
                         if (c->lineno <= last_printed) continue;
                         if (first_ctx < 0) {
                             first_ctx = c->lineno;
-                            if (last_printed > 0 && c->lineno > last_printed + 1) fputs("--\n", stdout);
+                            if (last_printed > 0 && c->lineno > last_printed + 1) {
+                                fputs("--", stdout); fputc(terminator, stdout);
+                            }
                         }
                         grep_emit_context_line(o, label, c->lineno, data + c->start, c->end - c->start);
                         last_printed = c->lineno;
                     }
                 }
-                if (last_printed > 0 && lineno > last_printed + 1) fputs("--\n", stdout);
+                if (last_printed > 0 && lineno > last_printed + 1) {
+                    fputs("--", stdout); fputc(terminator, stdout);
+                }
             }
             if (!o->count && !o->quiet && !report_binary)
                 grep_emit_line(o, label, lineno, data + start, end - start, 1, matched);
@@ -428,7 +434,10 @@ static int grep_file(const GrepOpts *o, const char *path, FILE *fp, const char *
         pos++;
     }
     free(ring);
-    if (report_binary && selected_any) printf("Binary file %s matches\n", label ? label : path);
+    if (report_binary && selected_any) {
+        printf("Binary file %s matches", label ? label : path);
+        fputc(o->zero_data ? '\0' : '\n', stdout);
+    }
     if (!o->quiet) {
         if (o->count) {
             if (o->with_name && label) { fputs(label, stdout); fputc(':', stdout); }
@@ -538,13 +547,14 @@ static void grep_usage(void)
            "  -I                      skip binary files (containing NUL bytes)\n"
            "  -a, --binary-files=TYPE TYPE text|binary|without-match (default legacy text;\n"
            "                          binary prints 'Binary file NAME matches')\n"
+           "  -z, --null-data         separate input/output records by NUL instead of newline\n"
            "  -r, -R                  recurse into directories\n"
            "  -h, -H, -m N            suppress/force filenames, stop after N matches/file\n"
            "  -A N, -B N, -C N        print N lines after/before/around matches\n"
            "  --after-context=N, --before-context=N, --context[=N]  long context forms\n"
            "  --include=GLOB, --exclude=GLOB   recursive filename filters\n"
            "Supported subset: context does not combine with -o/-c/-q/-l/-L;\n"
-           "color, PCRE, or -z/--null-data; multiple patterns use the leftmost match.\n");
+           "color or PCRE; multiple patterns use the leftmost match.\n");
 }
 
 int pb_grep(int argc, char **argv, const char *name)
@@ -575,6 +585,7 @@ int pb_grep(int argc, char **argv, const char *name)
             if (!strcmp(a, "--word-regexp")) { o.word = 1; continue; }
             if (!strcmp(a, "--line-regexp")) { o.whole = 1; continue; }
             if (!strcmp(a, "--recursive")) { o.recursive = 1; continue; }
+            if (!strcmp(a, "--null-data")) { o.zero_data = 1; continue; }
             if (!strncmp(a, "--binary-files=", 15)) {
                 const char *t = a + 15;
                 if (!strcmp(t, "without-match")) o.binary_files = 1;
@@ -688,6 +699,7 @@ int pb_grep(int argc, char **argv, const char *name)
                 case 's': o.no_messages = 1; break;
                 case 'a': o.binary_files = 2; break;
                 case 'I': o.binary_files = 1; break;
+                case 'z': o.zero_data = 1; break;
                 default:
                     pb_err("unsupported option -%c", c);
                     goto done;
