@@ -528,19 +528,18 @@ static long long ar_expr(Ar *a);
 static long long ar_assign(Ar *a);
 static void ar_ws(Ar *a) { while (isspace((unsigned char)*a->p)) a->p++; }
 static void ar_store(Ar *a, const char *nm, long long v) { if (a->noeval) return; char b[32]; snprintf(b, sizeof(b), "%lld", v); var_set(nm, b, 0); }
+static int sp_ar_num_depth = 0;
 static long long sp_ar_numvalue(const char *s, int *badout)
 {
-    if (!s) return 0; const char *q = s; while (isspace((unsigned char)*q)) q++;
-    int neg = 0; if (*q == '+' || *q == '-') { neg = *q == '-'; q++; }
-    if (!isdigit((unsigned char)*q)) return atoll(s);
-    const char *hash = strchr(q, '#');
-    if (hash && hash > q) {
-        long long base = 0; for (const char *r = q; r < hash; r++) { if (!isdigit((unsigned char)*r)) { base = 0; break; } base = base * 10 + (*r - '0'); }
-        if (base >= 2 && base <= 64) { unsigned long long v = 0; int n = 0; for (const char *r = hash + 1; *r; r++) { int d = -1; unsigned char ch = (unsigned char)*r; if (ch >= '0' && ch <= '9') d = ch - '0'; else if (ch >= 'a' && ch <= 'z') d = 10 + ch - 'a'; else if (ch >= 'A' && ch <= 'Z') d = 36 + ch - 'A'; else if (ch == '@') d = 62; else if (ch == '_') d = 63; if (d < 0 || (unsigned long long)d >= (unsigned long long)base) { if (badout) *badout = 1; return 0; } v = v * (unsigned long long)base + (unsigned long long)d; n++; } if (!n) { if (badout) *badout = 1; return 0; } return neg ? -(long long)v : (long long)v; }
-    }
-    errno = 0; char *e = NULL; long long v = strtoll(q, &e, 0);
-    if (e == q || *e) { if (badout) *badout = 1; return atoll(s); }
-    return neg ? -v : v;
+    if (!s) return 0;
+    const char *q = s; while (isspace((unsigned char)*q)) q++;
+    if (!*q) return 0;
+    if (sp_ar_num_depth >= 64) { if (badout) *badout = 1; return 0; }
+    sp_ar_num_depth++;
+    int b = 0; long long v = arith(q, &b);
+    sp_ar_num_depth--;
+    if (b && badout) *badout = 1;
+    return v;
 }
 static long long ar_prim(Ar *a)
 {
@@ -571,15 +570,34 @@ static long long ar_prim(Ar *a)
                 int d = -1; unsigned char ch = (unsigned char)*q;
                 if (ch >= '0' && ch <= '9') d = ch - '0';
                 else if (ch >= 'a' && ch <= 'z') d = 10 + ch - 'a';
-                else if (ch >= 'A' && ch <= 'Z') d = 36 + ch - 'A';
-                else if (ch == '@') d = 62; else if (ch == '_') d = 63;
+                else if (ch >= 'A' && ch <= 'Z') d = base <= 36 ? 10 + ch - 'A' : 36 + ch - 'A';
+                else if (ch == '@' && base > 36) d = 62; else if (ch == '_' && base > 36) d = 63;
                 if (d < 0 || (unsigned long long)d >= base) break;
                 v = v * base + (unsigned long long)d; q++; n++;
             }
             if (n == 0) { a->bad = 1; a->p = q; return 0; }
             a->p = (char *)q; return (long long)v;
         }
-        char *e; long long v = strtoll(a->p, &e, 0); a->p = e; return v;
+        const char *lit = a->p;
+        if (lit[0] == '0' && (lit[1] == 'x' || lit[1] == 'X')) {
+            const char *h = lit + 2; unsigned long long hv = 0; int hn = 0;
+            while (isxdigit((unsigned char)*h)) { int d = *h <= '9' ? *h - '0' : ((*h | 32) - 'a' + 10); hv = hv * 16 + (unsigned long long)d; h++; hn++; }
+            a->p = h; (void)hn; return (long long)hv;
+        }
+        if (lit[0] == '0' && (lit[1] == 'b' || lit[1] == 'B')) {
+            const char *bq = lit + 1; while (isalnum((unsigned char)*bq) || *bq == '_') bq++;
+            a->bad = 1; a->p = (char *)bq; return 0;
+        }
+        if (lit[0] == '0' && isdigit((unsigned char)lit[1])) {
+            const char *oq = lit; unsigned long long ov = 0;
+            while (isdigit((unsigned char)*oq)) {
+                int d = *oq - '0';
+                if (d >= 8) { a->bad = 1; while (isdigit((unsigned char)*oq)) oq++; a->p = (char *)oq; return 0; }
+                ov = ov * 8 + (unsigned long long)d; oq++;
+            }
+            a->p = (char *)oq; return (long long)ov;
+        }
+        char *e = NULL; unsigned long long uv = strtoull(lit, &e, 10); a->p = e; return (long long)uv;
     }
     if (isalpha((unsigned char)*a->p) || *a->p == '_') { const char *s = a->p; while (isalnum((unsigned char)*a->p) || *a->p == '_') a->p++; char nm[128]; size_t n = (size_t)(a->p - s); if (n >= sizeof(nm)) n = sizeof(nm) - 1; memcpy(nm, s, n); nm[n] = 0; char *v = var_get(nm); int vb = 0; long long val = v ? sp_ar_numvalue(v, &vb) : 0; if (vb) a->bad = 1; if ((a->p[0] == '+' || a->p[0] == '-') && a->p[1] == a->p[0]) { char op = a->p[0]; ar_store(a, nm, val + (op == '+' ? 1 : -1)); a->p += 2; return val; } return val; }
     a->bad = 1; return 0;
