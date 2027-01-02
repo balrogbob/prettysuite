@@ -1727,14 +1727,53 @@ static Func *sp_find_func(const char *name) { for (Func *f = sh.funcs; f; f = f-
 static int sp_isdigit_num(const char *s) { if (!s || !*s) return 0; if (*s == '-' || *s == '+') s++; if (!*s) return 0; while (*s) if (!isdigit((unsigned char)*s++)) return 0; return 1; }
 static int test_expr(char **a, int n);
 static char *sp_dirs_stack[64]; static int sp_dirs_count = 0;
+static char *sp_logical_abs_path(const char *base, const char *arg)
+{
+    PcBuf raw; memset(&raw, 0, sizeof(raw)); pc_buf_init(&raw);
+    if (arg && arg[0] == '/') pc_buf_append(&raw, arg, strlen(arg));
+    else {
+        char cw[1200]; const char *b = base;
+        if (!b || b[0] != '/') { b = getcwd(cw, sizeof(cw)) ? cw : "/"; }
+        pc_buf_append(&raw, b, strlen(b)); pc_buf_appendc(&raw, '/'); if (arg) pc_buf_append(&raw, arg, strlen(arg));
+    }
+    pc_buf_appendc(&raw, '\0'); const char *rp = raw.s ? raw.s : "/";
+    PcBuf out; memset(&out, 0, sizeof(out)); pc_buf_init(&out);
+    const char *q = rp;
+    while (*q) {
+        while (*q == '/') q++;
+        if (!*q) break;
+        const char *cs = q; while (*q && *q != '/') q++; size_t cl = (size_t)(q - cs);
+        if (cl == 1 && cs[0] == '.') continue;
+        if (cl == 2 && cs[0] == '.' && cs[1] == '.') {
+            while (out.len > 0 && out.s[out.len - 1] != '/') out.len--;
+            if (out.len > 0 && out.s[out.len - 1] == '/') out.len--;
+            continue;
+        }
+        pc_buf_appendc(&out, '/'); pc_buf_append(&out, cs, cl);
+    }
+    char *res;
+    if (out.len == 0) res = dupstr("/");
+    else { pc_buf_appendc(&out, '\0'); res = dupstr(out.s ? out.s : "/"); }
+    pc_buf_free(&out); pc_buf_free(&raw); return res;
+}
+static int sp_pwd_logical_valid(void)
+{
+    const char *pv = var_get("PWD"); if (!pv || pv[0] != '/') return 0;
+    struct stat a, b; if (stat(pv, &a) != 0 || stat(".", &b) != 0) return 0;
+    return a.st_dev == b.st_dev && a.st_ino == b.st_ino;
+}
 static int do_cd(char **v, int n)
 {
-    int i = 1;
+    int i = 1, lforce = -1;
     while (i < n && v[i][0] == '-' && v[i][1]) {
         if (!strcmp(v[i], "--")) { i++; break; }
-        if (!strcmp(v[i], "-P") || !strcmp(v[i], "-L") || !strcmp(v[i], "-e") || !strcmp(v[i], "-@")) { i++; continue; }
         if (!strcmp(v[i], "-")) break;
-        sp_err(0, "cd: invalid option: %s", v[i]); return 2;
+        int okopt = 1;
+        for (const char *oq = v[i] + 1; *oq; oq++) {
+            if (*oq == 'P') lforce = 0; else if (*oq == 'L') lforce = 1; else if (*oq == 'e' || *oq == '@') { } else { okopt = 0; break; }
+        }
+        if (!okopt) { sp_err(0, "cd: invalid option: %s", v[i]); return 2; }
+        i++;
     }
     int print_new = 0;
     const char *d = NULL;
@@ -1751,15 +1790,23 @@ static int do_cd(char **v, int n)
         d = v[i];
     }
     char *old = var_get("PWD") ? dupstr(var_get("PWD")) : NULL;
-    const char *orig_d = d; int chrc = chdir(d); int viavar = 0;
+    int logical = lforce < 0 ? ((sh.opt_extra & (1u << 20)) == 0) : lforce;
+    const char *orig_d = d; int chrc = 1; int viavar = 0; int used_logical = 0; char *ltarget = NULL;
+    struct stat dst; int dexists = d && *d && stat(d, &dst) == 0;
+    if (logical && d && *d && dexists) {
+        ltarget = sp_logical_abs_path((old && old[0] == '/') ? old : NULL, d);
+        chrc = chdir(ltarget); if (chrc == 0) used_logical = 1;
+    }
+    if (chrc != 0) chrc = chdir(d);
     if (chrc != 0 && (sp_shopt_opts & (1ULL << 29)) && d && *d) {
         const char *cv = var_get(d);
-        if (cv && *cv && chdir(cv) == 0) { chrc = 0; d = cv; viavar = 1; }
+        if (cv && *cv && chdir(cv) == 0) { chrc = 0; d = cv; viavar = 1; used_logical = 0; if (logical) { free(ltarget); ltarget = sp_logical_abs_path((old && old[0] == '/') ? old : NULL, cv); used_logical = 1; } }
     }
-    if (chrc != 0) { sp_err(0, "cd: %s: %s", orig_d, strerror(errno)); free(old); return 1; }
+    if (chrc != 0) { sp_err(0, "cd: %s: %s", orig_d, strerror(errno)); free(old); free(ltarget); return 1; }
     char nb[1200]; int got = getcwd(nb, sizeof(nb)) != NULL;
-    if (got) { if (old) var_set("OLDPWD", old, 0); var_set("PWD", nb, 0); if (print_new || viavar) printf("%s\n", nb); if (sp_dirs_count > 0) { free(sp_dirs_stack[0]); sp_dirs_stack[0] = dupstr(nb); } }
-    free(old); return 0;
+    const char *newname = (got && used_logical && ltarget && ltarget[0] == '/') ? ltarget : (got ? nb : (ltarget ? ltarget : ""));
+    if (got || (used_logical && ltarget)) { if (old) var_set("OLDPWD", old, 0); var_set("PWD", newname, 0); if (viavar) printf("%s\n", d); else if (print_new) printf("%s\n", newname); if (sp_dirs_count > 0) { free(sp_dirs_stack[0]); sp_dirs_stack[0] = dupstr(newname); } }
+    free(old); free(ltarget); return 0;
 }
 static int test_is_unary2(const char *op)
 {
@@ -2994,7 +3041,7 @@ static int builtin(char **v, int n, Cmd *node)
         if (vname) { fclose(out); var_set(vname, capbuf ? capbuf : "", 0); free(capbuf); }
         return perr ? 1 : 0;
     }
-    if (!strcmp(c, "pwd")) { int pfi = 1; while (pfi < n && v[pfi][0] == '-' && v[pfi][1]) { if (!strcmp(v[pfi], "--")) { pfi++; break; } for (const char *q = v[pfi] + 1; *q; q++) if (*q != 'L' && *q != 'P') { sp_err(node->line, "pwd: -%c: invalid option", *q); return 2; } pfi++; } char b[1200]; if (getcwd(b, sizeof(b))) printf("%s\n", b); else return 1; return 0; }
+    if (!strcmp(c, "pwd")) { int pfi = 1, physical = 0; while (pfi < n && v[pfi][0] == '-' && v[pfi][1]) { if (!strcmp(v[pfi], "--")) { pfi++; break; } for (const char *q = v[pfi] + 1; *q; q++) { if (*q == 'P') physical = 1; else if (*q == 'L') physical = 0; else { sp_err(node->line, "pwd: -%c: invalid option", *q); return 2; } } pfi++; } if (!physical && sp_pwd_logical_valid()) { printf("%s\n", var_get("PWD")); return 0; } char b[1200]; if (getcwd(b, sizeof(b))) printf("%s\n", b); else return 1; return 0; }
     if (!strcmp(c, "cd")) return do_cd(v, n);
     if (!strcmp(c, "test")) return do_test(v + 1, n - 1);
     if (!strcmp(c, "[")) return do_test(v, n);
