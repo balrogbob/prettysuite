@@ -341,3 +341,30 @@ tablepretty --xlsx-to-csv book.xlsx --output report.csv --delimiter ';'
 - `--delimiter CHAR|NAME` defaults to comma and accepts a single character or `tab`/`tsv`, `comma`/`csv`, `pipe`/`psv`, `semicolon`, `space` (also `--delimiter=...`). `-o FILE` / `--output FILE` are aliases for the positional output; `--xlsx-to-csv=FILE` is also accepted.
 - Errors go to stderr with a non-zero exit code: missing input (2), non-`.xlsx` input (2), invalid/unknown option (2), unreadable/corrupt workbook (1), unknown worksheet, out-of-range index (2), conflicting selectors (2), or output write failure (1).
 - Verified on the native Windows binary against `examples/sample.xlsx`: stdout and file output are byte-identical CSV (Budget: formulas recalculated to 91 / 119.88 / 210.88 with ISO dates and `Approved,TRUE`), `--list-sheets` prints `Budget` and `Notes`, named/indexed Notes export quotes the embedded comma, tab conversion writes real tabs, and all error cases above return the documented codes. The binary is rebuilt from the same 15 sources as the GUI and the change is shared by Windows and Linux builds.
+
+
+### Export visible rows headlessly (Round 242)
+
+Table mode now has a scriptable counterpart to GUI Save: `--export-visible FILE` writes a header row (when present) followed only by the data rows currently visible after an optional filter and sort. It is read-only on the source table and does not open a window, load fonts or require a display.
+
+```sh
+# all rows, delimiter follows output extension (.csv/.tsv/.tab/.psv/.scsv); '-' is stdout
+tablepretty --export-visible - report.csv
+# case-insensitive substring across all columns
+tablepretty --export-visible - --filter eng report.csv
+# restrict the filter to a 1-based column index or a header name
+tablepretty --export-visible - --filter a --filter-col Name report.csv
+tablepretty --export-visible - --filter sales --filter-col 2 report.csv
+# numeric-aware stable sort by header or 1-based/index syntax; asc default
+tablepretty --export-visible - --sort Score report.csv
+tablepretty --export-visible - --sort Score:desc report.csv
+tablepretty --export-visible - --sort '#3' --sort-dir desc report.csv
+# combine: filter first, then order the visible rows
+tablepretty --export-visible out.tsv --filter eng --sort Score:desc report.csv
+```
+
+- `--export-visible FILE` accepts `FILE` or `--export-visible=FILE`; `-` writes to stdout using the input delimiter. Files use `tp_delim_for_path` (`.tsv/.tab` tab, `.psv` pipe, `.scsv` semicolon, otherwise the input delimiter) and `pc_write_file_atomic`.
+- `--filter QUERY` is the same case-insensitive substring match as the GUI filter. `--filter-col COLUMN` scopes it to one column (1-based number, `#N`, or case-insensitive header name) and requires a non-empty query. With `--no-header`, rows are data only and no header is synthesized.
+- `--sort COLUMN[:asc|desc]` or `--sort-col` sorts only the visible view with `tp_sort_order` (numeric-aware, stable, blanks last), so unlike GUI Sort it does not rewrite the source table. `--sort-dir asc|desc` sets direction; `#N`/plain `N` selects 1-based columns, names resolve against the header. Filtering runs before sorting; a zero-match filter exports just the header (if any).
+- These view options are valid only with `--export-visible`; usage errors exit 2 (`--filter` without export, missing input/values, invalid direction). Runtime errors such as unknown column, invalid non-numeric index, missing input file or write failure exit 1 with a `tablepretty:` stderr message and no stdout.
+- Verification: `tests/test_table_visible_export.py` runs the same **22 checks** on native Windows and Linux ELF (unfiltered identity/source unchanged, all-column and scoped case-insensitive filters by name/index, numeric asc/desc/`#3`, filter+sort, header-only zero matches, TSV file atomic output, headerless `--no-header`, and all nine error cases). Both native and Linux binaries were rebuilt; all 23 Linux apps still compile.

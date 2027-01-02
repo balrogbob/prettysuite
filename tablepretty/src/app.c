@@ -1495,6 +1495,126 @@ static char parse_delim_arg(const char *arg)
     return '\0';
 }
 
+/* Resolve a CLI column selector: 1-based index, #index, or header name. */
+static int table_cli_column(const Table *t, const char *arg, int *out,
+                            char *err, size_t errcap)
+{
+    if (!arg || !arg[0]) { snprintf(err, errcap, "a column selector is empty"); return -1; }
+    const char *p = arg[0] == '#' ? arg + 1 : arg;
+    int all_digits = *p != '\0';
+    for (const char *q = p; *q; q++) if (!isdigit((unsigned char)*q)) { all_digits = 0; break; }
+    if (all_digits || arg[0] == '#') {
+        char *end = NULL;
+        long v = strtol(p, &end, 10);
+        if (!all_digits || !end || *end || v < 1 || v > t->ncols) {
+            snprintf(err, errcap, "column '%s' is not a valid 1-based index (table has %d columns)",
+                     arg, t->ncols);
+            return -1;
+        }
+        *out = (int)(v - 1);
+        return 0;
+    }
+    if (t->has_header && t->nrows > 0) {
+        for (int c = 0; c < t->ncols; c++)
+            if (!strcasecmp(tp_cell(t, 0, c), arg)) { *out = c; return 0; }
+    }
+    snprintf(err, errcap, "no column matches '%s' (use a 1-based index or a header name)", arg);
+    return -1;
+}
+
+static int table_cli_export_visible(App *s, const char *out, const char *query,
+                                    const char *filter_col_arg, const char *sort_arg,
+                                    const char *sort_dir_arg, char *err, size_t errcap)
+{
+    int filter_col = -1;
+    if (filter_col_arg) {
+        if (table_cli_column(&s->table, filter_col_arg, &filter_col, err, errcap) != 0) return -1;
+        if (!query || !query[0]) {
+            snprintf(err, errcap, "--filter-col requires a non-empty --filter QUERY");
+            return -1;
+        }
+    }
+    int sort_col = -1, sort_dir = 1;
+    char colspec[256];
+    colspec[0] = '\0';
+    if (sort_arg) {
+        const char *colon = strrchr(sort_arg, ':');
+        if (colon && colon[1] &&
+            (!strcasecmp(colon + 1, "asc") || !strcasecmp(colon + 1, "desc") ||
+             !strcasecmp(colon + 1, "ascending") || !strcasecmp(colon + 1, "descending"))) {
+            size_t n = (size_t)(colon - sort_arg);
+            if (n == 0 || n >= sizeof(colspec)) {
+                snprintf(err, errcap, "invalid --sort column selector");
+                return -1;
+            }
+            memcpy(colspec, sort_arg, n);
+            colspec[n] = '\0';
+            sort_dir = (!strcasecmp(colon + 1, "desc") || !strcasecmp(colon + 1, "descending")) ? -1 : 1;
+        } else {
+            if (strlen(sort_arg) >= sizeof(colspec)) {
+                snprintf(err, errcap, "--sort column name is too long");
+                return -1;
+            }
+            strcpy(colspec, sort_arg);
+        }
+        if (colspec[0] && table_cli_column(&s->table, colspec, &sort_col, err, errcap) != 0) return -1;
+        if (colspec[0] && sort_dir_arg) {
+            if (!strcasecmp(sort_dir_arg, "asc") || !strcasecmp(sort_dir_arg, "ascending")) sort_dir = 1;
+            else if (!strcasecmp(sort_dir_arg, "desc") || !strcasecmp(sort_dir_arg, "descending")) sort_dir = -1;
+            else { snprintf(err, errcap, "--sort-dir must be asc or desc (got '%s')", sort_dir_arg); return -1; }
+        }
+    } else if (sort_dir_arg) {
+        snprintf(err, errcap, "--sort-dir requires --sort COLUMN");
+        return -1;
+    }
+    if (query && query[0]) {
+        if (strlen(query) >= sizeof(s->query)) {
+            snprintf(err, errcap, "--filter query is too long (maximum %d bytes)", (int)sizeof(s->query) - 1);
+            return -1;
+        }
+        strcpy(s->query, query);
+        s->scope_column = filter_col >= 0;
+        s->filter_col = filter_col >= 0 ? filter_col : 0;
+    }
+    tp_app_rebuild_view(s);
+    int *order = NULL;
+    int norder = s->nview;
+    if (norder > 0) {
+        order = (int *)malloc(sizeof(int) * (size_t)norder);
+        if (!order) { snprintf(err, errcap, "out of memory exporting visible rows"); return -1; }
+        memcpy(order, s->view, sizeof(int) * (size_t)norder);
+        if (sort_col >= 0) tp_sort_order(&s->table, order, norder, sort_col, sort_dir);
+    }
+    Table vis;
+    tp_table_init(&vis);
+    int rc = tp_reorder_table(&s->table, order, norder, &vis, err, errcap);
+    free(order);
+    if (rc != 0) return -1;
+    char *data = NULL;
+    size_t len = 0;
+    char delim = strcmp(out, "-") ? tp_delim_for_path(out, s->delimiter) : s->delimiter;
+    if (!delim) delim = ',';
+    rc = tp_serialize_dsv(&vis, delim, &data, &len);
+    tp_table_free(&vis);
+    if (rc != 0) { snprintf(err, errcap, "out of memory serializing visible rows"); return -1; }
+    rc = 0;
+    if (!strcmp(out, "-")) {
+        if ((len && fwrite(data, 1, len, stdout) != len) || fflush(stdout) != 0) {
+            snprintf(err, errcap, "could not write visible rows to standard output");
+            rc = -1;
+        }
+    } else {
+        char full[TP_PATH_MAX];
+        if (resolve_path(out, full, sizeof(full), err, errcap) != 0) rc = -1;
+        else if (pc_write_file_atomic(full, data, len, err, errcap) != 0) {
+            if (!err[0]) snprintf(err, errcap, "could not write %s", out);
+            rc = -1;
+        }
+    }
+    free(data);
+    return rc;
+}
+
 static void print_help(void)
 {
     printf(
@@ -1516,6 +1636,14 @@ static void print_help(void)
 "  --width N               Window width (default: 1280, minimum 940)\n"
 "  --height N              Window height (default: 840, minimum 620)\n"
 "  --render OUT.png        Render the current table offscreen to PNG and exit\n"
+"  --export-visible FILE   Headless: export header + currently visible data rows to\n"
+"                          FILE (atomic; '-' writes stdout). Delimiter follows the\n"
+"                          output extension, or the input delimiter for stdout.\n"
+"  --filter QUERY          With --export-visible: case-insensitive substring filter\n"
+"  --filter-col COLUMN     Restrict --filter to a 1-based column or header name\n"
+"  --sort COLUMN[:asc|desc]  With --export-visible: sort visible data rows by the\n"
+"                          1-based column or header name (numeric-aware, stable)\n"
+"  --sort-dir asc|desc     Direction for --sort when no :asc/:desc suffix is given\n"
 "  --version               Print the version\n"
 "  --help                  Show this help\n"
 "\n"
@@ -1560,6 +1688,12 @@ int main(int argc, char **argv)
     const char *file_arg = NULL;
     const char *theme_arg = "light";
     const char *render_out = NULL;
+    const char *export_out = NULL;
+    const char *filter_query = NULL;
+    const char *filter_col_arg = NULL;
+    const char *sort_col_arg = NULL;
+    const char *sort_dir_arg = NULL;
+    int have_view_opt = 0;
     char delim_opt = 0;
     int has_header = 1;
     int width = 1280, height = 840;
@@ -1576,6 +1710,19 @@ int main(int argc, char **argv)
             continue;
         }
         if (!strcmp(a, "--no-header")) { has_header = 0; continue; }
+        if (!strcmp(a, "--export-visible") || !strcmp(a, "--filter") ||
+            !strcmp(a, "--filter-col") || !strcmp(a, "--sort") ||
+            !strcmp(a, "--sort-col") || !strcmp(a, "--sort-dir")) {
+            if (i + 1 >= argc) { fprintf(stderr, "tablepretty: %s needs a value\n", a); return 2; }
+            const char *v = argv[++i];
+            if (!strcmp(a, "--export-visible")) export_out = v;
+            else if (!strcmp(a, "--filter")) { filter_query = v; have_view_opt = 1; }
+            else if (!strcmp(a, "--filter-col")) { filter_col_arg = v; have_view_opt = 1; }
+            else if (!strcmp(a, "--sort")) { sort_col_arg = v; have_view_opt = 1; }
+            else if (!strcmp(a, "--sort-col")) { sort_col_arg = v; have_view_opt = 1; }
+            else { sort_dir_arg = v; have_view_opt = 1; }
+            continue;
+        }
         if (!strcmp(a, "--delimiter") || !strcmp(a, "--theme") || !strcmp(a, "--render") ||
             !strcmp(a, "--width") || !strcmp(a, "--height")) {
             if (i + 1 >= argc) { fprintf(stderr, "tablepretty: %s needs a value\n", a); return 2; }
@@ -1605,6 +1752,12 @@ int main(int argc, char **argv)
         }
         if (!strncmp(a, "--theme=", 8)) { theme_arg = a + 8; continue; }
         if (!strncmp(a, "--render=", 9)) { render_out = a + 9; continue; }
+        if (!strncmp(a, "--export-visible=", 17)) { export_out = a + 17; continue; }
+        if (!strncmp(a, "--filter=", 9)) { filter_query = a + 9; have_view_opt = 1; continue; }
+        if (!strncmp(a, "--filter-col=", 13)) { filter_col_arg = a + 13; have_view_opt = 1; continue; }
+        if (!strncmp(a, "--sort=", 7)) { sort_col_arg = a + 7; have_view_opt = 1; continue; }
+        if (!strncmp(a, "--sort-col=", 11)) { sort_col_arg = a + 11; have_view_opt = 1; continue; }
+        if (!strncmp(a, "--sort-dir=", 11)) { sort_dir_arg = a + 11; have_view_opt = 1; continue; }
         if (!strncmp(a, "--width=", 8) || !strncmp(a, "--height=", 9)) {
             const char *v = strchr(a, '=') + 1;
             long long n = 0;
@@ -1627,6 +1780,14 @@ int main(int argc, char **argv)
     }
     if (strcmp(theme_arg, "light") != 0 && strcmp(theme_arg, "dark") != 0) {
         fprintf(stderr, "tablepretty: --theme must be light or dark\n");
+        return 2;
+    }
+    if (have_view_opt && !export_out) {
+        fprintf(stderr, "tablepretty: --filter and --sort options require --export-visible\n");
+        return 2;
+    }
+    if (export_out && !file_arg) {
+        fprintf(stderr, "tablepretty: --export-visible needs an input table\n");
         return 2;
     }
 
@@ -1669,6 +1830,20 @@ int main(int argc, char **argv)
             free(s);
             return 1;
         }
+    }
+
+    if (export_out) {
+        char ex_err[512] = "";
+        if (table_cli_export_visible(s, export_out, filter_query, filter_col_arg,
+                                     sort_col_arg, sort_dir_arg, ex_err, sizeof(ex_err)) != 0) {
+            fprintf(stderr, "tablepretty: %s\n", ex_err[0] ? ex_err : "visible export failed");
+            app_free(s);
+            free(s);
+            return 1;
+        }
+        app_free(s);
+        free(s);
+        return 0;
     }
 
     if (font_init(NULL) != 0) {

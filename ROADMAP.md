@@ -829,9 +829,10 @@ ODS and richer workbook features remain optional backlog.
 - [ ] Optional ODS read/write and richer workbook features (merged cells, more
   number formats, styling) later only if worthwhile.
 - [ ] Minor table-mode follow-ups from the README limits: typed column format
-  display/alignment (number right-alignment), saved sort/filter presets,
-  range selection, export-visible-rows option, larger undo budgets for small
-  tables.
+  display/alignment (number right-alignment), saved sort/filter presets, range
+  selection, larger undo budgets for small tables. *(Headless
+  `--export-visible` with `--filter`/`--filter-col`/`--sort`/`--sort-dir` is
+  implemented and tested on Windows + Linux, Round 242.)*
 
 ### checksumpretty (shipped)
 
