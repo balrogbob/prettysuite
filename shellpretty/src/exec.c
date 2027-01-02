@@ -266,7 +266,7 @@ static char *sp_dyn_bashopts(void)
 
 static const char *sp_ro_names[256]; static int sp_ro_count = 0;
 static const char *sp_int_names[256]; static int sp_int_count = 0; static int sp_in_int_assign = 0;
-static char sp_ar_detail[640]; static int sp_ar_depth = 0;
+static char sp_ar_detail[640]; static int sp_ar_depth = 0; static int sp_no_tilde_expand = 0;
 static void sp_ar_lit_error(const char *kind, const char *src, const char *start, const char *end)
 {
     if (!src) src = "";
@@ -710,7 +710,7 @@ static long long ar_cond(Ar *a)
             }
         } else {
             a->bad = 1;
-            if (!sp_ar_detail[0]) { const char *end = a->src + strlen(a->src); while (end > tstart && isspace((unsigned char)end[-1])) end--; sp_ar_syn_error("`:' expected for conditional expression", a->src, tstart, end); }
+            if (!sp_ar_detail[0]) { const char *end = a->src + strlen(a->src); while (end > tstart && isspace((unsigned char)end[-1])) end--; const char *ts = tstart, *te = end; if (te > ts) { if (te[-1] == ')') ts = te - 1; else { const char *q = te; while (q > ts && (isalnum((unsigned char)q[-1]) || q[-1] == '_' || q[-1] == '@')) q--; if (q < te) ts = q; } } sp_ar_syn_error("`:' expected for conditional expression", a->src, ts, te); }
         }
         if (c) a->noeval = 1;
         long long f = ar_assign(a);
@@ -748,7 +748,37 @@ static long long ar_assign(Ar *a)
 }
 static long long ar_comma(Ar *a) { long long v = ar_assign(a); for (;;) { ar_ws(a); if (*a->p == ',') { a->p++; v = ar_assign(a); } else return v; } }
 static long long ar_expr(Ar *a) { return ar_comma(a); }
-static long long arith(const char *s, int *bad) { int top = sp_ar_depth == 0; if (top) sp_ar_detail[0] = 0; sp_ar_depth++; Ar a = { s, 0, 0, s }; long long v = ar_expr(&a); ar_ws(&a); if (*a.p) { a.bad = 1; if (!sp_ar_detail[0]) { const char *end = s + strlen(s); while (end > a.p && (end[-1] == '\n' || end[-1] == '\r')) end--; static const char *assignops[] = { "<<=", ">>=", "+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=", NULL }; int isassign = (*a.p == '=' && a.p[1] != '='); for (int ai = 0; !isassign && assignops[ai]; ai++) if (!strncmp(a.p, assignops[ai], strlen(assignops[ai]))) isassign = 1; if (isassign) sp_ar_syn_error("attempted assignment to non-variable", s, a.p, end); else sp_ar_syn_error("arithmetic syntax error in expression", s, a.p, end); } } sp_ar_depth--; if (bad) *bad = a.bad; return v; }
+static long long arith(const char *s, int *bad)
+{
+    int top = sp_ar_depth == 0; if (top) sp_ar_detail[0] = 0;
+    sp_ar_depth++;
+    Ar a = { s, 0, 0, s };
+    long long v = ar_expr(&a);
+    ar_ws(&a);
+    if (*a.p) {
+        a.bad = 1;
+        if (!sp_ar_detail[0]) {
+            const char *end = s + strlen(s); while (end > a.p && (end[-1] == '\n' || end[-1] == '\r')) end--;
+            if (*a.p == '=' && a.p[1] != '=') sp_ar_syn_error("attempted assignment to non-variable", s, a.p, end);
+            else sp_ar_syn_error("arithmetic syntax error in expression", s, a.p, end);
+        }
+    }
+    const char *detok = strstr(sp_ar_detail, "error token is ");
+    if (detok) { detok += strlen("error token is "); if (*detok == '"') detok++; }
+    if (a.bad && strstr(sp_ar_detail, "operand expected") && detok && *detok == '=') {
+        static const char *copops[] = { "<<=", ">>=", "+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=", NULL };
+        const char *hit = NULL;
+        for (const char *q = s; *q && !hit; q++) for (int ci = 0; copops[ci]; ci++) { size_t ol = strlen(copops[ci]); if (!strncmp(q, copops[ci], ol)) { hit = q; break; } }
+        if (hit) {
+            int var_lhs = 0;
+            if (hit > s) { const char *b = hit; while (b > s && (isalnum((unsigned char)b[-1]) || b[-1] == '_')) b--; if (b < hit && (isalpha((unsigned char)*b) || *b == '_')) var_lhs = 1; }
+            if (!var_lhs) { const char *end = s + strlen(s); while (end > hit && (end[-1] == '\n' || end[-1] == '\r')) end--; sp_ar_syn_error("attempted assignment to non-variable", s, hit, end); }
+        }
+    }
+    sp_ar_depth--;
+    if (bad) *bad = a.bad;
+    return v;
+}
 
 /* ----------------------------- expansion ----------------------------- */
 typedef struct { char **v; int n, cap; } SV;
@@ -1308,7 +1338,7 @@ static char *param_expand(const char *raw, size_t *used, int *quoted)
             const char *s = p + 2; int depth2 = 0;
             while (*s) { if (*s == '(') depth2++; else if (*s == ')') { if (depth2 == 0) break; depth2--; } s++; }
             size_t n = (size_t)(s - (p + 2)); char a[512]; if (n >= sizeof(a)) n = sizeof(a) - 1; memcpy(a, p + 2, n); a[n] = 0;
-            char *ea = expand_one(a); int bad = 0; long long v = arith(ea, &bad); free(ea);
+            int nt_save = sp_no_tilde_expand; sp_no_tilde_expand = 1; char *ea = expand_one(a); sp_no_tilde_expand = nt_save; int bad = 0; long long v = arith(ea, &bad); free(ea);
             if (bad) { if (!(sh.exit_req && sh.exit_code == 127)) { if (sp_ar_detail[0]) sp_err(sp_line, "%s", sp_ar_detail); else sp_err(sp_line, "arithmetic syntax error: %s", a); sh.exit_req = 1; sh.exit_code = 1; } return dupstr(""); }
             snprintf(scratch, sizeof(scratch), "%lld", v); *used = (size_t)((s - p) + 2); return dupstr(scratch);
         }
@@ -1476,7 +1506,7 @@ static void expand_add(const char *raw, SV *out, int heredoc_mode)
         if (c == '`') {
             const char *e = strchr(p + 1, '`'); if (e) { size_t n = (size_t)(e - p - 1); char *code = malloc(n + 1); memcpy(code, p + 1, n); code[n] = 0; char *v = command_subst(code); free(code); append_piece(&cur, &has, v, !sp_no_split, out); free(v); p = e + 1; continue; }
         }
-        if (c == '~' && p == raw) {
+        if (c == '~' && p == raw && !sp_no_tilde_expand) {
             if (p[1] == '\0' || p[1] == '/') { char *home = var_get("HOME"); if (home) { pc_buf_append(&cur, home, strlen(home)); p++; has = 1; continue; } }
             else if (p[1] == '+' && (p[2] == '\0' || p[2] == '/')) { char *pw = var_get("PWD"); if (pw) { pc_buf_append(&cur, pw, strlen(pw)); p += 2; has = 1; continue; } }
             else if (p[1] == '-' && (p[2] == '\0' || p[2] == '/')) { char *ow = var_get("OLDPWD"); if (ow) { pc_buf_append(&cur, ow, strlen(ow)); p += 2; has = 1; continue; } }
