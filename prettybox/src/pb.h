@@ -94,6 +94,7 @@ int pb_uname(int argc, char **argv, const char *name);
 int pb_id(int argc, char **argv, const char *name);
 int pb_whoami(int argc, char **argv, const char *name);
 int pb_date(int argc, char **argv, const char *name);
+int pb_neobalrog(int argc, char **argv, const char *name);
 
 /* Filesystem/expression applets */
 int pb_test(int argc, char **argv, const char *name);

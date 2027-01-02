@@ -733,7 +733,7 @@ verified; see [`prettybox/README.md`](prettybox/README.md).
   is implemented and tested, Round 253; binary-file options remain backlog.)*
 - [x] Installer/profile alias symlinks/wrappers for a pretty-only PATH (suite
   root `install.ps1`/`install.sh` create `.cmd` wrappers or relative symlinks
-  for all 66 modes, plus `env-pretty` private PATH profiles); natural-language/
+  for all 69 modes, plus `env-pretty` private PATH profiles); natural-language/
   relative `date` phrases, regex `expr :`, `tail -f`, `sort -m/-z`,
   `cp` ownership/xattrs and other options listed in `prettybox/README.md`
   limits remain backlog.
@@ -1849,6 +1849,8 @@ replace them, or change their windowless behaviour.
 
 ## `prettybox`: BusyBox-style CLI binary (v1 shipped)
 
+**Round 254 addition:** the original **`neobalrog`** system-information fetch applet joins prettybox as mode 69, with Pretty Suite gem artwork, OS/kernel/architecture/uptime/shell/terminal/CPU/memory/runtime fields on Linux and native Windows BP, ANSI color, plain and `--json` output. No external neofetch dependency is used.
+
 A single multi-call executable, compiled with AndoC, providing CLI-only GNU
 utility modes for scripting and "pretty-only" installs, with no GUI. **v1 is
 implemented and verified** (see *Recently shipped applications* and
@@ -1879,7 +1881,7 @@ roadmap scope.
   limits).
 - [x] Installer creates alias symlinks/wrappers in a private Pretty Suite
   `PATH` (`install.ps1` `.cmd` wrappers, `install.sh` relative symlinks for all
-  66 modes), and sourceable `env-pretty` profile helpers let a pretty-only
+  69 modes), and sourceable `env-pretty` profile helpers let a pretty-only
   environment use either `prettybox <mode>` or direct utility names.
 - [x] Tests: reference output for common flags, edge cases, pipelines, binary
   data, large files, and strict no-GPL-dependency checks (system coreutils
