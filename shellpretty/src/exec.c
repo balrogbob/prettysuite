@@ -2472,10 +2472,28 @@ static void sp_print_decl_flags(const char *name, char *out, size_t cap)
 static void sp_print_var_decl(const char *name, const char *kw)
 {
     Var *va = vfind(name); if (!va) return; char flags[8]; sp_print_decl_flags(name, flags, sizeof(flags));
+    const unsigned char *val = (const unsigned char *)(va->val ? va->val : "");
+    int ansi = 0; for (const unsigned char *q = val; *q; q++) if (*q < 0x20 || *q == 0x7f) { ansi = 1; break; }
+    if (ansi) {
+        printf("%s %s %s=$'", kw, flags, name);
+        for (const unsigned char *q = val; *q; q++) {
+            unsigned char c = *q;
+            if (c == '\\') fputs("\\\\", stdout);
+            else if (c == '\'') fputs("\\'", stdout);
+            else if (c == '\a') fputs("\\a", stdout); else if (c == '\b') fputs("\\b", stdout);
+            else if (c == '\t') fputs("\\t", stdout); else if (c == '\n') fputs("\\n", stdout);
+            else if (c == '\v') fputs("\\v", stdout); else if (c == '\f') fputs("\\f", stdout);
+            else if (c == '\r') fputs("\\r", stdout); else if (c == 0x1b) fputs("\\E", stdout);
+            else if (c < 0x20 || c == 0x7f) printf("\\%03o", (unsigned)c);
+            else putchar(c);
+        }
+        printf("'\n");
+        return;
+    }
     printf("%s %s %s=\"", kw, flags, name);
-    for (const unsigned char *q = (const unsigned char *)(va->val ? va->val : ""); *q; q++) {
+    for (const unsigned char *q = val; *q; q++) {
         if (*q == '\\' || *q == '"' || *q == '$' || *q == '`') { putchar('\\'); putchar(*q); }
-        else if (*q == '\n') printf("\\n"); else if (*q == '\t') printf("\\t"); else putchar(*q);
+        else putchar(*q);
     }
     printf("\"\n");
 }
@@ -2606,7 +2624,7 @@ static void sp_mark_ro_func(const char *name) { if (!sp_is_ro_func(name) && sp_r
 static int sp_do_decl(Cmd *node, char **v, int n, int readonly_mode)
 {
     const char *kw = readonly_mode ? "readonly" : ((!strcmp(v[0], "typeset")) ? "typeset" : "declare");
-    const char *outkw = readonly_mode ? "declare" : kw;
+    const char *outkw = "declare";
     int pf = 0, xf = 0, rf = readonly_mode, iflag = 0, i = 1;
     int unmark_int = 0, unexp = 0, uf = 0, lf = 0, unmark_upper = 0, unmark_lower = 0, nf = 0, unmark_ref = 0, Fflag = 0, tf = 0, unmark_trace = 0, lfflag = 0;
     if (!readonly_mode) {
