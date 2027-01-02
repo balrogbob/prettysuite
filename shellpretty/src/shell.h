@@ -24,7 +24,7 @@ typedef struct Cmd {
 } Cmd;
 
 typedef struct Var { char *name, *val; int exported; struct Var *next; } Var;
-typedef struct Func { char *name; Cmd *body; struct Func *next; int trace; } Func;
+typedef struct Func { char *name; Cmd *body; struct Func *next; int trace; int exported; } Func;
 typedef struct Local { char *name, *val; int had; int had_int, had_ro, had_exp, had_u, had_l, had_ref; int canceled; unsigned long scope; struct Local *next; } Local;
 typedef struct Shell {
     Var *vars; Func *funcs;

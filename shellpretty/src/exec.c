@@ -2782,6 +2782,32 @@ static void sp_print_func_def(Func *f)
     if (b && sp_pretty_supported(b)) sp_pretty_stmt(b, 1, 0);
     printf("}\n");
 }
+static void sp_print_func_attr(Func *f)
+{
+    int ro = sp_is_ro_func(f->name), tr = f->trace, ex = f->exported;
+    if (!ro && !tr && !ex) return;
+    printf("declare -f");
+    if (ro) putchar('r');
+    if (tr) putchar('t');
+    if (ex) putchar('x');
+    printf(" %s\n", f->name);
+}
+static int sp_list_exported_funcs(void)
+{
+    const char *names[256]; int n = 0;
+    for (Func *f = sh.funcs; f && n < 256; f = f->next) if (f->exported) names[n++] = f->name;
+    qsort(names, (size_t)n, sizeof(names[0]), sp_alias_cmp);
+    for (int k = 0; k < n; k++) { Func *ff = sp_find_func(names[k]); if (ff) { sp_print_func_def(ff); sp_print_func_attr(ff); } }
+    return 0;
+}
+static int sp_list_ro_funcs(void)
+{
+    const char *names[256]; int n = 0;
+    for (int k = 0; k < sp_ro_func_count; k++) if (sp_find_func(sp_ro_funcs[k]) && n < 256) names[n++] = sp_ro_funcs[k];
+    qsort(names, (size_t)n, sizeof(names[0]), sp_alias_cmp);
+    for (int k = 0; k < n; k++) { Func *ff = sp_find_func(names[k]); if (ff) { sp_print_func_def(ff); sp_print_func_attr(ff); } }
+    return 0;
+}
 static int sp_do_decl(Cmd *node, char **v, int n, int readonly_mode)
 {
     const char *kw = readonly_mode ? "readonly" : ((!strcmp(v[0], "typeset")) ? "typeset" : "declare");
@@ -2818,21 +2844,35 @@ static int sp_do_decl(Cmd *node, char **v, int n, int readonly_mode)
             i++;
         }
         if (rfunc) {
-            if (i >= n) return 0;
+            if (i >= n) return sp_list_ro_funcs();
+            if (pf) return 0;
             int frc = 0; for (; i < n; i++) { if (!sp_find_func(v[i])) { sp_err(node->line, "readonly: %s: not a function", v[i]); frc = 1; } else sp_mark_ro_func(v[i]); }
             return frc;
         }
     }
     if (uf && lf) { uf = 0; lf = 0; }
-    if (lfflag && !tf && !unmark_trace) {
+    if (lfflag) {
+        int attrmode = xf || unexp || rf || tf || unmark_trace;
+        if (attrmode) {
+            if (i >= n) return 0;
+            int frc = 0;
+            for (; i < n; i++) {
+                Func *ff = sp_find_func(v[i]);
+                if (!ff) { sp_err(node->line, "%s: %s: not a function", kw, v[i]); frc = 1; continue; }
+                if (xf) ff->exported = 1; else if (unexp) ff->exported = 0;
+                if (rf) sp_mark_ro_func(v[i]);
+                if (tf) ff->trace = 1; else if (unmark_trace) ff->trace = 0;
+            }
+            return frc;
+        }
         if (i >= n) {
             const char *fnames[256]; int fn = 0; for (Func *f = sh.funcs; f && fn < 256; f = f->next) fnames[fn++] = f->name;
             qsort(fnames, (size_t)fn, sizeof(fnames[0]), sp_alias_cmp);
-            for (int k = 0; k < fn; k++) { Func *ff = sp_find_func(fnames[k]); if (ff) sp_print_func_def(ff); }
+            for (int k = 0; k < fn; k++) { Func *ff = sp_find_func(fnames[k]); if (ff) { sp_print_func_def(ff); sp_print_func_attr(ff); } }
             return 0;
         }
         int frc = 0;
-        for (; i < n; i++) { Func *ff = sp_find_func(v[i]); if (!ff) { sp_err(node->line, "%s: %s: not found", kw, v[i]); frc = 1; } else sp_print_func_def(ff); }
+        for (; i < n; i++) { Func *ff = sp_find_func(v[i]); if (!ff) { sp_err(node->line, "%s: %s: not found", kw, v[i]); frc = 1; } else { sp_print_func_def(ff); if (pf) sp_print_func_attr(ff); } }
         return frc;
     }
     if (Fflag) {
@@ -3619,11 +3659,12 @@ static int builtin(char **v, int n, Cmd *node)
             }
             i++;
         }
+        if (i >= n && funcs) { if (!noexp) return sp_list_exported_funcs(); return 0; }
         if (i >= n && pf && !funcs && !noexp) { sp_list_exported(); return 0; }
         if (i >= n && !funcs && !noexp) { sp_list_exported(); return 0; }
         int rc = 0;
         for (; i < n; i++) {
-            if (funcs) { if (!sp_find_func(v[i])) { sp_err(node->line, "export: %s: not a function", v[i]); rc = 1; } continue; }
+            if (funcs) { Func *ff = sp_find_func(v[i]); if (!ff) { sp_err(node->line, "export: %s: not a function", v[i]); rc = 1; } else ff->exported = noexp ? 0 : 1; continue; }
             char *eq = strchr(v[i], '=');
             size_t xnl = eq ? (size_t)(eq - v[i]) : strlen(v[i]); int xok = xnl > 0 && (isalpha((unsigned char)v[i][0]) || v[i][0] == '_');
             for (size_t xk = 1; xok && xk < xnl; xk++) if (!isalnum((unsigned char)v[i][xk]) && v[i][xk] != '_') xok = 0;
@@ -5267,7 +5308,7 @@ static int eval_inner(Cmd *c)
         }
         free(w); return rc;
     }
-    case C_FUNC: { if (sp_is_ro_func(c->name)) { sp_err(c->line, "%s: readonly function", c->name); return 1; } Func *oldf = sp_find_func(c->name); Func *f = calloc(1, sizeof(Func)); f->name = dupstr(c->name); f->body = c->left; f->next = sh.funcs; f->trace = oldf ? oldf->trace : 0; sh.funcs = f; return 0; }
+    case C_FUNC: { if (sp_is_ro_func(c->name)) { sp_err(c->line, "%s: readonly function", c->name); return 1; } Func *oldf = sp_find_func(c->name); if (oldf) { oldf->body = c->left; return 0; } Func *f = calloc(1, sizeof(Func)); f->name = dupstr(c->name); f->body = c->left; f->next = sh.funcs; f->trace = 0; f->exported = 0; sh.funcs = f; return 0; }
     case C_TEST2: {
         int n = c->nw; char **v = (char **)calloc((size_t)(n > 0 ? n : 1), sizeof(char *));
         int want_pat = 0;
