@@ -66,6 +66,10 @@ static int sp_in_sig_trap = 0;
 static char *sp_exec_argv0_override = NULL;
 static int sp_exec_login_flag = 0;
 static int sp_exec_clear_env_flag = 0;
+static char *sp_trap_debug = NULL;
+static int sp_in_debug_trap = 0;
+static unsigned char sp_ret_frame_armed[128];
+static int sp_return_prev_status = 0;
 #ifndef __ANDOC_WINDOWS__
 static int sp_child_proc = 0;
 static void sp_enter_child(void) { if (!sp_child_proc) { setpgid(0, 0); } sp_child_proc = 1; }
@@ -3533,8 +3537,10 @@ static int builtin(char **v, int n, Cmd *node)
     }
     if (!strcmp(c, "trap")) {
         if (n == 1) {
-            sp_trap_print(sh.trap_exit, "EXIT"); sp_trap_print(sh.trap_err, "ERR"); sp_trap_print(sh.trap_ret, "RETURN");
+            sp_trap_print(sh.trap_exit, "EXIT");
             for (int sn = 1; sn <= 64; sn++) if (sp_sig_traps[sn]) { char cb[32]; sp_sig_canonical(sn, cb, sizeof(cb)); sp_trap_print(sp_sig_traps[sn], cb); }
+            if (sp_trap_debug) sp_trap_print(sp_trap_debug, "DEBUG");
+            sp_trap_print(sh.trap_err, "ERR"); sp_trap_print(sh.trap_ret, "RETURN");
             return 0;
         }
         if (n >= 2 && !strcmp(v[1], "-l")) {
@@ -3557,14 +3563,17 @@ static int builtin(char **v, int n, Cmd *node)
         if (!strcmp(v[1], "-p")) {
             int rc = 0;
             if (n == 2) {
-                sp_trap_print(sh.trap_exit, "EXIT"); sp_trap_print(sh.trap_err, "ERR"); sp_trap_print(sh.trap_ret, "RETURN");
+                sp_trap_print(sh.trap_exit, "EXIT");
                 for (int sn = 1; sn <= 64; sn++) if (sp_sig_traps[sn]) { char cb[32]; sp_sig_canonical(sn, cb, sizeof(cb)); sp_trap_print(sp_sig_traps[sn], cb); }
+                if (sp_trap_debug) sp_trap_print(sp_trap_debug, "DEBUG");
+                sp_trap_print(sh.trap_err, "ERR"); sp_trap_print(sh.trap_ret, "RETURN");
                 return 0;
             }
             for (int i = 2; i < n; i++) {
                 if (!strcmp(v[i], "EXIT") || !strcmp(v[i], "0")) sp_trap_print(sh.trap_exit, "EXIT");
                 else if (!strcmp(v[i], "ERR")) sp_trap_print(sh.trap_err, "ERR");
                 else if (!strcmp(v[i], "RETURN")) sp_trap_print(sh.trap_ret, "RETURN");
+                else if (!strcmp(v[i], "DEBUG")) sp_trap_print(sp_trap_debug, "DEBUG");
                 else { int sn = sp_sig_num_from_spec(v[i]); if (sn > 0) { if (sp_sig_traps[sn]) { char cb[32]; sp_sig_canonical(sn, cb, sizeof(cb)); sp_trap_print(sp_sig_traps[sn], cb); } } else { sp_err(node->line, "trap: %s: invalid signal specification", v[i]); rc = 1; } }
             }
             return rc;
@@ -3578,9 +3587,15 @@ static int builtin(char **v, int n, Cmd *node)
             const char *tgt = v[tj]; if (!strcmp(tgt, "0")) tgt = "EXIT";
             char **slot = NULL;
             if (!strcmp(tgt, "EXIT")) slot = &sh.trap_exit; else if (!strcmp(tgt, "ERR")) slot = &sh.trap_err; else if (!strcmp(tgt, "RETURN")) slot = &sh.trap_ret;
-            if (slot) {
+            if (!strcmp(tgt, "DEBUG")) {
+                free(sp_trap_debug); sp_trap_debug = NULL;
+                if (!isreset && action) sp_trap_debug = dupstr(action);
+            } else if (slot) {
                 free(*slot); *slot = NULL;
                 if (!isreset && action) *slot = dupstr(action);
+                if (slot == &sh.trap_ret && !isreset && action && action[0] && sh.func_depth > 0) {
+                    for (int rd = 1; rd <= sh.func_depth && rd < 128; rd++) sp_ret_frame_armed[rd] = 1;
+                }
             } else { int sn = sp_sig_num_from_spec(tgt); if (sn > 0) { free(sp_sig_traps[sn]); sp_sig_traps[sn] = NULL; if (!isreset && action) sp_sig_traps[sn] = dupstr(action); sp_sig_install(sn, sp_sig_traps[sn]); } else { sp_err(node->line, "trap: %s: invalid signal specification", tgt); trc = 1; } }
         }
         return trc;
@@ -3593,7 +3608,7 @@ static int builtin(char **v, int n, Cmd *node)
         if (!strcmp(c, "break")) sh.brk = lvl; else sh.cont = lvl;
         return 0;
     }
-    if (!strcmp(c, "return")) { if (sh.func_depth <= 0 && sp_source_depth <= 0) { sp_err(node->line, "return: can only `return' from a function or sourced script"); return 2; } int rv; if (n > 1) { char *re = NULL; errno = 0; long rlong = strtol(v[1], &re, 10); if (re == v[1] || (re && *re)) { sp_err(node->line, "return: %s: numeric argument required", v[1]); rv = 2; } else rv = (int)(((rlong % 256) + 256) % 256); } else rv = sh.status & 255; sh.ret_code = rv; sh.ret_flag = 1; return rv; }
+    if (!strcmp(c, "return")) { if (sh.func_depth <= 0 && sp_source_depth <= 0) { sp_err(node->line, "return: can only `return' from a function or sourced script"); return 2; } int rv; if (n > 1) { char *re = NULL; errno = 0; long rlong = strtol(v[1], &re, 10); if (re == v[1] || (re && *re)) { sp_err(node->line, "return: %s: numeric argument required", v[1]); rv = 2; } else rv = (int)(((rlong % 256) + 256) % 256); } else rv = sh.status & 255; sp_return_prev_status = sh.status & 255; sh.ret_code = rv; sh.ret_flag = 1; return rv; }
     if (!strcmp(c, "local")) {
         if (sh.func_depth <= 0) { sp_err(node->line, "local: can only be used in a function"); return 1; }
         int l_int = 0, l_ro = 0, l_x = 0, l_u = 0, l_l = 0, l_n = 0, l_p = 0, li = 1;
@@ -3993,6 +4008,7 @@ static int eval_simple(Cmd *c)
         char **oldargs = sh.args; int oldn = sh.nargs; char *old0 = sh.arg0;
         char *oldfn = var_get("FUNCNAME"); char *oldfnv = oldfn ? dupstr(oldfn) : NULL; var_set("FUNCNAME", fn->name, 0);
         sh.args = words + 1; sh.nargs = nw_exp - 1; sh.arg0 = argv0; sh.func_depth++;
+        if (sh.func_depth < 128) sp_ret_frame_armed[sh.func_depth] = (unsigned char)((sh.opt_extra & (1u << 5)) != 0);
         char *fp_old[32]; int fp_had[32], fp_exp[32];
         for (int fk = 0; fk < np && fk < 32; fk++) { char *ov = var_get(prefix_names[fk]); fp_had[fk] = ov != NULL; fp_old[fk] = ov ? dupstr(ov) : NULL; Var *fv = vfind(prefix_names[fk]); fp_exp[fk] = fv ? fv->exported : 0; var_set(prefix_names[fk], prefix_vals[fk], 1); }
         int call_pushed = 0;
@@ -4014,10 +4030,13 @@ static int eval_simple(Cmd *c)
         }
         int rc = fredfail ? 1 : eval_cmd(fn->body);
         if (c->redirs && !fredfail) { fflush(stdout); for (int k = 0; k < 3; k++) if (fsave[k] >= 0) { dup2(fsave[k], k); close(fsave[k]); } }
-        sh.func_depth--; if (!fredfail && sh.ret_flag) { rc = sh.ret_code; sh.ret_flag = 0; }
-        if (!fredfail && sh.trap_ret && sh.trap_ret[0] && !sp_in_ret_trap) {
+        int ret_arm_here = (sh.func_depth > 0 && sh.func_depth < 128) ? sp_ret_frame_armed[sh.func_depth] : 0;
+        if (sh.func_depth > 0 && sh.func_depth < 128) sp_ret_frame_armed[sh.func_depth] = 0;
+        int had_explicit_ret = sh.ret_flag;
+        sh.func_depth--; if (!fredfail && had_explicit_ret) { rc = sh.ret_code; sh.ret_flag = 0; }
+        if (!fredfail && ret_arm_here && sh.trap_ret && sh.trap_ret[0] && !sp_in_ret_trap) {
             char *tc = dupstr(sh.trap_ret); sp_in_ret_trap = 1; char te[256]; Cmd *tr = NULL;
-            if (parse_script(tc, &tr, te, sizeof(te)) == 0) { int sv = sh.status; sh.status = rc; eval_cmd(tr); sh.status = sv; }
+            if (parse_script(tc, &tr, te, sizeof(te)) == 0) { int sv = sh.status; sh.status = had_explicit_ret ? sp_return_prev_status : rc; eval_cmd(tr); sh.status = sv; }
             sp_in_ret_trap = 0; free(tc);
         }
         while (sh.locals != marker) {
@@ -4692,6 +4711,20 @@ static int eval_inner(Cmd *c)
     }
     return 0;
 }
+static void sp_run_debug_trap(Cmd *c)
+{
+    if (!sp_trap_debug || !sp_trap_debug[0] || sp_in_debug_trap || sh.func_depth != 0) return;
+    if (!c || c->kind != C_SIMPLE) return;
+    PcBuf cb; memset(&cb, 0, sizeof(cb)); pc_buf_init(&cb);
+    for (int i = 0; i < c->nw; i++) { if (i) pc_buf_appendc(&cb, ' '); pc_buf_append(&cb, c->words[i].raw, strlen(c->words[i].raw)); }
+    pc_buf_appendc(&cb, '\0'); const char *ct = cb.s ? cb.s : "";
+    sp_in_debug_trap = 1;
+    var_set("BASH_COMMAND", ct, 0);
+    char *act = dupstr(sp_trap_debug); int sv = sh.status; char e[256]; Cmd *tr = NULL;
+    if (parse_script(act, &tr, e, sizeof(e)) == 0) eval_cmd(tr);
+    sh.status = sv;
+    free(act); pc_buf_free(&cb); sp_in_debug_trap = 0;
+}
 static void sp_check_pending_traps(void)
 {
     if (sp_in_sig_trap) return;
@@ -4715,6 +4748,8 @@ int eval_cmd(Cmd *c)
     if (!c) return 0;
     if (!sp_in_sig_trap) sp_check_pending_traps();
     if (sp_noexec()) { sh.status = 0; return 0; }
+    if (sh.exit_req) return sh.exit_code;
+    if (c->kind == C_SIMPLE && !sp_in_debug_trap) sp_run_debug_trap(c);
     if (sh.exit_req) return sh.exit_code;
     if (sp_eval_depth == 0) sp_err_trap_ran = 0;
     sp_eval_depth++;
