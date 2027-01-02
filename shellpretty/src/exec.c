@@ -768,6 +768,21 @@ static char *sp_trans_E(const char *s)
                 if (k > 0) pc_buf_appendc(&b, (char)v); else { pc_buf_appendc(&b, '\\'); pc_buf_appendc(&b, 'x'); }
                 break;
             }
+            case 'u': case 'U': {
+                int v = 0, k = 0, md = c == 'u' ? 4 : 8;
+                while (k < md && isxdigit((unsigned char)*p)) { unsigned char d = (unsigned char)*p++; v = v * 16 + (d <= '9' ? d - '0' : (tolower(d) - 'a' + 10)); k++; }
+                if (k > 0) { char u8[5]; int un = pc_utf8_encode((unsigned)v, u8); if (un > 0) pc_buf_append(&b, u8, (size_t)un); }
+                else { pc_buf_appendc(&b, '\\'); pc_buf_appendc(&b, (char)c); }
+                break;
+            }
+            case 'c': {
+                if (*p) {
+                    unsigned char cc = (unsigned char)*p++;
+                    if (cc == '?') pc_buf_appendc(&b, 0x7f);
+                    else { int cv = (cc >= 'a' && cc <= 'z') ? cc - 'a' + 1 : (cc & 0x1f); if (cv) pc_buf_appendc(&b, (char)cv); }
+                } else { pc_buf_appendc(&b, '\\'); pc_buf_appendc(&b, 'c'); }
+                break;
+            }
             default:
                 if (c >= '0' && c <= '7') { int v = c - '0', k = 1; while (k < 3 && *p >= '0' && *p <= '7') { v = v * 8 + (*p++ - '0'); k++; } pc_buf_appendc(&b, (char)(v & 0xff)); }
                 else { pc_buf_appendc(&b, '\\'); pc_buf_appendc(&b, (char)c); }
@@ -776,11 +791,59 @@ static char *sp_trans_E(const char *s)
     }
     size_t n = b.len; char *r = pc_buf_take(&b, &n); return r ? r : dupstr("");
 }
+static int sp_utf8_decode_one(const unsigned char *q, unsigned *cp)
+{
+    unsigned c = q[0];
+    if (c < 0x80) { *cp = c; return 1; }
+    if (c >= 0xC2 && c <= 0xDF && (q[1] & 0xC0) == 0x80) { *cp = ((c & 0x1F) << 6) | (q[1] & 0x3F); return 2; }
+    if (c >= 0xE0 && c <= 0xEF && (q[1] & 0xC0) == 0x80 && (q[2] & 0xC0) == 0x80) {
+        unsigned v = ((c & 0x0F) << 12) | ((q[1] & 0x3F) << 6) | (q[2] & 0x3F);
+        if (v >= 0x800) { *cp = v; return 3; }
+    }
+    if (c >= 0xF0 && c <= 0xF4 && (q[1] & 0xC0) == 0x80 && (q[2] & 0xC0) == 0x80 && (q[3] & 0xC0) == 0x80) {
+        unsigned v = ((c & 0x07) << 18) | ((q[1] & 0x3F) << 12) | ((q[2] & 0x3F) << 6) | (q[3] & 0x3F);
+        if (v >= 0x10000 && v <= 0x10FFFF) { *cp = v; return 4; }
+    }
+    return 0;
+}
+static unsigned sp_case_map_cp(unsigned cp, int upper)
+{
+    if (cp >= 'a' && cp <= 'z') return upper ? cp - 32 : cp;
+    if (cp >= 'A' && cp <= 'Z') return upper ? cp : cp + 32;
+    if (upper) {
+        if ((cp >= 0xE0 && cp <= 0xF6) || (cp >= 0xF8 && cp <= 0xFE)) return cp - 0x20;
+        if (cp == 0xFF) return 0x178;
+        if (cp == 0x3C2) return 0x3A3;
+        if (cp >= 0x3B1 && cp <= 0x3CB) return cp - 0x20;
+        if (cp >= 0x430 && cp <= 0x44F) return cp - 0x20;
+        if (cp == 0x451) return 0x401;
+    } else {
+        if ((cp >= 0xC0 && cp <= 0xD6) || (cp >= 0xD8 && cp <= 0xDE)) return cp + 0x20;
+        if (cp >= 0x391 && cp <= 0x3AB) return cp + 0x20;
+        if (cp >= 0x410 && cp <= 0x42F) return cp + 0x20;
+        if (cp == 0x401) return 0x451;
+    }
+    return cp;
+}
+static void sp_case_append(PcBuf *b, unsigned cp, const unsigned char *orig, int olen)
+{
+    char ub[5]; int un = pc_utf8_encode(cp, ub);
+    if (un > 0) pc_buf_append(b, ub, (size_t)un); else pc_buf_append(b, (const char *)orig, (size_t)olen);
+}
 static char *sp_trans_case(const char *s, int mode)
 {
-    size_t n = strlen(s); char *r = (char *)malloc(n + 1);
-    for (size_t i = 0; i < n; i++) { unsigned char c = (unsigned char)s[i]; if (mode == 0) r[i] = (char)toupper(c); else if (mode == 1) r[i] = (char)tolower(c); else r[i] = (i == 0 ? (char)toupper(c) : (char)c); }
-    r[n] = 0; return r;
+    PcBuf b; memset(&b, 0, sizeof(b)); pc_buf_init(&b);
+    const unsigned char *p = (const unsigned char *)s; int first = 1;
+    while (*p) {
+        unsigned cp = 0; int n = sp_utf8_decode_one(p, &cp);
+        if (n <= 0) { pc_buf_appendc(&b, (char)*p++); first = 0; continue; }
+        unsigned out = cp;
+        if (mode == 0) out = sp_case_map_cp(cp, 1);
+        else if (mode == 1) out = sp_case_map_cp(cp, 0);
+        else if (first) out = sp_case_map_cp(cp, 1);
+        sp_case_append(&b, out, p, n); p += n; first = 0;
+    }
+    size_t bl = b.len; char *r = pc_buf_take(&b, &bl); return r ? r : dupstr("");
 }
 static char *sp_trans_A(const char *name, const char *val)
 {
@@ -938,6 +1001,17 @@ static char *param_expand(const char *raw, size_t *used, int *quoted)
             char cop = *caseop; *caseop = 0; char *v = var_get(expr); if (!v) return dupstr("");
             int all = caseop[1] == cop; const char *pstr = caseop + (all ? 2 : 1);
             char *pat = *pstr ? expand_one_mode(pstr, 1) : NULL; PcBuf cb; memset(&cb, 0, sizeof(cb)); pc_buf_init(&cb); int done = 0;
+            if (!pat) {
+                const unsigned char *q = (const unsigned char *)v;
+                while (*q) {
+                    unsigned cp = 0; int qn = sp_utf8_decode_one(q, &cp);
+                    if (qn <= 0) { pc_buf_appendc(&cb, (char)*q); q++; done = 1; continue; }
+                    unsigned out = cp;
+                    if (all || !done) out = sp_case_map_cp(cp, cop == '^');
+                    sp_case_append(&cb, out, q, qn); q += qn; done = 1;
+                }
+                size_t cl = cb.len; char *cr = pc_buf_take(&cb, &cl); return cr ? cr : dupstr("");
+            }
             for (const unsigned char *q = (const unsigned char *)v; *q; q++) {
                 int match = 1; if (pat) { char oc[2] = { (char)*q, 0 }; match = glob_match(pat, oc); }
                 unsigned char oc = *q;
@@ -1017,7 +1091,7 @@ static char *param_expand(const char *raw, size_t *used, int *quoted)
                 for (int j = 0; j < cnt; j++) { if (j) pc_buf_appendc(&pb, ' '); const char *aj = (st + j < 0) ? (sh.arg0 ? sh.arg0 : "shellpretty") : sh.args[st + j]; pc_buf_append(&pb, aj, strlen(aj)); }
                 size_t pl = pb.len; char *pr = pc_buf_take(&pb, &pl); return pr ? pr : dupstr("");
             }
-            char *v = var_get(expr); int snum = expr[0] != 0; for (char *dq = expr; *dq; dq++) if (!isdigit((unsigned char)*dq)) { snum = 0; break; } if (snum) { int si = atoi(expr); v = (si >= 1 && si <= sh.nargs) ? sh.args[si - 1] : NULL; } if (!v) return dupstr(""); long off = atol(colon + 1); long len = -1; char *c2 = strchr(colon + 1, ':'); int haslen = c2 != NULL; if (c2) { *c2 = 0; len = atol(c2 + 1); } long l = (long)strlen(v); if (off < 0) off = l + off; if (off < 0) off = 0; if (off > l) off = l; long take; if (!haslen) take = l - off; else if (len < 0) { long end = l + len; if (end < 0) end = 0; take = end - off; if (take < 0) take = 0; } else { take = len; if (take > l - off) take = l - off; } char *r = malloc((size_t)take + 1); memcpy(r, v + off, (size_t)take); r[take] = 0; return r; }
+            char *v = var_get(expr); int snum = expr[0] != 0; for (char *dq = expr; *dq; dq++) if (!isdigit((unsigned char)*dq)) { snum = 0; break; } if (snum) { int si = atoi(expr); v = (si >= 1 && si <= sh.nargs) ? sh.args[si - 1] : NULL; } if (!v) return dupstr(""); char *oe = colon + 1; char *c2 = NULL; int odep = 0; for (char *oq = oe; *oq; oq++) { if (*oq == '(') odep++; else if (*oq == ')' && odep > 0) odep--; else if (*oq == ':' && odep == 0) { c2 = oq; break; } } int abad = 0; if (c2) *c2 = 0; long long offll = arith(oe, &abad); long off = (long)offll; long len = -1; int haslen = c2 != NULL; if (c2) { len = (long)arith(c2 + 1, &abad); } long lbytes = (long)strlen(v); long ccount = 0; for (const unsigned char *cpq = (const unsigned char *)v; *cpq;) { unsigned dcp = 0; int dn = sp_utf8_decode_one(cpq, &dcp); cpq += dn > 0 ? dn : 1; ccount++; } int offneg = 0; if (off < 0) { off = ccount + off; if (off < 0) { off = 0; offneg = 1; } } if (off > ccount) off = ccount; long take; if (offneg) take = 0; else if (!haslen) take = ccount - off; else if (len < 0) { long end = ccount + len; if (end < 0) end = 0; take = end - off; if (take < 0) take = 0; } else { take = len; if (take > ccount - off) take = ccount - off; } const unsigned char *bp = (const unsigned char *)v; for (long k = 0; k < off && *bp; k++) { unsigned dcp = 0; int dn = sp_utf8_decode_one(bp, &dcp); bp += dn > 0 ? dn : 1; } const unsigned char *ep = bp; for (long k = 0; k < take && *ep; k++) { unsigned dcp = 0; int dn = sp_utf8_decode_one(ep, &dcp); ep += dn > 0 ? dn : 1; } size_t blen = (size_t)(ep - bp); char *r = malloc(blen + 1); memcpy(r, bp, blen); r[blen] = 0; (void)lbytes; return r; }
         /* ${a/pat/repl}, ${a//pat/repl}, ${a/#pat/repl}, ${a/%pat/repl} */
         char *slash = strchr(expr, '/');
         if (slash) {
