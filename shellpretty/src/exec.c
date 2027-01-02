@@ -2232,22 +2232,39 @@ static int sp_do_read(Cmd *node, char **v, int n)
     const char *prompt = NULL; int timeout_given = 0; double timeout_val = 0;
     while (i < n && v[i][0] == '-' && v[i][1]) {
         if (!strcmp(v[i], "--")) { i++; break; }
-        if (!strcmp(v[i], "-r")) { raw = 1; i++; continue; }
-        if (!strcmp(v[i], "-s") || !strcmp(v[i], "-e")) { i++; continue; }
-        if (!strcmp(v[i], "-p")) { if (i + 1 >= n) { sp_err(node->line, "read: -p: option requires an argument"); return 2; } prompt = v[i + 1]; i += 2; continue; }
-        if (!strcmp(v[i], "-t")) { if (i + 1 >= n) { sp_err(node->line, "read: -t: option requires an argument"); return 2; } char *tend = NULL; timeout_val = strtod(v[i + 1], &tend); if (tend == v[i + 1] || (tend && *tend) || timeout_val < 0) { sp_err(node->line, "read: %s: invalid timeout specification", v[i + 1]); return 1; } timeout_given = 1; i += 2; continue; }
-        if (!strncmp(v[i], "-t", 2) && v[i][2]) { char *tend = NULL; timeout_val = strtod(v[i] + 2, &tend); if (tend == v[i] + 2 || (tend && *tend) || timeout_val < 0) { sp_err(node->line, "read: %s: invalid timeout specification", v[i] + 2); return 1; } timeout_given = 1; i++; continue; }
-        if (!strcmp(v[i], "-u")) { if (i + 1 >= n) { sp_err(node->line, "read: -u: option requires an argument"); return 2; } rfd = atoi(v[i + 1]); i += 2; continue; }
-        if (!strcmp(v[i], "-d")) { if (i + 1 >= n) { sp_err(node->line, "read: -d: option requires an argument"); return 2; } i++; delim = v[i][0] ? (unsigned char)v[i][0] : '\0'; i++; continue; }
-        if (!strcmp(v[i], "-n") || !strcmp(v[i], "-N")) {
-            int isexact = !strcmp(v[i], "-N");
-            if (i + 1 >= n) { sp_err(node->line, "read: %s: option requires an argument", v[i]); return 2; }
-            i++; char *nend = NULL; errno = 0; long nv = strtol(v[i], &nend, 10);
-            if (nend == v[i] || (nend && *nend) || nv < 0) { sp_err(node->line, "read: %s: invalid number", v[i]); return 1; }
-            nchars = nv > 2147483647L ? 2147483647 : (int)nv; exact_n = isexact; i++; continue;
-        }
         if (!strcmp(v[i], "-")) break;
-        sp_err(node->line, "read: unsupported option %s", v[i]); return 2;
+        const char *tok = v[i]; const char *q = tok + 1; int tbad = 0;
+        while (*q) {
+            char oc = *q;
+            if (oc == 'r') { raw = 1; q++; continue; }
+            if (oc == 's' || oc == 'e') { q++; continue; }
+            if (oc == 'p' || oc == 't' || oc == 'u' || oc == 'd' || oc == 'n' || oc == 'N' || oc == 'i') {
+                const char *argval = NULL;
+                if (q[1]) { argval = q + 1; q += strlen(q); }
+                else {
+                    if (i + 1 >= n) { sp_err(node->line, "read: -%c: option requires an argument", oc); return 2; }
+                    argval = v[++i]; q++;
+                }
+                if (oc == 'p') { prompt = argval; }
+                else if (oc == 't') {
+                    char *tend = NULL; timeout_val = strtod(argval, &tend);
+                    if (tend == argval || (tend && *tend) || timeout_val < 0) { sp_err(node->line, "read: %s: invalid timeout specification", argval); return 1; }
+                    timeout_given = 1;
+                }
+                else if (oc == 'u') { rfd = atoi(argval); }
+                else if (oc == 'd') { delim = argval[0] ? (unsigned char)argval[0] : '\0'; }
+                else if (oc == 'n' || oc == 'N') {
+                    char *nend = NULL; errno = 0; long nv = strtol(argval, &nend, 10);
+                    if (nend == argval || (nend && *nend) || nv < 0) { sp_err(node->line, "read: %s: invalid number", argval); return 1; }
+                    nchars = nv > 2147483647L ? 2147483647 : (int)nv; exact_n = (oc == 'N');
+                }
+                else if (oc == 'i') { /* noninteractive: initial readline text ignored */ }
+                continue;
+            }
+            sp_err(node->line, "read: unsupported option %s", tok); tbad = 1; break;
+        }
+        if (tbad) return 2;
+        i++;
     }
     for (int vk = i; vk < n; vk++) { const char *vn = v[vk]; int okn = vn && (isalpha((unsigned char)vn[0]) || vn[0] == '_'); if (okn) for (const char *vq = vn + 1; *vq; vq++) if (!isalnum((unsigned char)*vq) && *vq != '_') { okn = 0; break; } if (!okn) { sp_err(node->line, "read: `%s': not a valid identifier", vn ? vn : ""); return 1; } }
     int rfd_bad = (rfd < 0 || fcntl(rfd, F_GETFD) < 0); int rfd_errno = errno;
