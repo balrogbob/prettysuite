@@ -53,6 +53,7 @@ typedef struct {
     int *line_len;
     int nlines;
     int src_match_line;
+    int keys_sorted;        /* 0 original, 1 ascending, -1 descending */
     JsonDiffList diffs;
     int drag_mode;
     double vscroll_grab;

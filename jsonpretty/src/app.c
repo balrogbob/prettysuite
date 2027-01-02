@@ -844,6 +844,24 @@ static void toggle_expand(JsonApp *s, PuiApp *ui, int row)
     pui_mark_dirty(ui);
 }
 
+static void sort_keys_action(JsonApp *s, PuiApp *ui, int descending)
+{
+    if (!s->doca.root) { json_status(ui, 2.0, "No JSON document to sort"); return; }
+    json_sort_keys(s->doca.root, descending);
+    if (s->docb.root) json_sort_keys(s->docb.root, descending);
+    s->keys_sorted = descending < 0 ? -1 : 1;
+    s->sel = -1;
+    s->scroll_row = 0;
+    build_source(s);
+    tree_rebuild(s, s->doca.root);
+    tree_sync_query(s);
+    json_app_layout(s, ui);
+    ensure_visible(s);
+    json_status(ui, 3.0, "Object keys sorted %s (recursive, stable)",
+                descending < 0 ? "descending" : "ascending");
+    pui_mark_dirty(ui);
+}
+
 static void cb_key(PuiApp *ui, unsigned int keysym, unsigned int state)
 {
     JsonApp *s = (JsonApp *)ui->user;
@@ -857,6 +875,7 @@ static void cb_key(PuiApp *ui, unsigned int keysym, unsigned int state)
         if (k == 'o') { s->query_focus = 0; do_open_a(s, ui); return; }
         if (k == 'd') { s->query_focus = 0; do_compare(s, ui); return; }
         if (k == 'c') { do_copy(s, ui); return; }
+        if (k == 'k') { sort_keys_action(s, ui, 0); return; }
         if (k == 'f') { s->query_focus = 1; s->qcursor = strlen(s->query); pui_mark_dirty(ui); return; }
         if (k == 'q') { pui_close(ui); return; }
     }
@@ -1185,6 +1204,9 @@ static void print_help(void)
 "  --compact             Headless compact output (no whitespace); implies headless action\n"
 "  --check               Validate only (silent); conflicts with --format/--query\n"
 "  --query PATH          Resolve PATH and print that value to stdout (headless)\n"
+"  --sort-keys[=asc|desc] Recursively sort object members by key (UTF-8 byte order);\n"
+"                        arrays keep order, duplicate keys stay stable. Applies to\n"
+"                        formatted/query output and GUI/Source/Tree views.\n"
 "  --indent 2|4|tab      Indentation for formatted/query output and GUI Source view (default 2)\n"
 "  --view tree|source|diff  Initial GUI view (default tree; two files default to diff)\n"
 "  --theme light|dark    GUI start theme (default light)\n"
@@ -1226,6 +1248,8 @@ static void print_help(void)
 "  Ctrl+C or Copy           Tree: copy selected node as compact JSON;\n"
 "                           Source: copy the whole formatted source; Diff: copy path\n"
 "  Ctrl+F, / or click field Focus the query bar\n"
+"  Ctrl+K                   Recursively sort object keys ascending (read-only view;\n"
+"                           the file on disk is never modified)\n"
 "  Enter in query bar       Tree: resolve path and select node (expanding ancestors);\n"
 "                           Source: search formatted lines (case-insensitive) and\n"
 "                           scroll/highlight the first match; Diff: select first row\n"
@@ -1269,6 +1293,7 @@ int main(int argc, char **argv)
     const char *query = NULL;
     int check = 0, do_format = 0, compact = 0;
     int indent = 2;
+    int sort_keys = 0, sort_keys_desc = 0;
     int view_arg = JP_VIEW_TREE;
     int view_set = 0;
     const char *theme_arg = "light";
@@ -1284,6 +1309,14 @@ int main(int argc, char **argv)
         if (!strcmp(a, "--format")) { do_format = 1; continue; }
         if (!strcmp(a, "--compact")) { compact = 1; continue; }
         if (!strcmp(a, "--check")) { check = 1; continue; }
+        if (!strcmp(a, "--sort-keys")) { sort_keys = 1; continue; }
+        if (!strncmp(a, "--sort-keys=", 12)) {
+            const char *v = a + 12;
+            if (!strcmp(v, "asc") || !strcmp(v, "ascending")) { sort_keys = 1; sort_keys_desc = 0; }
+            else if (!strcmp(v, "desc") || !strcmp(v, "descending")) { sort_keys = 1; sort_keys_desc = 1; }
+            else { fprintf(stderr, "jsonpretty: --sort-keys must be asc or desc (got '%s')\n", v); return 2; }
+            continue;
+        }
         if (!strcmp(a, "--query") || !strcmp(a, "--indent") || !strcmp(a, "--view") ||
             !strcmp(a, "--theme") || !strcmp(a, "--render") || !strcmp(a, "--width") ||
             !strcmp(a, "--height")) {
@@ -1395,6 +1428,7 @@ int main(int argc, char **argv)
             return 1;
         }
         free(buf);
+        if (sort_keys) json_sort_keys(doc.root, sort_keys_desc ? -1 : 1);
         if (check) {
             json_doc_free(&doc);
             return 0;
@@ -1439,6 +1473,13 @@ int main(int argc, char **argv)
     } else {
         json_doc_init(&s->doca);
         json_doc_init(&s->docb);
+    }
+    if (sort_keys && s->doca.root) {
+        json_sort_keys(s->doca.root, sort_keys_desc ? -1 : 1);
+        if (s->docb.root) json_sort_keys(s->docb.root, sort_keys_desc ? -1 : 1);
+        s->keys_sorted = sort_keys_desc ? -1 : 1;
+        build_source(s);
+        tree_rebuild(s, s->doca.root);
     }
     if (view_set && s->doca.root) {
         s->view = view_arg;

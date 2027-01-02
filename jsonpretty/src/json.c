@@ -604,6 +604,37 @@ static void format_node(const JNode *n, PcBuf *out, int indent, int level)
     }
 }
 
+void json_sort_keys(JNode *node, int descending)
+{
+    if (!node) return;
+    if (node->type == JSON_OBJECT && node->nkids > 1) {
+        /* Stable insertion sort: duplicate keys retain their original order. */
+        for (int i = 1; i < node->nkids; i++) {
+            JNode *cur = node->kids[i];
+            int j = i - 1;
+            while (j >= 0) {
+                JNode *a = node->kids[j];
+                size_t na = a->keylen, nb = cur->keylen;
+                size_t n = na < nb ? na : nb;
+                int cmp = n ? memcmp(a->key ? a->key : "", cur->key ? cur->key : "", n) : 0;
+                if (!cmp) cmp = na < nb ? -1 : (na > nb ? 1 : 0);
+                if (descending < 0) cmp = -cmp;
+                if (cmp <= 0) break;
+                node->kids[j + 1] = a;
+                j--;
+            }
+            node->kids[j + 1] = cur;
+        }
+    }
+    /* Objects and arrays both contain descendants whose members need sorting. */
+    for (int i = 0; i < node->nkids; i++) {
+        if (node->kids[i]) {
+            node->kids[i]->kid_index = i;
+            json_sort_keys(node->kids[i], descending);
+        }
+    }
+}
+
 void json_format(const JNode *node, PcBuf *out, int indent)
 {
     format_node(node, out, indent, 0);

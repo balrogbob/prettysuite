@@ -142,7 +142,7 @@ jsonpretty --query PATH [--compact] FILE
 - **Query semantics differ by view** as described (Tree exact path, Source substring search, Diff path substring jump). Tree selection updates the query bar to the canonical path unless the query field is focused.
 - **Diff** is structural: object key order and numeric formatting differences (`1` vs `1.0`) do not count; values longer than the preview cap are shown clipped; full JSON equality is exact by structure with numeric comparison via double (very large integers beyond double precision compare equal if mathematically equal numerically under double arithmetic). Added/removed subtrees are one row. Diff rows are capped at 5000.
 - **Tree** expansion state is kept per node; there is no Expand-all/Collapse-all. Very deep nodes clamp indentation but remain selectable. The root is expanded on load; all other nodes start collapsed, and path queries expand ancestors.
-- **No UTF-8 validation or Unicode case folding**; non-ASCII bytes pass through. No YAML/TOML, JSON5, JSONPath expressions, wildcards, sorting keys, editing or export besides formatted output/clipboard.
+- **No UTF-8 validation or Unicode case folding**; non-ASCII bytes pass through. No YAML/TOML, JSON5, JSONPath expressions, wildcards, editing or export besides formatted output/clipboard. (Recursive object-key sorting is available via `--sort-keys` / Ctrl+K; see Round 243 below.)
 
 ## Building, layout and tests
 
@@ -193,3 +193,13 @@ The engine suite covers scalar/container parsing, escapes and surrogate pairs, e
 ### License
 
 Original jsonpretty code is Apache-2.0 (see [`LICENSE`](LICENSE)); see [`NOTICE`](NOTICE) for stb attribution and the AndoC build credit.
+
+
+### Recursive object-key sorting (Round 243)
+
+`--sort-keys` (ascending) or `--sort-keys=desc` recurses through objects and object members inside arrays, sorting members by key in raw UTF-8 byte order (ASCII uppercase before lowercase, then non-ASCII). Array element order is never changed. Duplicate keys are stable: equal keys retain their original relative order. The input file is read-only and untouched.
+
+- Headless: applies to `--format` and `--query` output (`jsonpretty --format --compact --sort-keys data.json`; `--query .a --sort-keys`). Works with `--indent`, `--compact`; invalid `--sort-keys=sideways` exits 2.
+- GUI: `--sort-keys[=asc|desc]` sorts both loaded documents at startup and rebuilds Source/Tree; `Ctrl+K` sorts the loaded document(s) ascending at runtime and reports the status. Diff compares objects by key independent of order. The GUI remains read-only.
+- Engine: `json_sort_keys(JNode *node, int descending)` in `src/json.c` performs a stable in-place member sort, recursively updates every child `kid_index`, and leaves arrays in order.
+- Verification: `tests/test_json_sort.py` passes **14 checks on native Windows and Linux ELF** (compact/shorthand asc, explicit desc, nested arrays-of-objects, duplicate-key stability, UTF-8 key ordering, query output, original order without flag, read-only source, invalid direction, deterministic 1280×840 Source and Tree PNG renders, and visible difference from the unsorted Source render). Both native and Linux jsonpretty were rebuilt; all 23 Linux apps still compile.

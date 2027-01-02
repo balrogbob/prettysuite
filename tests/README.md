@@ -40,6 +40,7 @@ release preflight. `PRETTY_TEST_PYTHON` overrides the interpreter used by the
   round-trips on POSIX/Windows plus compilation and execution of the native C
   engine unit in `c/chk_reuse_test.c` (38 assertions for incremental verify
   cache reuse/invalidation).
+- `test_json_sort.py` — jsonpretty recursive/stable key sorting via `--sort-keys` in format/query modes and offscreen Source/Tree renders on Windows and Linux.
 - `test_table_visible_export.py` — tablepretty `--export-visible` matrix
   (unfiltered identity, scoped/global case-insensitive filters, numeric-aware
   sorting, filter+sort, header-only result, TSV atomic file, `--no-header`,
