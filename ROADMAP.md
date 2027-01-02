@@ -1174,10 +1174,12 @@ conversion; it serves the roadmap's `bcpretty`/`unitspretty` slot (no separate
   1.09 MB and Linux ELF about 474 KB.
 - [ ] Optional backlog: statement lists, user-defined functions,
   arbitrary-precision arithmetic, complex numbers, currencies/live rates, full
-  compound-unit algebra (beyond built-in speed units), auto-prefix selection,
-  configurable precision. *(Hex/binary/octal literals and `--base N` output,
+  compound-unit algebra (beyond built-in speed units), auto-prefix selection.
+  *(Hex/binary/octal literals and `--base N` output,
   bitwise/shift/complement/logical-not operators, `xor`/`bxor`, and RPN stack
-  evaluator via `--rpn` are implemented and tested, Round 245.)*
+  evaluator via `--rpn` are implemented and tested, Round 245. Decimal
+  `--precision N` (1..17 significant digits) for eval/RPN is implemented and
+  tested, Round 263; GUI precision selection remains backlog.)*
 
 ### netpretty (shipped)
 

@@ -230,3 +230,10 @@ Calculator expressions now support exact integer bit operations and explicit bas
 - Values are checked as integers in the exact double range (±2^53); fractional operands give a clear error. Signed negative values use two's-complement-style integer results (`~5` = -6, `-7 & 3` = 1).
 - Reverse-polish mode: `bcpretty --rpn "3 4 +"` (also `--rpn=...`) consumes whitespace-separated operands/operators on a stack and builds the equivalent expression, supporting `+ - * / % ^ & | << >> ~ ! neg xor bxor`, all base literals and `--base`. Stack underflow, leftover operands, empty input and non-finite/divide-by-zero errors are diagnosed. `--eval`, `--rpn` and `--convert` are mutually exclusive.
 - Verification: `tests/test_bcpretty_engine.py` passes **59 checks on native Windows and Linux ELF**: 25 existing/new expression results, six rejection cases, seven base outputs, eleven RPN results, four RPN errors and three CLI conflict/range checks. Existing exponentiation, functions, unary signs and division regression-tested; all 23 Linux apps still compile.
+
+
+### Configurable decimal output precision (Round 263)
+
+`--precision N` (or `--precision=N`) with `--eval` or `--rpn` selects significant digits for base-10 output, 1..17 (default 12, matching prior behavior). `%g`-style formatting keeps compact fixed/scientific choice, trims insignificant trailing zeros and preserves nan/inf handling. `--precision` is rejected with exit 2 for non-decimal `--base`, `--convert`, GUI invocations or values outside 1..17/non-numeric. Integer/radix output stays exact under `--base`. Existing default and all other options are unchanged.
+
+Verification: expanded `tests/test_bcpretty_engine.py` now passes **73 checks on native Windows and Linux ELF** (14 new: custom/default decimals, trimming, high precision, RPN, bounds and context conflicts). Native Windows and Linux bcpretty rebuilt; all 23 Linux apps compile.

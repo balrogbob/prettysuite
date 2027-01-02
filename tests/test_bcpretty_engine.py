@@ -83,6 +83,30 @@ def main() -> int:
     for args, rc, needle in conflicts:
         got = pt.run([exe, *args], timeout=15)
         c.ok(got.returncode == rc and needle in got.stderr, f"CLI conflict {args}")
+    for args, want in [
+        (["--eval", "1/3", "--precision", "4"], b"0.3333\n"),
+        (["--eval", "pi", "--precision=8"], b"3.1415927\n"),
+        (["--eval", "pi", "--precision", "17"], b"3.1415926535897931\n"),
+        (["--eval", "2.5", "--precision", "5"], b"2.5\n"),
+        (["--eval", "1/3", "--precision", "1"], b"0.3\n"),
+        (["--eval", "1/3"], b"0.333333333333\n"),
+        (["--rpn", "1 3 /", "--precision", "5"], b"0.33333\n"),
+        (["--rpn=2 7 *", "--precision=3"], b"14\n"),
+    ]:
+        got = pt.run([exe, *args], timeout=15)
+        c.eq((got.returncode, got.stdout, got.stderr), (0, want, b""),
+             f"decimal precision {args}")
+    for args, needle in [
+        (["--eval", "1", "--precision", "0"], b"1..17"),
+        (["--eval", "1", "--precision=18"], b"1..17"),
+        (["--eval", "1", "--precision=abc"], b"1..17"),
+        (["--eval", "1", "--base", "16", "--precision", "4"], b"base-10"),
+        (["--convert", "1 km", "--precision", "4"], b"applies only to --eval/--rpn"),
+        (["--view", "calc", "--precision", "4"], b"applies only to --eval/--rpn"),
+    ]:
+        got = pt.run([exe, *args], timeout=15)
+        c.ok(got.returncode == 2 and got.stdout == b"" and needle in got.stderr,
+             f"precision validation {args}: rc={got.returncode} err={got.stderr!r}")
     return c.report()
 
 

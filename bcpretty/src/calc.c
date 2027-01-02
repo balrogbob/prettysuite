@@ -19,12 +19,19 @@
 
 void calc_format_number(double v, char *out, size_t cap)
 {
+    calc_format_number_precision(v, 12, out, cap);
+}
+
+void calc_format_number_precision(double v, int significant, char *out, size_t cap)
+{
     if (!out || cap == 0) return;
     if (isnan(v)) { snprintf(out, cap, "nan"); return; }
     if (isinf(v)) { snprintf(out, cap, v < 0 ? "-inf" : "inf"); return; }
     if (v == 0.0) v = 0.0;
     char buf[80];
-    snprintf(buf, sizeof(buf), "%.12g", v);
+    if (significant < 1) significant = 1;
+    if (significant > 17) significant = 17;
+    snprintf(buf, sizeof(buf), "%.*g", significant, v);
     snprintf(out, cap, "%s", buf);
 }
 

@@ -22,6 +22,7 @@ typedef struct {
 } CalcResult;
 
 void calc_format_number(double v, char *out, size_t cap);
+void calc_format_number_precision(double v, int significant, char *out, size_t cap);
 int calc_eval(const char *expr, CalcVar *vars, int nvars, double ans, CalcResult *out,
               char *err, size_t errcap);
 /* Format an exact-range integer with an optional radix prefix (2:0b, 8:0o,

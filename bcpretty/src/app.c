@@ -693,6 +693,7 @@ static void print_help(void)
 "  --rpn EXPR                Headless reverse-polish Calculator (tokens separated by spaces)\n"
 "  --base N                  With --eval/--rpn: print exact-range integers in base 2..36\n"
 "                            (2/8/16 use 0b/0o/0x prefixes; default 10)\n"
+"  --precision N             Significant digits for decimal --eval/--rpn output (1..17, default 12)\n"
 "  --convert EXPR            Headless Units conversion/arithmetic\n"
 "  --view calc|units         Initial GUI view (default calc)\n"
 "  --expr EXPR               Initial GUI expression for the active view (evaluated)\n"
@@ -779,6 +780,7 @@ int main(int argc, char **argv)
     const char *eval_expr = NULL;
     const char *rpn_expr = NULL;
     int out_base = 10;
+    int precision = 12, precision_set = 0;
     const char *convert_expr = NULL;
     const char *gui_expr = NULL;
     int view = BCP_VIEW_CALC;
@@ -791,7 +793,7 @@ int main(int argc, char **argv)
         const char *a = argv[i];
         if (!strcmp(a, "--help") || !strcmp(a, "-h")) { print_help(); return 0; }
         if (!strcmp(a, "--version")) { printf("bcpretty 1.0\n"); return 0; }
-        if (!strcmp(a, "--eval") || !strcmp(a, "--rpn") || !strcmp(a, "--base") ||
+        if (!strcmp(a, "--eval") || !strcmp(a, "--rpn") || !strcmp(a, "--base") || !strcmp(a, "--precision") ||
             !strcmp(a, "--convert") || !strcmp(a, "--view") ||
             !strcmp(a, "--expr") || !strcmp(a, "--theme") || !strcmp(a, "--render") ||
             !strcmp(a, "--width") || !strcmp(a, "--height")) {
@@ -805,6 +807,14 @@ int main(int argc, char **argv)
                     fprintf(stderr, "bcpretty: --base must be an integer 2..36\n"); return 2;
                 }
                 out_base = (int)bn;
+            }
+            else if (!strcmp(a, "--precision")) {
+                long long pn = 0;
+                if (pc_parse_i64(v, &pn) != 0 || pn < 1 || pn > 17) {
+                    fprintf(stderr, "bcpretty: --precision must be an integer 1..17\n"); return 2;
+                }
+                precision = (int)pn;
+                precision_set = 1;
             }
             else if (!strcmp(a, "--convert")) convert_expr = v;
             else if (!strcmp(a, "--expr")) {
@@ -838,6 +848,15 @@ int main(int argc, char **argv)
                 fprintf(stderr, "bcpretty: --base must be an integer 2..36\n"); return 2;
             }
             out_base = (int)bn;
+            continue;
+        }
+        if (!strncmp(a, "--precision=", 12)) {
+            long long pn = 0;
+            if (pc_parse_i64(a + 12, &pn) != 0 || pn < 1 || pn > 17) {
+                fprintf(stderr, "bcpretty: --precision must be an integer 1..17\n"); return 2;
+            }
+            precision = (int)pn;
+            precision_set = 1;
             continue;
         }
         if (!strncmp(a, "--convert=", 10)) { convert_expr = a + 10; continue; }
@@ -884,6 +903,14 @@ int main(int argc, char **argv)
         fprintf(stderr, "bcpretty: --base applies only to --eval/--rpn\n");
         return 2;
     }
+    if (precision_set && (!headless || convert_expr)) {
+        fprintf(stderr, "bcpretty: --precision applies only to --eval/--rpn\n");
+        return 2;
+    }
+    if (precision_set && out_base != 10) {
+        fprintf(stderr, "bcpretty: --precision applies only to base-10 output\n");
+        return 2;
+    }
     if (headless) {
         if (gui_expr || view_set || render_out) {
             fprintf(stderr, "bcpretty: --eval/--rpn/--convert cannot be combined with --expr/--view/--render\n");
@@ -899,7 +926,8 @@ int main(int argc, char **argv)
                 return 1;
             }
             char num[80];
-            if (calc_format_radix(r.value, out_base, num, sizeof(num)) != 0) {
+            if (out_base == 10) calc_format_number_precision(r.value, precision, num, sizeof(num));
+            else if (calc_format_radix(r.value, out_base, num, sizeof(num)) != 0) {
                 fprintf(stderr, "bcpretty: base-%d output needs an integer in the exact double range\n", out_base);
                 return 1;
             }
