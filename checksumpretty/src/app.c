@@ -238,8 +238,14 @@ static void job_finish(ChkApp *s, PuiApp *ui)
         else
             chk_status(ui, 2.8, "Hashed %d file%s", n, n == 1 ? "" : "s");
     } else if (mode == CHK_JOB_VERIFY) {
-        if (mm + mi + me == 0)
+        if (mm + mi + me == 0 && s->job_reused > 0)
+            chk_status(ui, 4.0, "Verified %d file%s: all match (%d unchanged reused)",
+                       n, n == 1 ? "" : "s", s->job_reused);
+        else if (mm + mi + me == 0)
             chk_status(ui, 3.0, "Verified %d file%s: all match", n, n == 1 ? "" : "s");
+        else if (s->job_reused > 0)
+            chk_status(ui, 4.5, "Verify: %d OK, %d mismatch, %d missing, %d errors (%d unchanged reused)",
+                       mc, mm, mi, me, s->job_reused);
         else
             chk_status(ui, 4.5, "Verify: %d OK, %d mismatch, %d missing, %d errors",
                        mc, mm, mi, me);
@@ -257,11 +263,24 @@ void chk_app_start_job(ChkApp *s, PuiApp *ui, int mode)
     }
     s->job_mode = mode;
     s->job_index = 0;
+    s->job_reused = 0;
     s->job_fp = NULL;
     s->job_total = 0;
     s->job_done = 0;
     for (int i = 0; i < s->list.n; i++) {
         ChkEntry *e = &s->list.v[i];
+        e->reused = 0;
+        if (mode == CHK_JOB_VERIFY) {
+            int want = s->algo;
+            if (e->expected[0] && e->expected_algo >= CHK_MD5 && e->expected_algo <= CHK_SHA512)
+                want = e->expected_algo;
+            /* Incremental verify: unchanged files keep their previous digest
+               and judgment; changed/new/missing files take the normal path. */
+            if (chk_entry_reuse_if_unchanged(e, want)) {
+                s->job_reused++;
+                continue;
+            }
+        }
         e->actual[0] = '\0';
         e->actual_algo = -1;
         e->error[0] = '\0';
@@ -281,6 +300,7 @@ void chk_app_job_step(ChkApp *s, PuiApp *ui)
         if (!s->job_fp) {
             if (s->job_index >= s->list.n) { job_finish(s, ui); break; }
             ChkEntry *e = &s->list.v[s->job_index];
+            if (e->reused) { s->job_index++; continue; }
             FILE *fp = fopen(e->path, "rb");
             if (!fp) {
                 int er = errno;
@@ -752,6 +772,9 @@ static void print_help(void)
 "  --check MANIFEST                Open GUI with manifest entries and auto-verify\n"
 "  --write-manifest OUT            Hash inputs, write manifest, print it, exit 0\n"
 "  --verify-manifest MANIFEST      Verify manifest headlessly; exit 0 iff all match\n"
+"                                  GUI Verify reuses cached digests for unchanged\n"
+"                                  files (same regular-file size and mtime) and only\n"
+"                                  rehashes new, changed, deleted or other-algo entries.\n"
 "  --theme light|dark              Start theme (default light)\n"
 "  --width N, --height N           Window/render size (default 1280x840, minimum 940x620)\n"
 "  --render OUT.png                Render current state offscreen and exit\n"

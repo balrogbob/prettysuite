@@ -5,6 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 import hashlib
 import os
+import shutil
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / "lib"))
@@ -82,6 +83,28 @@ def main() -> int:
             got = pt.run([exe, "--verify-manifest", recur], cwd=tmp, timeout=30)
             c.eq(got.returncode, 0, f"recursive escaped names verify {got.stdout!r}")
             c.eq(got.stdout.count(b": OK\n"), 3, "three unusual names re-verified")
+            # Native engine unit test for incremental-verify cache invalidation.
+            cc = shutil.which("cc") or shutil.which("gcc")
+            if cc:
+                with pt.temp_dir("pretty-chk-engine-") as eng:
+                    binary = eng / "chk_reuse_test"
+                    got = pt.run([cc, "-std=c11", "-O2", "-Wall", "-Wextra",
+                                  "-Wno-unused-result",
+                                  "-I" + str(pt.REPO_ROOT / "checksumpretty" / "src"),
+                                  "-I" + str(pt.REPO_ROOT / "shared" / "prettycore" / "src"),
+                                  str(pt.REPO_ROOT / "tests" / "c" / "chk_reuse_test.c"),
+                                  str(pt.REPO_ROOT / "checksumpretty" / "src" / "chk.c"),
+                                  str(pt.REPO_ROOT / "checksumpretty" / "src" / "hash.c"),
+                                  str(pt.REPO_ROOT / "shared" / "prettycore" / "src" / "pc.c"),
+                                  "-o", binary], timeout=60)
+                    c.eq(got.returncode, 0, f"compile reuse engine test: {got.err[:300]}")
+                    if got.returncode == 0:
+                        ran = pt.run([binary], timeout=30)
+                        c.eq(ran.returncode, 0, f"reuse engine test exits 0: {ran.err!r}")
+                        c.eq(ran.stdout, b"OK checksum-reuse-engine: 38 checks\n",
+                             "reuse engine covers 38 assertions")
+            else:
+                print("SKIP reuse engine C unit: no C compiler on host")
         else:
             # Windows forbids newline/backslash in names: normal round trip.
             (tmp / "a.txt").write_bytes(b"alpha\n")

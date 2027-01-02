@@ -93,6 +93,13 @@ Only one mode flag (`--check`, `--write-manifest`, `--verify-manifest`) may be u
 - GNU escaped lines begin with `\` before the digest; within the path `\\` decodes to a literal backslash, `\n` to newline and `\r` to carriage return. Tabs and spaces are not escaped. Unknown or trailing escapes fail with a line number. `--write-manifest` emits this form automatically for names requiring it, and `--verify-manifest` round-trips both its own and coreutils-style escaped manifests.
 - Round 240 verification: on Linux/WSL, manifests for `plain.txt`, `back\slash.txt`, `new\nline.txt`, `car\rriage.txt` and `ta\tb.txt` matched the installed coreutils output byte-for-byte. A recursive `weirddir` with trailing-newline, leading/trailing-space and nested-backslash names wrote valid escaped lines and re-verified every entry. A tampered backslash-named file was reported `FAILED`; invalid `\q` produced a line-numbered error. Native Windows manifest write/verify/tamper and escaped-separator loading passed 6 checks; the shared `tests/test_checksum_manifests.py` module passed 14 Linux checks.
 
+
+### Incremental verification (Round 241)
+
+Pressing **Verify** (`Ctrl+R` / `F5`) in the GUI now reuses each entry's cached digest and judgment when its cached regular-file size and mtime still match a fresh `stat`. Unchanged files are not reopened or rehashed. New entries, changed size or mtime, previously missing/error entries and entries needing a different algorithm take the normal streaming hash path; a deleted file is still reported missing. The status reports how many unchanged files were reused, e.g. `Verified 2 files: all match (2 unchanged reused)`. The **Hash** button clears cached digests and rehashes everything as before, and the headless `--verify-manifest` command remains a fresh full verification.
+
+Engine API: `chk_entry_reuse_if_unchanged(entry, algorithm)` in `src/chk.c`; `ChkEntry.reused` marks entries skipped by the progressive job. Round 241 added `tests/c/chk_reuse_test.c` (compiled by the shared test module on POSIX with `gcc -Wall -Wextra`), covering unchanged reuse, digest preservation, algorithm mismatch, same-size content change with new mtime, cached mismatch reuse, independent untouched entry reuse, deletion, and a size-only change with the old mtime forced back. The native engine unit passes **38 assertions**.
+
 ## Using the GUI
 
 ### Layout

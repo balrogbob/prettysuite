@@ -877,7 +877,9 @@ progressive jobs and headless CLI write/verify. Implemented and verified; see
 - [ ] Optional backlog: merge/compare a filepretty pane/mode, selected-entry
   or two-tree compare, sorting/filter columns, re-checking changed files
   incrementally. *(GNU escaped manifest paths for newlines/backslashes/CR are
-  implemented and round-trip verified, Round 240.)*
+  implemented and round-trip verified, Round 240. Incremental GUI verification
+  reuses cached digests for unchanged size+mtime and rehashes changed entries,
+  Round 241.)*
 
 ### logpretty (shipped)
 

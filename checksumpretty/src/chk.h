@@ -35,6 +35,7 @@ typedef struct {
     char expected[129];  /* lowercase hex, empty when unknown */
     char actual[129];
     int status;
+    int reused;          /* unchanged metadata reused by incremental verify */
     int exists;
     char error[192];
 } ChkEntry;
@@ -51,6 +52,11 @@ void chk_list_clear(ChkList *l);
 void chk_list_set_base(ChkList *l, const char *dir);
 const char *chk_status_text(int status);
 void chk_entry_refresh(ChkEntry *e);
+/* Incremental verification helper: when e has a digest from a previous
+ * verification of want_algo and its regular-file size+mtime still match the
+ * cached values, keep that digest, refresh its MATCH/MISMATCH status and mark
+ * reused. Returns 1 when reused, 0 when the file must be hashed again. */
+int chk_entry_reuse_if_unchanged(ChkEntry *e, int want_algo);
 void chk_entry_apply_actual(ChkEntry *e, int algo, const char *hex);
 void chk_entry_apply_missing(ChkEntry *e, const char *msg);
 void chk_entry_apply_error(ChkEntry *e, const char *msg, int exists);

@@ -36,6 +36,10 @@ release preflight. `PRETTY_TEST_PYTHON` overrides the interpreter used by the
 - `test_editpretty_compiler.py` — built native Windows `editpretty`: real C and
   C++17 compile/link/run through `--compile --render`, every C++ extension,
   vendored runtime presence, PNG output and failed-build diagnostics.
+- `test_checksum_manifests.py` — checksumpretty GNU escaped manifest
+  round-trips on POSIX/Windows plus compilation and execution of the native C
+  engine unit in `c/chk_reuse_test.c` (38 assertions for incremental verify
+  cache reuse/invalidation).
 
 ## Synthetic-input hook
 

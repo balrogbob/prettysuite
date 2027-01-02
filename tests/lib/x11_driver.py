@@ -68,6 +68,8 @@ def _lib():
     x.XGetPixel.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_int]
     x.XGetPixel.restype = ctypes.c_ulong
     x.XDestroyImage.argtypes = [ctypes.c_void_p]
+    x.XGetWindowAttributes.argtypes = [ctypes.c_void_p, ctypes.c_ulong, ctypes.c_void_p]
+    x.XGetWindowAttributes.restype = ctypes.c_int
     x.XFlush.argtypes = [ctypes.c_void_p]
     _X = x
     return x
@@ -110,6 +112,21 @@ class _XEvent(ctypes.Union):
     _fields_ = [("type", ctypes.c_int), ("xkey", _XKeyEvent),
                 ("xbutton", _XButtonEvent), ("xmotion", _XMotionEvent),
                 ("pad", ctypes.c_ulong * 24)]
+
+
+class _XWindowAttributes(ctypes.Structure):
+    _fields_ = [("x", ctypes.c_int), ("y", ctypes.c_int),
+                ("width", ctypes.c_int), ("height", ctypes.c_int),
+                ("border_width", ctypes.c_int), ("depth", ctypes.c_int),
+                ("visual", ctypes.c_void_p), ("root", ctypes.c_ulong),
+                ("class_", ctypes.c_int), ("bit_gravity", ctypes.c_int),
+                ("win_gravity", ctypes.c_int), ("backing_store", ctypes.c_int),
+                ("backing_planes", ctypes.c_ulong), ("backing_pixel", ctypes.c_ulong),
+                ("save_under", ctypes.c_int), ("colormap", ctypes.c_ulong),
+                ("map_installed", ctypes.c_int), ("map_state", ctypes.c_int),
+                ("all_event_masks", ctypes.c_long), ("your_event_mask", ctypes.c_long),
+                ("do_not_propagate_mask", ctypes.c_long), ("override_redirect", ctypes.c_int),
+                ("screen", ctypes.c_void_p)]
 
 
 def png_from_rgb(path: Path, width: int, height: int, rgb_rows: list[bytes]) -> None:
@@ -167,7 +184,7 @@ class X11Driver:
     def _find(self, win: int, needle: str, depth: int) -> int:
         if depth > 7:
             return 0
-        if needle.lower() in self.window_name(win).lower():
+        if needle.lower() in self.window_name(win).lower() and self.is_viewable(win):
             return win
         r = ctypes.c_ulong()
         p = ctypes.c_ulong()
@@ -185,6 +202,13 @@ class X11Driver:
             if children:
                 self.X.XFree(children)
         return 0
+
+    def is_viewable(self, win: int) -> bool:
+        """True when the window is mapped/viewable (2 = IsViewable)."""
+        attrs = _XWindowAttributes()
+        if not self.X.XGetWindowAttributes(self.dpy, win, ctypes.byref(attrs)):
+            return False
+        return attrs.map_state == 2
 
     def geometry(self, win: int) -> tuple[int, int]:
         r = ctypes.c_ulong()

@@ -37,6 +37,7 @@ typedef struct ChkApp {
     int scroll_row;
     int job_mode;
     int job_index;
+    int job_reused;
     FILE *job_fp;
     ChkHash job_hash;
     unsigned char job_buf[CHK_APP_BUFSZ];

@@ -375,6 +375,20 @@ void chk_entry_refresh(ChkEntry *e)
     }
 }
 
+int chk_entry_reuse_if_unchanged(ChkEntry *e, int want_algo)
+{
+    if (!e || !e->path || !e->actual[0] || e->actual_algo != want_algo) return 0;
+    struct stat st;
+    if (stat(e->path, &st) != 0 || !S_ISREG(st.st_mode)) return 0;
+    if (e->size != (uint64_t)st.st_size || e->mtime != (int64_t)st.st_mtime) return 0;
+    e->reused = 1;
+    e->exists = 1;
+    e->error[0] = '\0';
+    e->status = CHK_HASHED;
+    chk_entry_refresh(e);
+    return 1;
+}
+
 void chk_entry_apply_actual(ChkEntry *e, int algo, const char *hex)
 {
     if (!e) return;
