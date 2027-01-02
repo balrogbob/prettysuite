@@ -3631,8 +3631,8 @@ static int builtin(char **v, int n, Cmd *node)
         }
         return rc;
     }
-    if (!strcmp(c, "shift")) { long k = 1; if (n > 1) { char *se = NULL; errno = 0; k = strtol(v[1], &se, 10); if (se == v[1] || (se && *se)) { sp_err(node->line, "shift: %s: numeric argument required", v[1]); return 2; } } if (k < 0 || k > sh.nargs) { sp_err(node->line, "shift: %s: shift count out of range", n > 1 ? v[1] : "1"); return 1; } sh.args += (int)k; sh.nargs -= (int)k; return 0; }
-    if (!strcmp(c, "exit")) { int xc; if (n > 1) { char *xe = NULL; errno = 0; long xv = strtol(v[1], &xe, 10); if (xe == v[1] || (xe && *xe)) { sp_err(node->line, "exit: %s: numeric argument required", v[1]); return 2; } xc = (int)(((xv % 256) + 256) % 256); } else xc = sh.status & 255; sh.exit_code = xc; sh.exit_req = 1; return xc; }
+    if (!strcmp(c, "shift")) { int si = 1; if (si < n && !strcmp(v[si], "--")) si++; long long k = 1; if (si < n) { char *se = NULL; errno = 0; k = strtoll(v[si], &se, 10); if (se == v[si] || (se && *se) || errno == ERANGE) { sp_err(node->line, "shift: %s: numeric argument required", v[si]); return 2; } } if (k < 0) { sp_err(node->line, "shift: %s: shift count out of range", si < n ? v[si] : "1"); return 1; } if (k > sh.nargs) return 1; sh.args += (int)k; sh.nargs -= (int)k; return 0; }
+    if (!strcmp(c, "exit")) { int xi = 1; if (xi < n && !strcmp(v[xi], "--")) xi++; int xc; if (xi < n) { char *xe = NULL; errno = 0; long long xv = strtoll(v[xi], &xe, 10); if (xe == v[xi] || (xe && *xe) || errno == ERANGE) { sp_err(node->line, "exit: %s: numeric argument required", v[xi]); return 2; } xc = (int)(((xv % 256) + 256) % 256); } else xc = sh.status & 255; sh.exit_code = xc; sh.exit_req = 1; return xc; }
     if (!strcmp(c, "set")) {
         int sawdd = 0, i = 1;
         while (i < n) {
@@ -3971,14 +3971,19 @@ static int builtin(char **v, int n, Cmd *node)
         return trc;
     }
     if (!strcmp(c, "break") || !strcmp(c, "continue")) {
-        int lvl = n > 1 ? atoi(v[1]) : 1;
-        if (n > 1) { char *endp; long lv = strtol(v[1], &endp, 10); if (!v[1][0] || *endp || lv < 1) { sp_err(node->line, "%s: %s: invalid loop level", c, v[1]); return 1; } lvl = (int)lv; }
+        int bi = 1; if (bi < n && !strcmp(v[bi], "--")) bi++;
         if (sh.loop_depth <= 0) { sp_err(node->line, "%s: only meaningful in a `for', `while', or `until' loop", c); return 0; }
-        if (lvl > sh.loop_depth) lvl = sh.loop_depth;
+        int lvl = 1;
+        if (bi < n) {
+            char *endp = NULL; errno = 0; long long lv = strtoll(v[bi], &endp, 10);
+            if (endp == v[bi] || (endp && *endp) || errno == ERANGE) { sp_err(node->line, "%s: %s: numeric argument required", c, v[bi]); sh.exit_req = 1; sh.exit_code = 2; return 2; }
+            if (lv < 1) { sp_err(node->line, "%s: %s: loop count out of range", c, v[bi]); sh.brk = 1; return 1; }
+            lvl = lv > sh.loop_depth ? sh.loop_depth : (int)lv;
+        }
         if (!strcmp(c, "break")) sh.brk = lvl; else sh.cont = lvl;
         return 0;
     }
-    if (!strcmp(c, "return")) { if (sh.func_depth <= 0 && sp_source_depth <= 0) { sp_err(node->line, "return: can only `return' from a function or sourced script"); return 2; } int rv; if (n > 1) { char *re = NULL; errno = 0; long rlong = strtol(v[1], &re, 10); if (re == v[1] || (re && *re)) { sp_err(node->line, "return: %s: numeric argument required", v[1]); rv = 2; } else rv = (int)(((rlong % 256) + 256) % 256); } else rv = sh.status & 255; sp_return_prev_status = sh.status & 255; sh.ret_code = rv; sh.ret_flag = 1; return rv; }
+    if (!strcmp(c, "return")) { if (sh.func_depth <= 0 && sp_source_depth <= 0) { sp_err(node->line, "return: can only `return' from a function or sourced script"); return 2; } int rv; int ri = 1; if (ri < n && !strcmp(v[ri], "--")) ri++; if (ri < n) { char *re = NULL; errno = 0; long long rlong = strtoll(v[ri], &re, 10); if (re == v[ri] || (re && *re) || errno == ERANGE) { sp_err(node->line, "return: %s: numeric argument required", v[ri]); rv = 2; } else rv = (int)(((rlong % 256) + 256) % 256); } else rv = sh.status & 255; sp_return_prev_status = sh.status & 255; sh.ret_code = rv; sh.ret_flag = 1; return rv; }
     if (!strcmp(c, "local")) {
         if (sh.func_depth <= 0) { sp_err(node->line, "local: can only be used in a function"); return 1; }
         int l_int = 0, l_ro = 0, l_x = 0, l_u = 0, l_l = 0, l_n = 0, l_p = 0, l_g = 0, li = 1;
