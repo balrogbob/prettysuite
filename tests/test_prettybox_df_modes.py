@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+import os
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / "lib"))
@@ -133,6 +134,42 @@ def main() -> int:
             got, out = run(bad, ".")
             c.ok(got.returncode == 1 and out == "" and needle in got.stderr,
                  f"reject {bad}: {got.stderr!r}")
+        if os.name == "nt":
+            for flag in ("-a", "--all", "-l", "--local", "-al"):
+                got, out = run(flag)
+                c.eq((got.returncode, got.stderr, len(out.splitlines())), (0, b"", 2),
+                     f"native {flag} falls back to current filesystem only")
+                c.ok("/" in out.splitlines()[1] or ":" in out.splitlines()[1],
+                     f"native {flag} reports current mount")
+        else:
+            got, out = run("-a")
+            lines = out.splitlines()
+            c.ok(got.returncode == 0 and got.stderr == b"" and len(lines) > 3,
+                 "Linux -a enumerates mount table")
+            got, out = run("--all", "--output=fstype,target")
+            rows = out.splitlines()[1:]
+            types = {line.split()[0] for line in rows if len(line.split()) == 2}
+            c.ok(got.returncode == 0 and len(rows) > 2, "--all --output enumerates mounts")
+            c.ok("proc" in types or "sysfs" in types, "-a includes pseudo filesystems")
+            c.ok(any(t in types for t in ("overlay", "ext4", "btrfs", "xfs", "tmpfs")),
+                 "-a includes local filesystems")
+            got, out = run("-al", "--output=fstype,target")
+            rows = out.splitlines()[1:]
+            types_l = {line.split()[0] for line in rows if len(line.split()) == 2}
+            c.ok(got.returncode == 0 and len(types_l) > 0 and
+                 not any(t in types_l for t in ("9p", "nfs", "nfs4", "cifs", "sshfs", "ceph")),
+                 "-al excludes network filesystem types")
+            got, out = run("-l", "--output=source,size,used,avail,pcent,target")
+            rows = out.splitlines()[1:]
+            c.ok(got.returncode == 0 and len(rows) > 1 and
+                 all(len(line.split()) == 6 for line in rows),
+                 "-l enumeration custom columns")
+            got, out = run("-a", "--output=file,size,target")
+            rows = out.splitlines()[1:]
+            c.ok(got.returncode == 0 and len(rows) > 2 and
+                 all(len(line.split()) == 3 and line.split()[1].isdigit()
+                     for line in rows), "-a custom file/size/target rows")
+            c.ok(len(run(".")[1].splitlines()) == 2, "default remains single current filesystem")
         got, out = run(str(tmp / "missing"), "-i")
         c.eq(got.returncode, 1, "-i missing operand reports error")
         c.ok(b"No such file" in got.stderr or b"cannot find" in got.stderr or len(got.stderr) > 0,

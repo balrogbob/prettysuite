@@ -726,8 +726,9 @@ verified; see [`prettybox/README.md`](prettybox/README.md).
   248. gzip `-l` size listing, `-S/--suffix` and recursive `-r` directory
   compression/decompression/listing are implemented and tested, Round 250.
   df `-i`, `-T`, human inode/quantity formatting and custom `--output`
-  fields/order are implemented and tested, Round 251; `-a`/`-l` are accepted
-  but mount-table enumeration remains backlog.)*
+  fields/order are implemented and tested, Round 251. `-a`/`-l` now enumerate
+  `/proc/self/mounts` on Linux (all vs local/network filtering) and fall back
+  to the current filesystem on native Windows, Round 252.)*
 - [x] Installer/profile alias symlinks/wrappers for a pretty-only PATH (suite
   root `install.ps1`/`install.sh` create `.cmd` wrappers or relative symlinks
   for all 66 modes, plus `env-pretty` private PATH profiles); natural-language/

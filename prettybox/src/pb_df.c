@@ -26,15 +26,16 @@ static void df_usage(void)
            "  -P                    POSIX output format (accepted; same columns)\n"
            "  -i, --inodes          report inode usage instead of blocks\n"
            "  -T, --print-type      include filesystem type column\n"
-           "  -a, --all             accepted; no pseudo/network mount enumeration on Windows\n"
-           "  -l, --local           accepted; restrict enumeration to local filesystems\n"
+           "  -a, --all             with no FILE, list every mounted filesystem (including pseudo);\n"
+           "                        on Windows there is no mount table, so uses the current filesystem\n"
+           "  -l, --local           with no FILE, list mounted local filesystems (skip network types)\n"
            "  --output=FIELDS       comma-separated: source,fstype,itotal,iused,iavail,ipcent,\n"
            "                        size,used,avail,pcent,file,target\n"
            "With no FILE, reports the filesystem containing the current directory.\n"
            "Each FILE reports the filesystem containing that path (mount point found\n"
-           "by walking parents with matching st_dev). No mount-table enumeration: -a/-l\n"
-           "are accepted for compatibility; on Windows all types are '-'; no NFS\n"
-           "enumeration. Use explicit FILE operands for each filesystem.\n");
+           "by walking parents with matching st_dev). -a/-l with no FILE enumerate\n"
+           "/proc/self/mounts on Linux; on Windows all types are '-' and -a/-l fall\n"
+           "back to the current filesystem. Explicit FILE operands are never filtered.\n");
 }
 
 static void df_human(unsigned long long n, char *out, size_t cap);
@@ -149,6 +150,18 @@ static void df_emit_padded(const char *s, int width, int right)
     if (right) while (pad-- > 0) putchar(' ');
     fputs(s, stdout);
     if (!right) while (pad-- > 0) putchar(' ');
+}
+
+static int df_fs_is_remote(const char *type)
+{
+    static const char *const remote[] = {
+        "nfs", "nfs4", "cifs", "smb3", "smbfs", "sshfs", "fuse.sshfs", "9p",
+        "ceph", "glusterfs", "glusterfsd", "davfs", "dav", "afs", "coda",
+        "ncpfs", "fuse.rclone", "fuse.s3fs", "fuse.glusterfs", NULL
+    };
+    for (int i = 0; remote[i]; i++) if (!strcmp(type, remote[i])) return 1;
+    if (!strncmp(type, "nfs", 3)) return 1;
+    return 0;
 }
 
 static void df_human(unsigned long long n, char *out, size_t cap)
@@ -317,8 +330,6 @@ int pb_df(int argc, char **argv, const char *name)
         }
         paths[npaths++] = a;
     }
-    (void)all;
-    (void)local;
     int ids[24], nfields = 0;
     if (custom) {
         const char *src = (fields && fields[0]) ? fields : "source,size,used,avail,pcent,target";
@@ -340,6 +351,27 @@ int pb_df(int argc, char **argv, const char *name)
         }
         free(copy);
         if (nfields == 0) { pb_err("--output needs at least one field"); free(paths); return 1; }
+    }
+    int paths_owned = 0;
+    if (npaths == 0 && (all || local)) {
+        FILE *mf = fopen("/proc/self/mounts", "r");
+        if (mf) {
+            char line[4096];
+            while (fgets(line, sizeof(line), mf)) {
+                char dev[1024] = "", mp[2048] = "", ty[128] = "";
+                if (sscanf(line, "%1023s %2047s %127s", dev, mp, ty) != 3) continue;
+                df_unescape(mp);
+                df_unescape(ty);
+                if (local && df_fs_is_remote(ty)) continue;
+                char **grown = (char **)realloc(paths, sizeof(char *) * (size_t)(npaths + 1));
+                if (!grown) { pb_err("out of memory"); break; }
+                paths = grown;
+                paths[npaths] = pb_xstrdup(mp);
+                npaths++;
+                paths_owned = 1;
+            }
+            fclose(mf);
+        }
     }
     if (npaths == 0) paths[npaths++] = ".";
     if (custom) {
@@ -434,6 +466,8 @@ int pb_df(int argc, char **argv, const char *name)
         else
             printf("%-14s %10s %10s %10s %3u%% %s\n", fs, stot, sused, sav, pct, mount);
     }
+    if (paths_owned)
+        for (int i = 0; i < npaths; i++) free(paths[i]);
     free(paths);
     return rc;
 }
