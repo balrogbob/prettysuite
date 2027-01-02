@@ -1910,7 +1910,7 @@ static int do_cd(char **v, int n)
 }
 static int test_is_unary2(const char *op)
 {
-    return !strcmp(op, "-n") || !strcmp(op, "-z") || !strcmp(op, "-f") || !strcmp(op, "-d") || !strcmp(op, "-e") || !strcmp(op, "-s") || !strcmp(op, "-L") || !strcmp(op, "-h") || !strcmp(op, "-r") || !strcmp(op, "-w") || !strcmp(op, "-x") || !strcmp(op, "-a") || !strcmp(op, "-v") || !strcmp(op, "-R") || !strcmp(op, "-o") || !strcmp(op, "-t") || !strcmp(op, "-p") || !strcmp(op, "-S") || !strcmp(op, "-b") || !strcmp(op, "-c") || !strcmp(op, "-g") || !strcmp(op, "-u") || !strcmp(op, "-k");
+    return !strcmp(op, "-n") || !strcmp(op, "-z") || !strcmp(op, "-f") || !strcmp(op, "-d") || !strcmp(op, "-e") || !strcmp(op, "-s") || !strcmp(op, "-L") || !strcmp(op, "-h") || !strcmp(op, "-r") || !strcmp(op, "-w") || !strcmp(op, "-x") || !strcmp(op, "-a") || !strcmp(op, "-v") || !strcmp(op, "-R") || !strcmp(op, "-o") || !strcmp(op, "-t") || !strcmp(op, "-p") || !strcmp(op, "-S") || !strcmp(op, "-b") || !strcmp(op, "-c") || !strcmp(op, "-g") || !strcmp(op, "-u") || !strcmp(op, "-k") || !strcmp(op, "-O") || !strcmp(op, "-G");
 }
 static int test_is_binary(const char *op)
 {
@@ -1941,7 +1941,28 @@ static int test_unary_op(const char *op, const char *x, int *err)
     if (!strcmp(op, "-g")) return stat(x, &st) == 0 && (st.st_mode & S_ISGID);
     if (!strcmp(op, "-u")) return stat(x, &st) == 0 && (st.st_mode & S_ISUID);
     if (!strcmp(op, "-k")) return stat(x, &st) == 0 && (st.st_mode & S_ISVTX);
+    if (!strcmp(op, "-O")) return stat(x, &st) == 0 && st.st_uid == geteuid();
+    if (!strcmp(op, "-G")) return stat(x, &st) == 0 && st.st_gid == getegid();
     *err = 1; return 0;
+}
+#ifdef __ANDOC_WINDOWS__
+typedef struct { unsigned int lo, hi; } SpWinFileTime;
+typedef struct { unsigned int attrs; SpWinFileTime ctime, atime, wtime; unsigned int vol, sizehi, sizelo, nlinks, idxhi, idxlo; } SpWinFileAttr;
+extern __declspec(dllimport) int __stdcall GetFileAttributesExA(const char *, int, void *);
+#endif
+static long long sp_test_mtime_ticks(const char *path, int *ok)
+{
+#ifdef __ANDOC_WINDOWS__
+    SpWinFileAttr fa; memset(&fa, 0, sizeof(fa));
+    if (!GetFileAttributesExA(path, 0, &fa)) { *ok = 0; return 0; }
+    *ok = 1; return (long long)(((unsigned long long)fa.wtime.hi << 32) | (unsigned long long)fa.wtime.lo);
+#elif defined(__APPLE__)
+    struct stat st; if (stat(path, &st) != 0) { *ok = 0; return 0; }
+    *ok = 1; return (long long)st.st_mtimespec.tv_sec * 1000000000LL + st.st_mtimespec.tv_nsec;
+#else
+    struct stat st; if (stat(path, &st) != 0) { *ok = 0; return 0; }
+    *ok = 1; return (long long)st.st_mtim.tv_sec * 1000000000LL + st.st_mtim.tv_nsec;
+#endif
 }
 static int test_binary_op(const char *a, const char *op, const char *b, int *err)
 {
@@ -1950,10 +1971,13 @@ static int test_binary_op(const char *a, const char *op, const char *b, int *err
     if (!strcmp(op, "<")) return strcmp(a, b) < 0;
     if (!strcmp(op, ">")) return strcmp(a, b) > 0;
     if (!strcmp(op, "-nt") || !strcmp(op, "-ot") || !strcmp(op, "-ef")) {
-        struct stat sa, sb; int ha = stat(a, &sa) == 0, hb = stat(b, &sb) == 0;
-        if (!strcmp(op, "-ef")) return ha && hb && sa.st_dev == sb.st_dev && sa.st_ino == sb.st_ino;
-        if (!strcmp(op, "-nt")) return ha && (!hb || sa.st_mtime > sb.st_mtime);
-        return hb && (!ha || sa.st_mtime < sb.st_mtime);
+        if (!strcmp(op, "-ef")) {
+            struct stat sa, sb; int ha = stat(a, &sa) == 0, hb = stat(b, &sb) == 0;
+            return ha && hb && sa.st_dev == sb.st_dev && sa.st_ino == sb.st_ino;
+        }
+        int ha = 0, hb = 0; long long ta = sp_test_mtime_ticks(a, &ha), tb = sp_test_mtime_ticks(b, &hb);
+        if (!strcmp(op, "-nt")) return ha && (!hb || ta > tb);
+        return hb && (!ha || ta < tb);
     }
     if (!strcmp(op, "-eq") || !strcmp(op, "-ne") || !strcmp(op, "-lt") || !strcmp(op, "-le") || !strcmp(op, "-gt") || !strcmp(op, "-ge")) {
         if (!sp_isdigit_num(a) || !sp_isdigit_num(b)) { sp_err(sp_line, "%s: integer expression expected", op); *err = 1; return 0; }
