@@ -1748,7 +1748,7 @@ static int do_cd(char **v, int n)
 }
 static int test_is_unary2(const char *op)
 {
-    return !strcmp(op, "-n") || !strcmp(op, "-z") || !strcmp(op, "-f") || !strcmp(op, "-d") || !strcmp(op, "-e") || !strcmp(op, "-s") || !strcmp(op, "-L") || !strcmp(op, "-h") || !strcmp(op, "-r") || !strcmp(op, "-w") || !strcmp(op, "-x") || !strcmp(op, "-a") || !strcmp(op, "-v") || !strcmp(op, "-o") || !strcmp(op, "-t") || !strcmp(op, "-p") || !strcmp(op, "-S") || !strcmp(op, "-b") || !strcmp(op, "-c") || !strcmp(op, "-g") || !strcmp(op, "-u") || !strcmp(op, "-k");
+    return !strcmp(op, "-n") || !strcmp(op, "-z") || !strcmp(op, "-f") || !strcmp(op, "-d") || !strcmp(op, "-e") || !strcmp(op, "-s") || !strcmp(op, "-L") || !strcmp(op, "-h") || !strcmp(op, "-r") || !strcmp(op, "-w") || !strcmp(op, "-x") || !strcmp(op, "-a") || !strcmp(op, "-v") || !strcmp(op, "-R") || !strcmp(op, "-o") || !strcmp(op, "-t") || !strcmp(op, "-p") || !strcmp(op, "-S") || !strcmp(op, "-b") || !strcmp(op, "-c") || !strcmp(op, "-g") || !strcmp(op, "-u") || !strcmp(op, "-k");
 }
 static int test_is_binary(const char *op)
 {
@@ -1761,6 +1761,7 @@ static int test_unary_op(const char *op, const char *x, int *err)
     if (!strcmp(op, "-n")) return *x != 0;
     if (!strcmp(op, "-z")) return *x == 0;
     if (!strcmp(op, "-v")) return var_get(x) != NULL;
+    if (!strcmp(op, "-R")) return sp_is_ref(x);
     if (!strcmp(op, "-o")) { for (int si = 0; sp_set_names[si]; si++) if (!strcmp(x, sp_set_names[si])) return sp_set_is_enabled(si); return 0; }
     if (!strcmp(op, "-f")) return stat(x, &st) == 0 && S_ISREG(st.st_mode);
     if (!strcmp(op, "-d")) return stat(x, &st) == 0 && S_ISDIR(st.st_mode);
@@ -1877,7 +1878,13 @@ static int test2_slice(char **v, int n)
             } else sp_rematch_clear();
             return !ok;
         }
-        if (!strcmp(op, "-eq") || !strcmp(op, "-ne") || !strcmp(op, "-lt") || !strcmp(op, "-le") || !strcmp(op, "-gt") || !strcmp(op, "-ge")) { int r = do_test(v, 3); return r; }
+        if (!strcmp(op, "-eq") || !strcmp(op, "-ne") || !strcmp(op, "-lt") || !strcmp(op, "-le") || !strcmp(op, "-gt") || !strcmp(op, "-ge")) {
+            int abad = 0, bbad = 0; long long av = arith(v[0], &abad), bv = arith(v[2], &bbad);
+            if (abad || bbad) return 1;
+            int res = 0;
+            if (!strcmp(op, "-eq")) res = av == bv; else if (!strcmp(op, "-ne")) res = av != bv; else if (!strcmp(op, "-lt")) res = av < bv; else if (!strcmp(op, "-le")) res = av <= bv; else if (!strcmp(op, "-gt")) res = av > bv; else res = av >= bv;
+            return res ? 0 : 1;
+        }
         if (!strcmp(v[0], "-f") || !strcmp(v[0], "-d") || !strcmp(v[0], "-e") || !strcmp(v[0], "-s") || !strcmp(v[0], "-r") || !strcmp(v[0], "-w") || !strcmp(v[0], "-x") || !strcmp(v[0], "-z") || !strcmp(v[0], "-n")) return do_test(v, 2);
     }
     if (n == 2) return do_test(v, 2);
