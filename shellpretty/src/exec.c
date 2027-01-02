@@ -2227,7 +2227,10 @@ static char *sp_printf_q(const char *s)
 static void sp_read_last_field(PcBuf *f, const char *p, const char *ifs, int raw)
 {
     const char *end = p + strlen(p);
-    while (end > p && sp_is_ifs_ws(end[-1], ifs)) end--;
+    while (end > p && sp_is_ifs_ws(end[-1], ifs)) {
+        if (!raw) { size_t bs = 0; const char *bq = end - 1; while (bq > p && bq[-1] == '\\') { bs++; bq--; } if (bs & 1u) break; }
+        end--;
+    }
     int nnonws = 0; for (const char *q = p; q < end; q++) if (sp_is_ifs_nonws(*q, ifs)) nnonws++;
     if (nnonws == 1 && end > p && sp_is_ifs_nonws(end[-1], ifs)) { end--; while (end > p && sp_is_ifs_ws(end[-1], ifs)) end--; }
     for (const char *q = p; q < end; q++) { if (!raw && *q == '\\' && q + 1 < end) q++; pc_buf_appendc(f, *q); }
@@ -2312,12 +2315,18 @@ static int sp_do_read(Cmd *node, char **v, int n)
                 /* trailing unescaped backslash at EOF is discarded and not counted */
                 break;
             }
+            if (!raw && !exact_n && nchars >= 0 && ch == '\\') {
+                char ch2 = 0; ssize_t r2 = read(rfd, &ch2, 1);
+                if (r2 != 1) break;
+                if (ch2 == '\n') continue;
+                pc_buf_appendc(&line, '\\'); pc_buf_appendc(&line, ch2); nread++; continue;
+            }
             if (ch == delim && !exact_n) { if (delim == '\n') saw_nl = 1; saw_delim = 1; break; }
             pc_buf_appendc(&line, ch); nread++;
         }
         complete = saw_delim || (nchars >= 0 && nread >= nchars);
         if (!exact_n && delim == '\n' && line.len && line.s[line.len - 1] == '\r') line.len--;
-        if (!raw && !exact_n && saw_nl && line.len && line.s[line.len - 1] == '\\') { line.len--; more = 1; }
+        if (!raw && !exact_n && nchars < 0 && saw_nl && line.len && line.s[line.len - 1] == '\\') { line.len--; more = 1; }
     } while (more);
     if (!raw && !exact_n && !saw_delim && nchars < 0 && line.len) {
         size_t tb = 0; while (tb < line.len && line.s[line.len - 1 - tb] == '\\') tb++;
