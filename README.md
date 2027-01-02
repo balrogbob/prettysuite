@@ -277,6 +277,20 @@ are skipped with a warning; packaging with none built exits non-zero. See the
 release doc for vendored-AndoC/sysroot notes, artifact layout and the security/
 licensing/update checklist.
 
+**CI release artifacts (recommended first version `1.0.0` / tag `v1.0.0`):**
+[`.github/workflows/release.yml`](.github/workflows/release.yml) builds on
+Windows, Linux and version tags (plus pull requests/manual dispatch). Windows
+jobs install the pinned signed **64-bit Inno Setup 7.1.1**, compile
+`PrettySuite-Setup-<version>-windows-x64.exe` with `SetupArchitecture=x64`
+(not the old 32-bit Inno 6 compiler), and smoke-install/run/uninstall it.
+Linux jobs build all 23 apps with native gcc and produce
+`pretty-suite_<version>_amd64.deb` with GUI desktop entries/icons, private
+prettybox aliases and docs, in addition to the zip archives. Tag pushes create
+a draft GitHub Release with merged `SHA256SUMS`. **macOS is not yet buildable:**
+AndoC has no Mach-O output target and the GUI layer targets X11/BP; see
+[`docs/RELEASE.md`](docs/RELEASE.md) for the concrete porting prerequisites
+before expecting a macOS `.dmg`/`.pkg`.
+
 ## Roadmap
 
 **[ROADMAP.md](ROADMAP.md)** is the durable todo list and design plan for the suite. The shared `prettyui`/`prettycore` libraries, the desktop utility set — **paintpretty**, **filepretty**, **diffpretty**, **hexpretty**, **searchpretty**, **dupretty** — **tablepretty** (table mode and spreadsheet face), **checksumpretty** (hash/manifest verifier), **logpretty** (live log viewer), **toppretty** (process/system overview), **sedpretty** (dry-run find/replace + bulk rename), **jsonpretty** (JSON viewer/formatter/query/diff), **datepretty** (calendar, date expression calculator and stopwatch; covers the `calpretty` slot), **bcpretty** (expression calculator and unit converter; covers the `unitspretty` slot), **netpretty** (socket table viewer and plain-HTTP header/response inspector), **prettyhub** (app launcher/dashboard; v1), **docpretty** (split Markdown document editor/preview + HTML export; v1), **slidepretty** (Markdown-slide editor/presenter + HTML deck export; v1) and **prettybox v1** (the multi-call CLI toolbox) are now implemented. Remaining work includes `prettybox` v2 modes (`grep`, `sed`, `awk`, `find`, `xargs`, `diff`/`cmp`, archive/gzip/zip, `stat`/`du`/`df`), logpretty split-pane view, the shared testing toolkit/conventions/cross-app Open with/persistent recent files, high-DPI/partial-redraw/clipboard-INCR work, docpretty v2 items (WYSIWYG rich-text editing, `.docx` import/export, print/PDF, find/replace), slidepretty v2 items (`.pptx` import/export, object editing/arbitrary shapes, transitions/animations, speaker notes), prettyhub advanced items (persistent recents, OS file associations, install/update status, prettybox mode launcher, custom icons), installer/release packaging and growing editpretty into a light IDE workbench around the smaller pretty apps. The aim is a focused, pure-C set of tools that covers ordinary work without video/Photoshop-scale programs.

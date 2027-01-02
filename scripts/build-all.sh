@@ -10,7 +10,7 @@ Build all Pretty Suite apps with each app's build.sh.
 
 Options:
   --target linux|windows|all   Build target(s) (default: linux)
-  --apps LIST                  Comma-separated app subset (default: all 22)
+  --apps LIST                  Comma-separated app subset (default: all 23)
   --clean                      Remove each app's build/ directory before building
   --dry-run                    Print commands only
   -h, --help                   Show this help
@@ -40,7 +40,7 @@ while [ $# -gt 0 ]; do
     esac
 done
 case "$TARGET" in linux|windows|all) ;; *) echo "build-all.sh: invalid --target: $TARGET" >&2; exit 2 ;; esac
-ALL_APPS="bcpretty checksumpretty datepretty diffpretty docpretty dupretty editpretty filepretty hexpretty jsonpretty logpretty mdpretty netpretty paintpretty prettybox prettyhub searchpretty sedpretty shrinkpretty slidepretty tablepretty toppretty"
+ALL_APPS="bcpretty checksumpretty datepretty diffpretty docpretty dupretty editpretty filepretty hexpretty jsonpretty logpretty mdpretty netpretty paintpretty prettybox prettyhub searchpretty sedpretty shellpretty shrinkpretty slidepretty tablepretty toppretty"
 if [ -n "$APPS" ]; then
     SELECTED="$(printf '%s' "$APPS" | tr ',' ' ')"
     for app in $SELECTED; do

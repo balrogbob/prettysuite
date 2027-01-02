@@ -1,10 +1,122 @@
 # Building and packaging a Pretty Suite release
 
-All build and packaging steps use local files only: the app build scripts, the
-vendored AndoC compiler/runtime in `vendor/andoc/`, and (for packaging) Python 3
-standard library only. Nothing downloads tools, and no app requires network
-access at runtime except `netpretty`'s optional plain-HTTP inspector when the
-user explicitly requests a URL.
+Local build and packaging use the app build scripts, the vendored AndoC
+compiler/runtime in `vendor/andoc/` or the host gcc on Linux, and Python 3
+standard library only. GitHub Actions installs distro build packages and the
+pinned signed Inno Setup compiler; no shipped app downloads updates/tools or
+requires network access at runtime except `netpretty`'s optional plain-HTTP
+inspector when the user explicitly requests a URL.
+
+## Release version and CI packaging
+
+**Recommended first public release: `v1.0.0`** (packaging version `1.0.0`,
+tag `v1.0.0`). Every executable reports `1.0`, `package-release.py` already
+defaults to `1.0.0`, and all 23 applications are present.
+Use a SemVer prerelease such as `v1.0.0-rc.1` while the macOS backend is still
+unavailable; publish a non-draft `v1.0.0` only when the release owner accepts
+the supported-platform matrix. `workflow_dispatch` accepts any version
+matching `1.0.0`, `1.0.0-rc.1`, etc.
+
+`.github/workflows/release.yml` is the release CI:
+
+- Triggers on pushes to `main`, pull requests, tags `v*`, and manual
+  `workflow_dispatch` with a version input (default `1.0.0`). Branch/PR runs
+  use `0.0.0-ci.<run_number>` and only upload workflow artifacts.
+- Tag pushes additionally merge both platform artifact sets, generate one
+  `SHA256SUMS`, and create a **draft** GitHub Release with generated notes
+  (`--prerelease` automatically for versions containing `-`). Review the draft
+  and publish it manually; the workflow never publishes an unreviewed draft
+  or creates a tag.
+- Windows artifacts: native `.exe` builds packaged as per-app and suite zips,
+  release manifest, and `PrettySuite-Setup-<version>-windows-x64.exe`.
+- Linux artifacts: native amd64 ELF builds packaged as per-app and suite zips,
+  release manifest, and `pretty-suite_<version>_amd64.deb`.
+
+### Windows installer (Inno Setup 7, x64)
+
+CI downloads the official signed **Inno Setup 7.1.1 x64** installer from
+`jrsoftware/issrc` release tag `is-7_1_1`, checks SHA-256
+`8a5a6711c3766a6e5fb74f280ba0e3551e719ce94538d901fdbd1f8f9920b3f0`, and installs
+it per-runner. It does **not** use the preinstalled Inno Setup 6 compiler:
+Setup 6 is 32-bit and its generated stub caused Windows Defender flags.
+
+`scripts/build-windows-installer.ps1` locates `ISCC.exe`, verifies its banner
+is Inno Setup 7, requires all 23 built `.exe` files, derives the numeric
+four-part version resource, and compiles
+[`installer/windows/pretty-suite.iss`](../installer/windows/pretty-suite.iss).
+The script sets `SetupArchitecture=x64` (new in Inno Setup 7), which also makes
+`ArchitecturesAllowed=x64compatible` and `ArchitecturesInstallIn64BitMode=x64compatible`
+the defaults, producing a PE32+ AMD64 setup executable rather than a 32-bit
+installer. CI asserts the resulting PE machine is `0x8664`.
+
+Installer contents/behaviour:
+
+- 23 binaries in `<install>\bin` (`prettybox.exe`, `shellpretty.exe` and the
+  21 GUI apps), docs/licenses/notices including every app README, all generated
+  PNG/ICO icons, Start Menu shortcuts for the GUI apps plus documentation and
+  uninstaller, optional Desktop shortcut task for Pretty Hub.
+- Default install directory `{autopf}\Pretty Suite`, non-admin by default with
+  elevation override allowed, Windows 10+ x64 only, uninstaller and icon.
+- CI smoke-installs silently to a temporary directory, checks all 23
+  executables exist, runs installed `prettybox --version` and
+  `shellpretty --version`, then runs the uninstaller silently.
+- Local validation compiled the script with 64-bit Inno Setup 7.1.1: output
+  PE machine `0x8664`, 7,173,778 bytes at version 1.0.0, smoke install found
+  23/23 apps + 44 icons, both CLI checks returned `1.0`, and silent uninstall
+  completed with exit 0. CI's exact workflow run still requires GitHub runners.
+- The installer is currently unsigned (no code-signing certificate in this
+  repository); Windows SmartScreen may warn until an Authenticode certificate
+  and signing secret are configured. Inno 7 output itself is a 64-bit stub and
+  the local Defender-flagged Inno 6 build is not used.
+
+### Linux Debian package
+
+`scripts/build-linux-native.sh` builds all 23 apps with host `gcc` on Ubuntu
+(the Windows `vendor/andoc/andoc.exe` cannot execute on a Linux runner). This
+path was exercised locally in WSL: 23 succeeded, 0 failed.
+
+`scripts/build-deb.sh --version 1.0.0 --out dist/linux` stages a policy-layout
+Debian package and runs `dpkg-deb --build --root-owner-group`:
+
+| Path | Contents |
+| --- | --- |
+| `/usr/bin/<app>` | all 23 executables mode 0755 |
+| `/usr/lib/pretty-suite/aliases/<mode>` | relative symlinks to `/usr/bin/prettybox` for all 68 modes (private dir so coreutils on PATH is not shadowed) |
+| `/usr/share/applications/pretty-<app>.desktop` | 21 GUI entries (`%f` for file-accepting apps, matching `install.sh`) |
+| `/usr/share/icons/hicolor/256x256/apps/pretty-suite-<app>.png` | 21 generated brand icons |
+| `/usr/share/doc/pretty-suite/` | README, ROADMAP, INSTALL, RELEASE, copyright/LICENSE, NOTICE and every app README |
+
+Control metadata: package `pretty-suite`, `Architecture: amd64`,
+`Depends: libc6 (>= 2.34)`, `Recommends: fonts-dejavu-core`,
+`Section: utils`, homepage/license links. `scripts/test-deb.sh` extracts the
+package without root and checks all 23 binaries are executable mode 0755 and
+answer `--version` with `1.0`, 21 desktop entries + 21 icons + 68 alias
+symlinks, and docs. Local run: **DEB CHECK OK: 23 apps, 21 desktop entries,
+21 icons, 68 alias symlinks, 2,360,186 bytes**.
+
+### macOS status (blocking, no fake job)
+
+macOS `.dmg`/`.pkg` builds are **not yet possible** with this repository's
+current compiler/runtime and are intentionally not represented as a green CI
+job:
+
+1. Vendored AndoC 0.1.0 builds/runs on macOS as a host, but its output targets
+   are only Linux/Android ELF and Windows PE. Its README target table and
+   source tree contain no Mach-O writer. There is no macOS version of the
+   existing `.exe`/ELF apps to package.
+2. The GUI uses raw X11 plus Linux-style `/proc`/`/tmp/.X11-unix` assumptions
+   and bundled BP/BX only on Windows; macOS would need XQuartz and platform
+   font/display fixes at minimum, or a native Cocoa/Quartz backend.
+3. Signing/notarization would additionally require an Apple Developer ID
+certificate and notarization credentials; universal2 or separate arm64/x86_64
+artifacts would need a Mach-O toolchain.
+
+Unblocking macOS is a separate porting project: add a Mach-O backend (or use
+Apple clang/Xcode for the app C sources), port `shared/prettyui` fonts/X11
+presentation, add a macOS build script/package format (`.app` bundle in a
+signed/notarized `.dmg`), then add a `macos-14`/`macos-15` job and include its
+artifact in the release bundle. Do not label Linux ELFs built on a macOS host
+as macOS applications.
 
 ## 1. Build all apps
 
@@ -128,6 +240,7 @@ Get-FileHash * -Algorithm SHA256         # PowerShell (compare with SHA256SUMS)
   untracked; release packages are generated under untracked `dist/` or a custom
   `--out` directory.
 
-Optional future release polish not required for a local source release: OS
-file-association registration, code signing, and an installer that bundles the
-packaged binaries directly.
+Optional future release polish: Windows Authenticode signing (the Inno 7
+installer is built and smoke-tested but currently unsigned), Apple
+Developer ID signing/notarization after the macOS port, and OS
+file-association registration.

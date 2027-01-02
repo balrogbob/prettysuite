@@ -34,7 +34,7 @@ $Apps = @(
     'bcpretty','checksumpretty','datepretty','diffpretty','docpretty','dupretty',
     'editpretty','filepretty','hexpretty','jsonpretty','logpretty','mdpretty',
     'netpretty','paintpretty','prettybox','prettyhub','searchpretty','sedpretty',
-    'shrinkpretty','slidepretty','tablepretty','toppretty'
+    'shellpretty','shrinkpretty','slidepretty','tablepretty','toppretty'
 )
 $GuiApps = @('mdpretty','editpretty','docpretty','slidepretty','shrinkpretty','tablepretty','paintpretty','filepretty','diffpretty','hexpretty','searchpretty','dupretty','prettyhub','checksumpretty','logpretty','toppretty','jsonpretty','datepretty','bcpretty','netpretty','sedpretty')
 if (-not $RepoRoot) { $RepoRoot = $PSScriptRoot }

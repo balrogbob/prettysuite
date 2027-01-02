@@ -1,0 +1,222 @@
+name: Build release packages
+
+# Builds Windows (Inno Setup 7 x64 installer + zips) and Linux (Debian package
+# + zips). macOS is intentionally not a job yet: the vendored AndoC compiler
+# emits Linux ELF and Windows PE only, not Mach-O, and the GUI layer targets
+# X11/BP. See docs/RELEASE.md "macOS" before adding a job here.
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Release version without leading v (for example 1.0.0)
+        required: true
+        default: '1.0.0'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pretty-suite-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    name: Resolve version
+    runs-on: ubuntu-22.04
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+      prerelease: ${{ steps.v.outputs.prerelease }}
+    steps:
+      - name: Validate release version
+        id: v
+        shell: bash
+        run: |
+          set -euo pipefail
+          RAW='${{ inputs.version }}'
+          if [ -z "$RAW" ]; then
+            if [ "$GITHUB_REF_TYPE" = "tag" ]; then
+              RAW="$GITHUB_REF_NAME"
+            else
+              RAW="0.0.0-ci.$GITHUB_RUN_NUMBER"
+            fi
+          fi
+          VERSION="${RAW#v}"
+          if ! [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+([-.][0-9A-Za-z.-]+)?$ ]]; then
+            echo "Version must be SemVer-like 1.0.0 or 1.0.0-rc.1 (got '$VERSION')" >&2
+            exit 1
+          fi
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          if [[ "$VERSION" == *-* ]]; then echo "prerelease=true" >> "$GITHUB_OUTPUT"; else echo "prerelease=false" >> "$GITHUB_OUTPUT"; fi
+          echo "Building Pretty Suite $VERSION"
+
+  windows:
+    name: Windows x64 (Inno Setup 7 + zips)
+    needs: prepare
+    runs-on: windows-2022
+    env:
+      RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Build all native Windows apps
+        shell: pwsh
+        run: pwsh -NoProfile -File scripts/build-all.ps1 -Target windows -Clean
+      - name: Package zip archives and manifest
+        shell: pwsh
+        run: python scripts/package-release.py --target windows --version "$env:RELEASE_VERSION" --out dist/windows
+      - name: Download and verify 64-bit Inno Setup 7
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $url = 'https://github.com/jrsoftware/issrc/releases/download/is-7_1_1/innosetup-7.1.1-x64.exe'
+          $expected = '8a5a6711c3766a6e5fb74f280ba0e3551e719ce94538d901fdbd1f8f9920b3f0'
+          $installer = Join-Path $env:RUNNER_TEMP 'innosetup-7.1.1-x64.exe'
+          Invoke-WebRequest -UseBasicParsing -Uri $url -OutFile $installer
+          $actual = (Get-FileHash -LiteralPath $installer -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($actual -ne $expected) { throw "Inno Setup 7 installer SHA256 mismatch: $actual" }
+          $innoDir = Join-Path $env:RUNNER_TEMP 'InnoSetup7'
+          $proc = Start-Process -FilePath $installer -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/SP-','/CURRENTUSER',"/DIR=$innoDir" -Wait -PassThru
+          if ($proc.ExitCode -ne 0) { throw "Inno Setup 7 installer exited $($proc.ExitCode)" }
+          $iscc = Join-Path $innoDir 'ISCC.exe'
+          if (-not (Test-Path -LiteralPath $iscc -PathType Leaf)) { throw "Inno Setup 7 ISCC.exe not found at $iscc" }
+          $oldEap = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
+          $banner = (& $iscc /? 2>&1 | Out-String)
+          $ErrorActionPreference = $oldEap
+          if ($banner -notmatch 'Inno Setup 7 Command-Line Compiler') { throw "Expected the Inno Setup 7 compiler banner" }
+          if (-not (Test-Path -LiteralPath (Join-Path $innoDir 'is7z-x64.dll') -PathType Leaf)) { throw "Inno Setup x64 edition marker is missing" }
+          Write-Host "[inno] verified 64-bit Inno Setup 7 compiler ($actual)"
+      - name: Build 64-bit Windows installer
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $iscc = Join-Path $env:RUNNER_TEMP 'InnoSetup7\ISCC.exe'
+          & .\scripts\build-windows-installer.ps1 -Version "$env:RELEASE_VERSION" -OutputDir (Join-Path $PWD 'dist\windows') -Iscc $iscc
+          if ($LASTEXITCODE -ne 0) { throw "build-windows-installer.ps1 failed with $LASTEXITCODE" }
+          $setup = Join-Path $PWD "dist\windows\PrettySuite-Setup-$env:RELEASE_VERSION-windows-x64.exe"
+          if (-not (Test-Path -LiteralPath $setup -PathType Leaf)) { throw "Missing installer: $setup" }
+          $bytes = [IO.File]::ReadAllBytes($setup)
+          $peOffset = [BitConverter]::ToInt32($bytes, 0x3c)
+          $machine = [BitConverter]::ToUInt16($bytes, $peOffset + 4)
+          if ($machine -ne 0x8664) { throw ("Installer PE machine is 0x{0:X4}, expected x64 0x8664; the old 32-bit Inno Setup 6 output is not acceptable" -f $machine) }
+          $hash = (Get-FileHash -LiteralPath $setup -Algorithm SHA256).Hash.ToLowerInvariant()
+          $sums = Join-Path $PWD 'dist\windows\SHA256SUMS'
+          Add-Content -LiteralPath $sums -Value "$hash  $(Split-Path -Leaf $setup)" -Encoding ascii
+          Write-Host "[ok] installer PE machine 0x8664 ($($bytes.Length) bytes, SHA256 $hash)"
+      - name: Smoke-install and run packaged executables
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $setup = Join-Path $PWD "dist\windows\PrettySuite-Setup-$env:RELEASE_VERSION-windows-x64.exe"
+          $smoke = Join-Path $env:RUNNER_TEMP 'PrettySuiteInstallerSmoke'
+          if (Test-Path -LiteralPath $smoke) { Remove-Item -Recurse -Force -LiteralPath $smoke }
+          $p = Start-Process -FilePath $setup -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/SP-','/CURRENTUSER',"/DIR=$smoke" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "Installer smoke install exited $($p.ExitCode)" }
+          $apps = 'bcpretty','checksumpretty','datepretty','diffpretty','docpretty','dupretty','editpretty','filepretty','hexpretty','jsonpretty','logpretty','mdpretty','netpretty','paintpretty','prettybox','prettyhub','searchpretty','sedpretty','shellpretty','shrinkpretty','slidepretty','tablepretty','toppretty'
+          foreach ($app in $apps) {
+              $exe = Join-Path $smoke "bin\$app.exe"
+              if (-not (Test-Path -LiteralPath $exe -PathType Leaf)) { throw "Installed tree is missing $exe" }
+          }
+          $pb = & (Join-Path $smoke 'bin\prettybox.exe') --version
+          if ($LASTEXITCODE -ne 0 -or "$pb" -notmatch 'prettybox 1\.0') { throw "Installed prettybox failed: $pb" }
+          $sp = & (Join-Path $smoke 'bin\shellpretty.exe') --version
+          if ($LASTEXITCODE -ne 0 -or "$sp" -notmatch 'shellpretty 1\.0') { throw "Installed shellpretty failed: $sp" }
+          $uninst = Join-Path $smoke 'unins000.exe'
+          if (Test-Path -LiteralPath $uninst) {
+              $u = Start-Process -FilePath $uninst -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART' -Wait -PassThru
+              if ($u.ExitCode -ne 0) { throw "Uninstaller smoke exited $($u.ExitCode)" }
+          }
+          Write-Host '[ok] smoke install contains all 23 apps, CLI binaries run, uninstaller completed'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pretty-suite-windows
+          path: dist/windows/*
+          if-no-files-found: error
+
+  linux:
+    name: Linux amd64 (Debian package + zips)
+    needs: prepare
+    runs-on: ubuntu-22.04
+    env:
+      RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Install build and Debian tools
+        shell: bash
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends gcc libc6-dev dpkg-dev file python3
+      - name: Build all Linux apps with host gcc
+        shell: bash
+        run: bash scripts/build-linux-native.sh
+      - name: Package zip archives and manifest
+        shell: bash
+        run: python3 scripts/package-release.py --target linux --version "$RELEASE_VERSION" --out dist/linux
+      - name: Build Debian amd64 package
+        shell: bash
+        run: bash scripts/build-deb.sh --version "$RELEASE_VERSION" --out dist/linux
+      - name: Validate Debian package contents and binaries
+        shell: bash
+        run: bash scripts/test-deb.sh "dist/linux/pretty-suite_${RELEASE_VERSION}_amd64.deb"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pretty-suite-linux
+          path: dist/linux/*
+          if-no-files-found: error
+
+  github-release:
+    name: Draft GitHub release (version tags only)
+    needs: [prepare, windows, linux]
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: write
+    env:
+      RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
+      PRERELEASE: ${{ needs.prepare.outputs.prerelease }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: pretty-suite-windows
+          path: dist/bundle
+      - uses: actions/download-artifact@v4
+        with:
+          name: pretty-suite-linux
+          path: dist/bundle
+      - name: Merge artifacts and write one checksum manifest
+        shell: bash
+        run: |
+          set -euo pipefail
+          rm -f dist/bundle/SHA256SUMS
+          python3 scripts/merge-release-checksums.py dist/bundle
+          python3 - <<'PY'
+          import os, pathlib
+          v=os.environ['RELEASE_VERSION']; b=pathlib.Path('dist/bundle')
+          required=[f'PrettySuite-Setup-{v}-windows-x64.exe',f'pretty-suite_{v}_amd64.deb',
+                    f'pretty-suite-{v}-windows.zip',f'pretty-suite-{v}-linux.zip',
+                    f'release-manifest-{v}-windows.json',f'release-manifest-{v}-linux.json','SHA256SUMS']
+          missing=[n for n in required if not (b/n).is_file()]
+          if missing: raise SystemExit('missing release assets: '+', '.join(missing))
+          zips=sorted(p.name for p in b.glob('pretty-*-*.zip'))
+          if len(zips) < 46: raise SystemExit(f'expected at least 46 per-app/suite zips, found {len(zips)}')
+          print(f'release bundle ok: {len(list(b.iterdir()))} files, {len(zips)} zips')
+          PY
+          cat dist/bundle/SHA256SUMS
+      - name: Create draft GitHub Release
+        shell: bash
+        run: |
+          set -euo pipefail
+          args=(release create "v${RELEASE_VERSION}" dist/bundle/* --draft --title "Pretty Suite ${RELEASE_VERSION}" --generate-notes)
+          if [ "$PRERELEASE" = "true" ]; then args+=(--prerelease); fi
+          gh "${args[@]}"

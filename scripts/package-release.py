@@ -26,8 +26,8 @@ APPS = [
     "bcpretty", "checksumpretty", "datepretty", "diffpretty", "docpretty",
     "dupretty", "editpretty", "filepretty", "hexpretty", "jsonpretty",
     "logpretty", "mdpretty", "netpretty", "paintpretty", "prettybox",
-    "prettyhub", "searchpretty", "sedpretty", "shrinkpretty", "slidepretty",
-    "tablepretty", "toppretty",
+    "prettyhub", "searchpretty", "sedpretty", "shellpretty", "shrinkpretty",
+    "slidepretty", "tablepretty", "toppretty",
 ]
 
 
@@ -77,7 +77,7 @@ def main() -> int:
     ap.add_argument("--version", default="1.0.0", help="release version (default: 1.0.0)")
     ap.add_argument("--repo", default=str(repo_default), help="repository root")
     ap.add_argument("--out", default=None, help="output directory (default: <repo>/dist/v<version>)")
-    ap.add_argument("--apps", default=None, help="comma-separated app subset (default: all 22)")
+    ap.add_argument("--apps", default=None, help="comma-separated app subset (default: all 23)")
     args = ap.parse_args()
 
     repo = Path(args.repo).resolve()

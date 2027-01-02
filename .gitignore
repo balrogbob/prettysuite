@@ -1,6 +1,7 @@
 # Shared build artifacts
 /.sysroot/
 /build/
+/dist/
 *.o
 
 # Project binaries and build trees

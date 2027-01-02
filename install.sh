@@ -51,7 +51,7 @@ done
 if [ ! -d "$REPO" ]; then echo "install.sh: repo directory not found: $REPO" >&2; exit 1; fi
 REPO="$(CDPATH= cd -- "$REPO" && pwd)"
 PREFIX="$(mkdir -p -- "$PREFIX" && CDPATH= cd -- "$PREFIX" && pwd)"
-APPS="bcpretty checksumpretty datepretty diffpretty docpretty dupretty editpretty filepretty hexpretty jsonpretty logpretty mdpretty netpretty paintpretty prettybox prettyhub searchpretty sedpretty shrinkpretty slidepretty tablepretty toppretty"
+APPS="bcpretty checksumpretty datepretty diffpretty docpretty dupretty editpretty filepretty hexpretty jsonpretty logpretty mdpretty netpretty paintpretty prettybox prettyhub searchpretty sedpretty shellpretty shrinkpretty slidepretty tablepretty toppretty"
 GUI_APPS="mdpretty editpretty shrinkpretty paintpretty filepretty diffpretty hexpretty searchpretty dupretty tablepretty checksumpretty logpretty toppretty sedpretty jsonpretty datepretty bcpretty netpretty docpretty slidepretty prettyhub"
 mkdir -p -- "$PREFIX/bin" "$PREFIX/aliases" "$PREFIX/share/pretty-suite"
 MANIFEST="$PREFIX/installed-files.txt"

@@ -21,7 +21,7 @@ $AllApps = @(
     'bcpretty','checksumpretty','datepretty','diffpretty','docpretty','dupretty',
     'editpretty','filepretty','hexpretty','jsonpretty','logpretty','mdpretty',
     'netpretty','paintpretty','prettybox','prettyhub','searchpretty','sedpretty',
-    'shrinkpretty','slidepretty','tablepretty','toppretty'
+    'shellpretty','shrinkpretty','slidepretty','tablepretty','toppretty'
 )
 if ($Apps -and $Apps.Count -gt 0) {
     $selected = @()
