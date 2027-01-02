@@ -1700,7 +1700,7 @@ static int apply_redirs(Redir *r)
 static const char *sp_disabled_builtins[128]; static int sp_disabled_builtin_count = 0;
 static int sp_builtin_known(const char *n)
 {
-    static const char *b[] = { ":", "true", "false", "echo", "printf", "cd", "pwd", "test", "[", "read", "export", "unset", "set", "shift", "exit", "eval", "source", ".", "command", "type", "trap", "break", "continue", "return", "local", "shopt", "umask", "wait", "let", "getopts", "alias", "unalias", "declare", "typeset", "readonly", "pushd", "popd", "dirs", "hash", "jobs", "builtin", "help", "enable", "caller", "ulimit", "times", "exec", NULL };
+    static const char *b[] = { ":", "true", "false", "echo", "printf", "cd", "pwd", "test", "[", "read", "export", "unset", "set", "shift", "exit", "eval", "source", ".", "command", "type", "trap", "break", "continue", "return", "local", "shopt", "umask", "wait", "let", "getopts", "alias", "unalias", "declare", "typeset", "readonly", "pushd", "popd", "dirs", "hash", "jobs", "builtin", "help", "enable", "caller", "ulimit", "times", "exec", "kill", NULL };
     for (int i = 0; b[i]; i++) if (!strcmp(b[i], n)) return 1;
     return 0;
 }
@@ -2480,6 +2480,7 @@ static const SpHelp sp_helps[] = {
     { "command", "command [-pVv] command [arg ...]", "Execute a simple command or display information about commands." },
     { "type", "type [-afptP] name [name ...]", "Display information about command type." },
     { "trap", "trap [-lp] [[arg] signal_spec ...]", "Trap signals and other events." },
+    { "kill", "kill [-s sigspec | -n signum | -sigspec] pid | jobspec ... or kill -l [sigspec]", "Send a signal to a job." },
     { "break", "break [n]", "Exit for, while, until or select loops." },
     { "continue", "continue [n]", "Resume the next iteration of a loop." },
     { "return", "return [n]", "Return from a shell function or sourced script." },
@@ -2664,6 +2665,82 @@ static void sp_sig_canonical(int n, char *buf, size_t cap)
     else if (n >= 50 && n < 64) snprintf(buf, cap, "SIGRTMAX-%d", 64 - n);
     else snprintf(buf, cap, "%d", n);
 }
+static void sp_kill_print_table(void)
+{
+    static const char *sigs[] = { "", "SIGHUP", "SIGINT", "SIGQUIT", "SIGILL", "SIGTRAP", "SIGABRT", "SIGBUS", "SIGFPE", "SIGKILL", "SIGUSR1", "SIGSEGV", "SIGUSR2", "SIGPIPE", "SIGALRM", "SIGTERM", "SIGSTKFLT", "SIGCHLD", "SIGCONT", "SIGSTOP", "SIGTSTP", "SIGTTIN", "SIGTTOU", "SIGURG", "SIGXCPU", "SIGXFSZ", "SIGVTALRM", "SIGPROF", "SIGWINCH", "SIGIO", "SIGPWR", "SIGSYS" };
+    int col = 0;
+    for (int si = 1; si <= 64; si++) {
+        if (si == 32 || si == 33) continue;
+        char rt[32]; const char *nm = rt;
+        if (si <= 31) nm = sigs[si];
+        else if (si == 34) nm = "SIGRTMIN";
+        else if (si < 34) nm = "";
+        else if (si <= 49) snprintf(rt, sizeof(rt), "SIGRTMIN+%d", si - 34);
+        else if (si == 64) nm = "SIGRTMAX";
+        else snprintf(rt, sizeof(rt), "SIGRTMAX-%d", 64 - si);
+        printf("%2d) %s", si, nm); col++;
+        if (si == 64) { putchar('\t'); putchar('\n'); } else if (col % 5 == 0) putchar('\n'); else putchar('\t');
+    }
+}
+static int sp_kill_short_name(int sig, char *buf, size_t cap)
+{
+    if (sig == 0) { snprintf(buf, cap, "EXIT"); return 1; }
+    if (sig < 1 || sig > 64 || sig == 32 || sig == 33) return 0;
+    if (sig <= 31) snprintf(buf, cap, "%s", sp_sig_primary[sig]);
+    else if (sig == 34) snprintf(buf, cap, "RTMIN");
+    else if (sig <= 49) snprintf(buf, cap, "RTMIN+%d", sig - 34);
+    else if (sig == 64) snprintf(buf, cap, "RTMAX");
+    else snprintf(buf, cap, "RTMAX-%d", 64 - sig);
+    return 1;
+}
+static int sp_kill_list_one(const char *s)
+{
+    char *end = NULL; errno = 0; long num = strtol(s, &end, 10);
+    if (*s && end && *end == 0) {
+        if (num > 128) num -= 128;
+        char nb[32];
+        if (sp_kill_short_name((int)num, nb, sizeof(nb))) { printf("%s\n", nb); return 0; }
+        sp_err(0, "kill: %s: invalid signal specification", s); return 1;
+    }
+    int sn = sp_sig_num_from_spec(s);
+    if (sn >= 0) { printf("%d\n", sn); return 0; }
+    sp_err(0, "kill: %s: invalid signal specification", s); return 1;
+}
+static int sp_do_kill(Cmd *node, char **v, int n)
+{
+    int i = 1, sig = SIGTERM, list = 0;
+    while (i < n && v[i][0] == '-' && v[i][1]) {
+        if (!strcmp(v[i], "--")) { i++; break; }
+        if (!strcmp(v[i], "-l") || !strcmp(v[i], "-L")) { list = 1; i++; break; }
+        if (!strcmp(v[i], "-s") || !strcmp(v[i], "-n")) {
+            if (i + 1 >= n) { sp_err(node->line, "kill: -%c: option requires an argument", v[i][1]); return 2; }
+            int sn = sp_sig_num_from_spec(v[i + 1]);
+            if (sn < 0) { sp_err(node->line, "kill: %s: invalid signal specification", v[i + 1]); return 1; }
+            sig = sn; i += 2; continue;
+        }
+        int sn = sp_sig_num_from_spec(v[i] + 1);
+        if (sn >= 0) { sig = sn; i++; continue; }
+        sp_err(node->line, "kill: %s: invalid signal specification", v[i] + 1); return 1;
+    }
+    if (list) {
+        if (i >= n) { sp_kill_print_table(); return 0; }
+        int rc = 0; for (; i < n; i++) if (sp_kill_list_one(v[i]) != 0) rc = 1; return rc;
+    }
+    if (i >= n) { sp_err(node->line, "kill: usage: kill [-s sigspec | -n signum | -sigspec] pid | jobspec ... or kill -l [sigspec]"); return 2; }
+    int rc = 0;
+    for (; i < n; i++) {
+        char *ep = NULL; long pid = strtol(v[i], &ep, 10);
+        if (!*v[i] || !ep || *ep) { sp_err(node->line, "kill: %s: arguments must be process or job IDs", v[i]); rc = 1; continue; }
+#ifdef __ANDOC_WINDOWS__
+        if (pid == (long)getpid() && sig == 0) continue;
+        sp_err(node->line, "kill: (%ld) - %s", pid, "operation not supported");
+        rc = 1;
+#else
+        if (kill((pid_t)pid, sig) != 0) { sp_err(node->line, "kill: (%ld) - %s", pid, strerror(errno)); rc = 1; }
+#endif
+    }
+    return rc;
+}
 static int builtin(char **v, int n, Cmd *node)
 {
     const char *c = v[0]; int rc = 0;
@@ -2692,6 +2769,7 @@ static int builtin(char **v, int n, Cmd *node)
     if (!strcmp(c, "help")) return sp_do_help(node, v, n);
     if (!strcmp(c, "ulimit")) return sp_do_ulimit(node, v, n);
     if (!strcmp(c, "times")) return sp_do_times(node, v, n);
+    if (!strcmp(c, "kill")) return sp_do_kill(node, v, n);
     if (!strcmp(c, "enable")) {
         int allflag = 0, nflag = 0, i = 1;
         while (i < n && v[i][0] == '-' && v[i][1]) { if (!strcmp(v[i], "--")) { i++; break; } for (const char *q = v[i] + 1; *q; q++) { if (*q == 'a') allflag = 1; else if (*q == 'n') nflag = 1; else { sp_err(node->line, "enable: -%c: invalid option", *q); return 2; } } i++; }
