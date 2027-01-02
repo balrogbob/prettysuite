@@ -812,6 +812,12 @@ int pui_run(PuiApp *a)
     }
     a->dirty = 1;
 
+    /* Keep one already-read non-motion event while coalescing a burst of
+       MotionNotify packets. Every motion callback still runs (freehand paint
+       needs all sample points), but a high-polling mouse cannot force one
+       expensive full-window software redraw per 1 kHz sample. */
+    X11Event pending_ev;
+    int have_pending_ev = 0;
     while (a->running) {
         double now = pui_now_ms();
         if (a->status[0] && a->status_until >= 0.0 && now >= a->status_until) {
@@ -831,7 +837,14 @@ int pui_run(PuiApp *a)
             if (rem < timeout) timeout = rem;
         }
         X11Event ev;
-        int r = x11_poll(&ev, timeout);
+        int r;
+        if (have_pending_ev) {
+            ev = pending_ev;
+            have_pending_ev = 0;
+            r = 1;
+        } else {
+            r = x11_poll(&ev, timeout);
+        }
         if (x11_take_expose()) a->dirty = 1;
         if (r < 0) break;
         if (r == 0) {
@@ -861,6 +874,29 @@ int pui_run(PuiApp *a)
             handle_release(a, ev.x, ev.y, (int)ev.detail);
         } else if (ev.type == 6) { /* MotionNotify */
             handle_motion(a, ev.x, ev.y);
+            /* Drain immediately available motion samples into this frame.
+               Stop at the first other event and process it next iteration. */
+            for (;;) {
+                X11Event next_ev;
+                int nr = x11_poll(&next_ev, 0);
+                if (nr < 0) {
+                    r = -1;
+                    break;
+                }
+                if (nr == 0)
+                    break;
+                if (next_ev.type == 6) {
+                    if (ignore_real_input() && !next_ev.synthetic)
+                        continue;
+                    handle_motion(a, next_ev.x, next_ev.y);
+                    continue;
+                }
+                pending_ev = next_ev;
+                have_pending_ev = 1;
+                break;
+            }
+            if (x11_take_expose())
+                a->dirty = 1;
         } else if (ev.type == 8) { /* LeaveNotify */
             a->mouse_inside = 0;
             a->mouse_x = a->mouse_y = -1;
@@ -876,6 +912,8 @@ int pui_run(PuiApp *a)
                 }
             }
         }
+        if (r < 0)
+            break;
     }
     if (a->window_open) {
         x11_close();

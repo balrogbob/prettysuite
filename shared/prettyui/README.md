@@ -101,3 +101,26 @@ input contaminating the session.
 High-DPI scaling, rectangle-based partial presentation (damage tracking) and
 X11 clipboard `INCR` transfers are tracked in the root `ROADMAP.md`. They belong
 in `gfx`/`font`/`x11`/`pui` so every app inherits them.
+
+## Motion-event coalescing and responsiveness
+
+`pui_run` keeps all motion callbacks but draws at most once per drained motion
+burst. On a MotionNotify it invokes `handle_motion` for that sample, then drains
+immediately available queued motion packets with zero-timeout `x11_poll` calls,
+invoking `handle_motion` for each so freehand painting and drag gestures still
+receive every point. The first non-motion event is retained in a one-slot
+pending variable and processed on the next iteration; exposure/error flags are
+preserved. The loop then reaches its normal single `pui_draw_frame` /
+`x11_present` pass for the accumulated dirty state.
+
+This prevents high-polling mice (or BX's startup mouse-motion burst when a
+window appears under the pointer) from forcing hundreds of full-window software
+redraws: previously every MotionNotify set dirty and each main-loop iteration
+rendered and presented before polling again, pegging one core and making the
+native apps appear frozen until the queued events drained. Verified after
+rebuilding all native GUI executables: prettyhub startup fell from continuous
+100% CPU to ~0.2 CPU-seconds total and 0 ms during a later one-second idle
+sample; its native Close button exits cleanly (no Task Manager kill needed).
+All 21 native GUI apps launched and sampled idle with no continuous full-core
+spin (bcpretty/checksumpretty/some search/sed/slide apps show only modest
+timer/tick work of roughly 30-550 ms per one-second sample while idle).
