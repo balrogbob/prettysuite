@@ -22,6 +22,7 @@
 #include <unistd.h>
 
 extern char **environ;
+static int xargs_confirm(char *const argv[]);
 
 /* ================================================================== */
 /* grep                                                               */
@@ -790,6 +791,7 @@ typedef struct {
     int exec_argc;
     int exec_plus;
     int exec_dir;
+    int exec_prompt;
     char **exec_pending;
     int exec_npending, exec_cpending;
     char type;
@@ -844,7 +846,7 @@ static int find_operand_start(const char *a)
         !strcmp(a, "-iname") || !strcmp(a, "-path") || !strcmp(a, "-type") ||
         !strcmp(a, "-size") || !strcmp(a, "-mtime") || !strcmp(a, "-maxdepth") ||
         !strcmp(a, "-mindepth") || !strcmp(a, "-delete") || !strcmp(a, "-exec") ||
-        !strcmp(a, "-execdir") ||
+        !strcmp(a, "-execdir") || !strcmp(a, "-ok") ||
         !strcmp(a, "-printf") || !strcmp(a, "-newer") ||
         !strcmp(a, "!") || !strcmp(a, "-not") || !strcmp(a, "(") || !strcmp(a, "\\("))
         return 1;
@@ -1019,19 +1021,24 @@ static int find_parse_primary(FindParser *p)
         p->st->has_delete = 1;
         return idx;
     }
-    if (!strcmp(a, "-exec") || !strcmp(a, "-execdir")) {
+    if (!strcmp(a, "-exec") || !strcmp(a, "-execdir") || !strcmp(a, "-ok")) {
         int exec_dir = !strcmp(a, "-execdir");
+        int exec_prompt = !strcmp(a, "-ok");
         p->pos++;
         int start = p->pos;
         while (p->pos < p->argc && strcmp(p->argv[p->pos], ";") && strcmp(p->argv[p->pos], "+")) p->pos++;
         if (p->pos >= p->argc) {
-            p->st->err = exec_dir ? "missing ';' after -execdir command" : "missing ';' after -exec command";
+            static const char *msgs[] = {
+                "missing ';' after -exec command", "missing ';' after -execdir command", "missing ';' after -ok command"
+            };
+            p->st->err = msgs[exec_dir ? 1 : (exec_prompt ? 2 : 0)];
             p->st->parse_error = 1;
             return -1;
         }
         int plus = !strcmp(p->argv[p->pos], "+");
-        if (plus && exec_dir) {
-            p->st->err = "-execdir ... + is not supported (use ';')";
+        if (plus && (exec_dir || exec_prompt)) {
+            p->st->err = exec_dir ? "-execdir ... + is not supported (use ';')"
+                                  : "-ok ... + is not supported (use ';')";
             p->st->parse_error = 1;
             return -1;
         }
@@ -1041,7 +1048,10 @@ static int find_parse_primary(FindParser *p)
             return -1;
         }
         if (p->pos == start) {
-            p->st->err = exec_dir ? "missing command after -execdir" : "missing command after -exec";
+            static const char *mmsg[] = {
+                "missing command after -exec", "missing command after -execdir", "missing command after -ok"
+            };
+            p->st->err = mmsg[exec_dir ? 1 : (exec_prompt ? 2 : 0)];
             p->st->parse_error = 1;
             return -1;
         }
@@ -1051,6 +1061,7 @@ static int find_parse_primary(FindParser *p)
         n->exec_argc = p->pos - start;
         n->exec_plus = plus;
         n->exec_dir = exec_dir;
+        n->exec_prompt = exec_prompt;
         n->exec_argv = (char **)calloc((size_t)n->exec_argc + 1, sizeof(char *));
         if (!n->exec_argv) { p->st->err = "out of memory"; p->st->parse_error = 1; return -1; }
         for (int j = 0; j < n->exec_argc; j++) n->exec_argv[j] = pb_xstrdup(p->argv[start + j]);
@@ -1431,6 +1442,11 @@ static int find_eval(FindState *st, int ni, const char *path, const struct stat 
         char **av = (char **)calloc((size_t)n->exec_argc + 1, sizeof(char *));
         if (!av) { pb_err("out of memory"); st->had_error = 1; return 0; }
         for (int j = 0; j < n->exec_argc; j++) av[j] = find_replace_braces(n->exec_argv[j], path);
+        if (n->exec_prompt && !xargs_confirm(av)) {
+            for (int j = 0; j < n->exec_argc; j++) free(av[j]);
+            free(av);
+            return 0;
+        }
         pid_t pid = 0;
         int rc = posix_spawnp(&pid, av[0], NULL, NULL, av, environ);
         int status = 0;
@@ -1568,6 +1584,7 @@ static void find_usage(void)
            "  -exec COMMAND ARGS... ';' or -exec COMMAND ARGS... '{}' '+'.\n"
            "  -execdir COMMAND ARGS... ';' runs from each matched entry's directory\n"
            "  with '{}' replaced by './basename' (safe relative-form convention).\n"
+           "  -ok COMMAND ARGS... ';' prompts before running (same cwd/replacement as -exec).\n"
            "  In -exec arguments every {} is replaced by the matched path; a\n"
            "  nonzero/signal command status or spawn failure makes find exit 1.\n"
            "  Batch '+' appends all matched paths in traversal order and runs the\n"
@@ -1578,7 +1595,8 @@ static void find_usage(void)
            "Symlinks are not followed. -newer compares whole-second mtime strictly\n"
            "against the reference file. Subset: -exec ... + requires the trailing\n"
            "argument to be exactly '{}' immediately before '+'; -execdir uses ';'\n"
-           "only (no -execdir ... +); no -ok, -user/-group/-perm/-empty/-depth\n"
+           "only (no -execdir ... +); -ok uses ';' only; no -okdir,\n"
+           "  -user/-group/-perm/-empty/-depth\n"
            "  or printf field widths; paths are\n"
            "  listed before the expression.\n");
 }

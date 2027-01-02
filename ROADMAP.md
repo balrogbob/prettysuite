@@ -721,7 +721,7 @@ verified; see [`prettybox/README.md`](prettybox/README.md).
   subscripts, ARGV/ENVIRON), grep
   binary-file options, extended `sed` commands/backrefs/options,
   remaining find/xargs options
-  (`find -ok`/`-user`/`-group`/`-perm`/`-empty`/`-depth`; find
+  (`find -user`/`-group`/`-perm`/`-empty`/`-depth`; find
   `-printf`/`-newer`/`-exec ... +`/single-action `-execdir ... ;`, and
   `xargs -a/-E/-s/-x/-p` already ship; `-execdir ... +` remains backlog),
   and extended archive options (tar append/update/delete or bzip2/xz, encrypted
@@ -742,7 +742,8 @@ verified; see [`prettybox/README.md`](prettybox/README.md).
   cwd restoration and `./basename` substitution is implemented and tested,
   Round 256. xargs `-p`/`--interactive` confirmation for explicit, echo,
   replacement and batched invocations with serial prompting is implemented and
-  tested, Round 257.)*
+  tested, Round 257. find `-ok ... ';'` interactive per-match confirmation
+  with substitution-preserving prompts is implemented and tested, Round 259.)*
 - [x] Installer/profile alias symlinks/wrappers for a pretty-only PATH (suite
   root `install.ps1`/`install.sh` create `.cmd` wrappers or relative symlinks
   for all 69 modes, plus `env-pretty` private PATH profiles); natural-language/
