@@ -330,7 +330,7 @@ void var_set(const char *n, const char *val, int exported)
         int ibad = 0; long long iv = 0; const char *vt = val ? val : ""; while (*vt == ' ' || *vt == '\t' || *vt == '\n' || *vt == '\r') vt++;
         if (*vt) iv = arith(vt, &ibad);
         sp_in_int_assign--;
-        if (ibad) { sp_err(0, "arithmetic syntax error: %s", val ? val : ""); sh.exit_req = 1; sh.exit_code = 2; return; }
+        if (ibad) { sp_err(0, "arithmetic syntax error: %s", val ? val : ""); sh.exit_req = 1; sh.exit_code = 1; return; }
         snprintf(numbuf, sizeof(numbuf), "%lld", iv); val = numbuf;
     }
     char *foldbuf = NULL;
@@ -527,7 +527,7 @@ typedef struct { const char *p; int bad; int noeval; } Ar;
 static long long ar_expr(Ar *a);
 static long long ar_assign(Ar *a);
 static void ar_ws(Ar *a) { while (isspace((unsigned char)*a->p)) a->p++; }
-static void ar_store(Ar *a, const char *nm, long long v) { if (a->noeval) return; char b[32]; snprintf(b, sizeof(b), "%lld", v); var_set(nm, b, 0); }
+static void ar_store(Ar *a, const char *nm, long long v) { if (a->noeval || a->bad) return; char b[32]; snprintf(b, sizeof(b), "%lld", v); var_set(nm, b, 0); }
 static int sp_ar_num_depth = 0;
 static long long sp_ar_numvalue(const char *s, int *badout)
 {
@@ -1221,7 +1221,7 @@ static char *param_expand(const char *raw, size_t *used, int *quoted)
             while (*s) { if (*s == '(') depth2++; else if (*s == ')') { if (depth2 == 0) break; depth2--; } s++; }
             size_t n = (size_t)(s - (p + 2)); char a[512]; if (n >= sizeof(a)) n = sizeof(a) - 1; memcpy(a, p + 2, n); a[n] = 0;
             char *ea = expand_one(a); int bad = 0; long long v = arith(ea, &bad); free(ea);
-            if (bad) { sp_err(sp_line, "arithmetic syntax error: %s", a); sh.exit_req = 1; sh.exit_code = 2; return dupstr(""); }
+            if (bad) { sp_err(sp_line, "arithmetic syntax error: %s", a); sh.exit_req = 1; sh.exit_code = 1; return dupstr(""); }
             snprintf(scratch, sizeof(scratch), "%lld", v); *used = (size_t)((s - p) + 2); return dupstr(scratch);
         }
         q = p + 1; depth = 1; while (*q && depth > 0) { if (*q == '(') depth++; else if (*q == ')') depth--; if (depth > 0) q++; }
@@ -2831,7 +2831,7 @@ static int sp_do_decl(Cmd *node, char **v, int n, int readonly_mode)
         if (!readonly_mode && (xf || rf || iflag || uf || lf || unmark_int || unmark_upper || unmark_lower || nf || unmark_ref) && !eq) { if (!vfind(name) && !iflag && !uf && !lf && !unmark_int && !unmark_upper && !unmark_lower && !nf) var_set(name, "", xf ? 1 : 0); if (rf) sp_mark_readonly(sp_ref_resolve(name)); if (nf) { if (!vfind(name)) var_set(name, "", xf ? 1 : 0); sp_mark_ref(name); } continue; }
         if (eq) {
             const char *val = eq + 1; char numbuf[32];
-            if (iflag) { int bad = 0; long long nv = arith(val, &bad); if (bad) { sp_err(node->line, "%s: %s: invalid arithmetic value", kw, val); rc = 1; continue; } snprintf(numbuf, sizeof(numbuf), "%lld", nv); val = numbuf; }
+            if (iflag) { int bad = 0; long long nv = arith(val, &bad); if (bad) { sp_err(node->line, "%s: %s: invalid arithmetic value", kw, val); sh.exit_req = 1; sh.exit_code = 1; return 1; } snprintf(numbuf, sizeof(numbuf), "%lld", nv); val = numbuf; }
             var_set(name, val, xf ? 1 : 0);
             if (sh.exit_req) return sh.exit_code;
             if (unexp) { Var *uv = vfind(name); if (uv) uv->exported = 0; unsetenv(name); }
@@ -4291,7 +4291,7 @@ static int eval_simple(Cmd *c)
             char *oldv = var_get(nm);
             if (sp_is_integer(nm)) {
                 int abad = 0; long long ov = arith(oldv ? oldv : "0", &abad); long long rv = arith(val ? val : "", &abad);
-                if (abad) { sp_err(c->line, "arithmetic syntax error: %s", val ? val : ""); sh.exit_req = 1; sh.exit_code = 2; free(val); return 2; }
+                if (abad) { sp_err(c->line, "arithmetic syntax error: %s", val ? val : ""); sh.exit_req = 1; sh.exit_code = 1; free(val); return 1; }
                 char nb[32]; snprintf(nb, sizeof(nb), "%lld", ov + rv); free(val); val = dupstr(nb);
             } else {
                 const char *ovs = oldv ? oldv : ""; size_t ol = strlen(ovs), vl = strlen(val); char *cat = (char *)malloc(ol + vl + 1);
@@ -5215,7 +5215,7 @@ static int eval_inner(Cmd *c)
     }
     case C_ARITH_CMD: {
         int bad = 0; long long v = arith(c->a1 ? c->a1 : "", &bad);
-        if (bad) { sp_err(c->line, "arithmetic syntax error: %s", c->a1 ? c->a1 : ""); sh.exit_req = 1; sh.exit_code = 2; return 2; }
+        if (bad) { sp_err(c->line, "((: arithmetic syntax error: %s", c->a1 ? c->a1 : ""); return 1; }
         return v ? 0 : 1;
     }
     case C_TIME: {
