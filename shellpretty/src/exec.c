@@ -3198,7 +3198,9 @@ static int builtin(char **v, int n, Cmd *node)
         while (pi < n && v[pi][0] == '-' && v[pi][1]) {
             if (!strcmp(v[pi], "--")) { pi++; break; }
             if (!strcmp(v[pi], "-v")) { if (pi + 1 >= n) { sp_err(node->line, "printf: -v: option requires an argument"); return 2; } vname = v[pi + 1]; pi += 2; continue; }
-            break;
+            if (!strncmp(v[pi], "-v", 2)) { vname = v[pi] + 2; pi++; continue; }
+            if (strchr(v[pi], '%') || strchr(v[pi], '\\')) break;
+            sp_err(node->line, "printf: %s: invalid option", v[pi]); return 2;
         }
         if (vname) { const char *vn = vname; if (!*vn || !(isalpha((unsigned char)*vn) || *vn == '_')) { sp_err(node->line, "printf: %s: not a valid identifier", vname); return 2; } for (const char *q = vn + 1; *q; q++) if (!isalnum((unsigned char)*q) && *q != '_') { sp_err(node->line, "printf: %s: not a valid identifier", vname); return 2; } }
         if (pi >= n) { sp_err(node->line, "printf: missing format"); return 2; }
