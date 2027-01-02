@@ -2536,9 +2536,11 @@ static int sp_do_hash(Cmd *node, char **v, int n)
     if (reset) { sp_hash_clear(); if (i >= n) return 0; }
     if (pflag) { if (i + 1 >= n) { sp_err(node->line, "hash: -p: option requires a pathname and name"); return 2; } sp_hash_set(v[i + 1], v[i], 1); return 0; }
     if (dflag) {
+        if (i >= n) { sp_err(node->line, "hash: -d: option requires an argument"); return 1; }
         int rc = 0; for (; i < n; i++) if (!sp_hash_remove(v[i])) { sp_err(node->line, "hash: %s: not found", v[i]); rc = 1; } return rc;
     }
     if (tflag) {
+        if (i >= n) { sp_err(node->line, "hash: -t: option requires an argument"); return 1; }
         int rc = 0; for (; i < n; i++) { SpHash *h = sp_hash_find(v[i]); if (h) { h->hits++; printf("%s\n", h->path); } else { sp_err(node->line, "hash: %s: not found", v[i]); rc = 1; } } return rc;
     }
     if (listf) { sp_hash_list(); return 0; }
@@ -2806,54 +2808,54 @@ static int sp_do_dir_builtin(Cmd *node, char **v, int n, const char *c)
 }
 typedef struct { const char *name, *usage, *desc; } SpHelp;
 static const SpHelp sp_helps[] = {
-    { ":", ": [arguments]", "Null command; does nothing and returns success." },
+    { ":", ":", "Null command." },
     { "true", "true", "Return a successful result." },
     { "false", "false", "Return an unsuccessful result." },
-    { "echo", "echo [-neE] [arg ...]", "Write arguments to standard output." },
-    { "printf", "printf [-v var] format [arguments]", "Format and print data to standard output." },
-    { "cd", "cd [-L|-P] [dir]", "Change the shell working directory." },
-    { "pwd", "pwd [-LP]", "Print the current working directory." },
-    { "test", "test expr | [ expr ]", "Evaluate conditional expression." },
-    { "[", "[ expr ]", "Evaluate conditional expression." },
-    { "read", "read [-ers] [-a array] [-d delim] [-i text] [-n nchars] [-N nchars] [-p prompt] [-t timeout] [-u fd] [name ...]", "Read a line from standard input and split into words." },
-    { "export", "export [-fn] [name[=value] ...] or export -p", "Set export attribute for shell variables or list exported variables." },
+    { "echo", "echo [-neE] [arg ...]", "Write arguments to the standard output." },
+    { "printf", "printf [-v var] format [arguments]", "Formats and prints ARGUMENTS under control of the FORMAT." },
+    { "cd", "cd [-L|[-P [-e]]] [-@] [dir]", "Change the shell working directory." },
+    { "pwd", "pwd [-LP]", "Print the name of the current working directory." },
+    { "test", "test [expr]", "Evaluate conditional expression." },
+    { "[", "[ arg... ]", "Evaluate conditional expression." },
+    { "read", "read [-Eers] [-a array] [-d delim] [-i text] [-n nchars] [-N nchars] [-p prompt] [-t timeout] [-u fd] [name ...]", "Read a line from the standard input and split it into fields." },
+    { "export", "export [-fn] [name[=value] ...] or export -p [-f]", "Set export attribute for shell variables." },
     { "unset", "unset [-f] [-v] [-n] [name ...]", "Unset values and attributes of shell variables and functions." },
-    { "set", "set [-abefhkmnptuvxBCHP] [-o option-name] [--] [arg ...]", "Set or unset values of shell options and positional parameters." },
+    { "set", "set [-abefhkmnptuvxBCEHPT] [-o option-name] [--] [-] [arg ...]", "Set or unset values of shell options and positional parameters." },
     { "shift", "shift [n]", "Shift positional parameters." },
-    { "exit", "exit [n]", "Exit the shell with status n." },
+    { "exit", "exit [n]", "Exit the shell." },
     { "eval", "eval [arg ...]", "Execute arguments as a shell command." },
-    { "source", "source filename [arguments]", "Execute commands from a file in the current shell." },
-    { ".", ". filename [arguments]", "Execute commands from a file in the current shell." },
+    { "source", "source [-p path] filename [arguments]", "Execute commands from a file in the current shell." },
+    { ".", ". [-p path] filename [arguments]", "Execute commands from a file in the current shell." },
     { "command", "command [-pVv] command [arg ...]", "Execute a simple command or display information about commands." },
     { "type", "type [-afptP] name [name ...]", "Display information about command type." },
-    { "trap", "trap [-lp] [[arg] signal_spec ...]", "Trap signals and other events." },
+    { "trap", "trap [-Plp] [[action] signal_spec ...]", "Trap signals and other events." },
     { "kill", "kill [-s sigspec | -n signum | -sigspec] pid | jobspec ... or kill -l [sigspec]", "Send a signal to a job." },
-    { "break", "break [n]", "Exit for, while, until or select loops." },
-    { "continue", "continue [n]", "Resume the next iteration of a loop." },
-    { "return", "return [n]", "Return from a shell function or sourced script." },
-    { "local", "local [option] name[=value] ...", "Define local variables in a function." },
+    { "break", "break [n]", "Exit for, while, or until loops." },
+    { "continue", "continue [n]", "Resume for, while, or until loops." },
+    { "return", "return [n]", "Return from a shell function." },
+    { "local", "local [option] name[=value] ...", "Define local variables." },
     { "shopt", "shopt [-pqsu] [-o] [optname ...]", "Set and unset shell options." },
-    { "umask", "umask [-p] [-S] [mode]", "Display or set the file mode creation mask." },
-    { "wait", "wait [id]", "Wait for job completion and return exit status." },
+    { "umask", "umask [-p] [-S] [mode]", "Display or set file mode mask." },
+    { "wait", "wait [-fn] [-p var] [id ...]", "Wait for job completion and return exit status." },
     { "let", "let arg [arg ...]", "Evaluate arithmetic expressions." },
     { "getopts", "getopts optstring name [arg ...]", "Parse option arguments." },
-    { "alias", "alias [-p] [name[=value] ...]", "Define or display aliases." },
-    { "unalias", "unalias [-a] name [name ...]", "Remove each name from the list of defined aliases." },
-    { "declare", "declare [-aAfFgilnrtux] [-p] [name[=value] ...]", "Set variable values and attributes." },
-    { "typeset", "typeset [-aAfFgilnrtux] [-p] [name[=value] ...]", "Set variable values and attributes." },
-    { "readonly", "readonly [-aAf] [-p] [name[=value] ...]", "Mark shell variables as unchangeable." },
-    { "pushd", "pushd [-n] [+N | -N | dir]", "Add directories to stack and change directory." },
-    { "popd", "popd [-n] [+N | -N]", "Remove directories from stack and change directory." },
+    { "alias", "alias [-p] [name[=value] ... ]", "Define or display aliases." },
+    { "unalias", "unalias [-a] name [name ...]", "Remove each NAME from the list of defined aliases." },
+    { "declare", "declare [-aAfFgiIlnrtux] [name[=value] ...] or declare -p [-aAfFilnrtux] [name ...]", "Set variable values and attributes." },
+    { "typeset", "typeset [-aAfFgiIlnrtux] name[=value] ... or typeset -p [-aAfFilnrtux] [name ...]", "Set variable values and attributes." },
+    { "readonly", "readonly [-aAf] [name[=value] ...] or readonly -p", "Mark shell variables as unchangeable." },
+    { "pushd", "pushd [-n] [+N | -N | dir]", "Add directories to stack." },
+    { "popd", "popd [-n] [+N | -N]", "Remove directories from stack." },
     { "dirs", "dirs [-clpv] [+N] [-N]", "Display directory stack." },
     { "hash", "hash [-lr] [-p pathname] [-dt] [name ...]", "Remember or display program locations." },
-    { "jobs", "jobs [-lnprs] [jobspec ...]", "Display status of jobs." },
+    { "jobs", "jobs [-lnprs] [jobspec ...] or jobs -x command [args]", "Display status of jobs." },
     { "builtin", "builtin [shell-builtin [arg ...]]", "Execute shell builtins." },
     { "help", "help [-dms] [pattern ...]", "Display information about builtin commands." },
-    { "enable", "enable [-a] [-dnps] [name ...]", "Enable and disable shell builtins." },
-    { "caller", "caller [expr]", "Return the context of any active subroutine call." },
-    { "ulimit", "ulimit [-SHacdefilmnpqrstuvx] [limit]", "Modify shell resource limits." },
+    { "enable", "enable [-a] [-dnps] [-f filename] [name ...]", "Enable and disable shell builtins." },
+    { "caller", "caller [expr]", "Return the context of the current subroutine call." },
+    { "ulimit", "ulimit [-SHabcdefiklmnpqrstuvxPRT] [limit]", "Modify shell resource limits." },
     { "times", "times", "Display process times." },
-    { "exec", "exec [-cl] [-a name] [command [argument ...]]", "Replace the shell with the given command." },
+    { "exec", "exec [-cl] [-a name] [command [argument ...]] [redirection ...]", "Replace the shell with the given command." },
     { NULL, NULL, NULL }
 };
 static const SpHelp *sp_help_lookup(const char *name) { for (int i = 0; sp_helps[i].name; i++) if (!strcmp(sp_helps[i].name, name)) return &sp_helps[i]; return NULL; }
@@ -2863,7 +2865,7 @@ static int sp_do_help(Cmd *node, char **v, int n)
     while (i < n && v[i][0] == '-' && v[i][1]) { if (!strcmp(v[i], "--")) { i++; break; } for (const char *q = v[i] + 1; *q; q++) { if (*q == 'd') dflag = 1; else if (*q == 's') sflag = 1; else { sp_err(node->line, "help: -%c: invalid option", *q); return 2; } } i++; }
     if (i >= n) { printf("GNU bash, version 5.3.9(1)-release (x86_64-pc-linux-gnu)\nThese shell commands are defined internally.  Type `help' to see this list.\nType `help name' to find out more about the function `name'.\n\n"); for (int k = 0; sp_helps[k].name; k++) printf("%s: %s\n    %s\n", sp_helps[k].name, sp_helps[k].usage, sp_helps[k].desc); return 0; }
     int rc = 0;
-    for (; i < n; i++) { const SpHelp *h = sp_help_lookup(v[i]); if (!h) { sp_err(node->line, "help: no help topics match `%s'.  Try `help help' or `man -k %s' or `info %s'.", v[i], v[i], v[i]); rc = 1; continue; } if (sflag) printf("%s\n", h->usage); else if (dflag) printf("    %s\n", h->desc); else printf("%s: %s\n    %s\n", h->name, h->usage, h->desc); }
+    for (; i < n; i++) { const SpHelp *h = sp_help_lookup(v[i]); if (!h) { sp_err(node->line, "help: no help topics match `%s'.  Try `help help' or `man -k %s' or `info %s'.", v[i], v[i], v[i]); rc = 1; continue; } if (sflag) printf("%s: %s\n", h->name, h->usage); else if (dflag) printf("%s - %s\n", h->name, h->desc); else printf("%s: %s\n    %s\n", h->name, h->usage, h->desc); }
     return rc;
 }
 static int sp_do_ulimit(Cmd *node, char **v, int n)
