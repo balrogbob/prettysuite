@@ -788,6 +788,9 @@ typedef struct {
     char *arg;
     char **exec_argv;
     int exec_argc;
+    int exec_plus;
+    char **exec_pending;
+    int exec_npending, exec_cpending;
     char type;
     long long value;
     int sign;
@@ -854,6 +857,8 @@ static void find_free_state(FindState *st)
             for (int j = 0; j < st->nodes[k].exec_argc; j++) free(st->nodes[k].exec_argv[j]);
             free(st->nodes[k].exec_argv);
         }
+        for (int j = 0; j < st->nodes[k].exec_npending; j++) free(st->nodes[k].exec_pending[j]);
+        free(st->nodes[k].exec_pending);
     }
     free(st->nodes);
     st->nodes = NULL;
@@ -1021,8 +1026,9 @@ static int find_parse_primary(FindParser *p)
             p->st->parse_error = 1;
             return -1;
         }
-        if (!strcmp(p->argv[p->pos], "+")) {
-            p->st->err = "-exec ... + is not supported (use ';')";
+        int plus = !strcmp(p->argv[p->pos], "+");
+        if (plus && (p->pos == start || strcmp(p->argv[p->pos - 1], "{}"))) {
+            p->st->err = "-exec ... + requires '{}' as the final argument immediately before '+'";
             p->st->parse_error = 1;
             return -1;
         }
@@ -1035,6 +1041,7 @@ static int find_parse_primary(FindParser *p)
         if (idx < 0) return -1;
         FindNode *n = &p->st->nodes[idx];
         n->exec_argc = p->pos - start;
+        n->exec_plus = plus;
         n->exec_argv = (char **)calloc((size_t)n->exec_argc + 1, sizeof(char *));
         if (!n->exec_argv) { p->st->err = "out of memory"; p->st->parse_error = 1; return -1; }
         for (int j = 0; j < n->exec_argc; j++) n->exec_argv[j] = pb_xstrdup(p->argv[start + j]);
@@ -1335,6 +1342,17 @@ static int find_eval(FindState *st, int ni, const char *path, const struct stat 
         return 1;
     }
     case FN_EXEC: {
+        if (n->exec_plus) {
+            if (n->exec_npending == n->exec_cpending) {
+                int nc = n->exec_cpending ? n->exec_cpending * 2 : 16;
+                char **nv = (char **)realloc(n->exec_pending, sizeof(char *) * (size_t)nc);
+                if (!nv) { pb_err("out of memory"); st->had_error = 1; return 0; }
+                n->exec_pending = nv;
+                n->exec_cpending = nc;
+            }
+            n->exec_pending[n->exec_npending++] = pb_xstrdup(path);
+            return 1;
+        }
         char **av = (char **)calloc((size_t)n->exec_argc + 1, sizeof(char *));
         if (!av) { pb_err("out of memory"); st->had_error = 1; return 0; }
         for (int j = 0; j < n->exec_argc; j++) av[j] = find_replace_braces(n->exec_argv[j], path);
@@ -1369,6 +1387,39 @@ static int find_eval(FindState *st, int ni, const char *path, const struct stat 
 static int find_cmp_names(const void *a, const void *b)
 {
     return strcmp(*(const char *const *)a, *(const char *const *)b);
+}
+
+static void find_exec_plus_flush(FindState *st, FindNode *n)
+{
+    if (!n->exec_plus || n->exec_npending == 0) return;
+    int fixed = n->exec_argc - 1; /* drop the trailing '{}' placeholder */
+    if (fixed < 1) { st->had_error = 1; return; }
+    int total = fixed + n->exec_npending;
+    char **av = (char **)calloc((size_t)total + 1, sizeof(char *));
+    if (!av) { pb_err("out of memory"); st->had_error = 1; return; }
+    for (int j = 0; j < fixed; j++) av[j] = pb_xstrdup(n->exec_argv[j]);
+    for (int j = 0; j < n->exec_npending; j++) av[fixed + j] = pb_xstrdup(n->exec_pending[j]);
+    pid_t pid = 0;
+    int rc = posix_spawnp(&pid, av[0], NULL, NULL, av, environ);
+    int status = 0, wait_rc = 0;
+    if (rc == 0) {
+        while (waitpid(pid, &status, 0) < 0) {
+            if (errno != EINTR) { wait_rc = errno; break; }
+        }
+    }
+    for (int j = 0; j < total; j++) free(av[j]);
+    free(av);
+    if (rc != 0) {
+        pb_err("%s: %s", n->exec_argv[0], strerror(rc));
+        st->had_error = 1;
+    } else if (wait_rc != 0) {
+        pb_err("%s: %s", n->exec_argv[0], strerror(wait_rc));
+        st->had_error = 1;
+    } else if (!(WIFEXITED(status) && WEXITSTATUS(status) == 0)) {
+        st->had_error = 1;
+    }
+    for (int j = 0; j < n->exec_npending; j++) free(n->exec_pending[j]);
+    n->exec_npending = 0;
 }
 
 static void find_eval_node(FindState *st, int root, const char *path, const struct stat *sb, int depth)
@@ -1439,14 +1490,17 @@ static void find_usage(void)
            "  -size [+-]N[cwbkMG], -mtime [+-]N, -newer FILE, -maxdepth N, -mindepth N\n"
            "Operators: ! / -not, -a / -and (implicit), -o / -or, parentheses.\n"
            "Actions: -print (default), -print0, -printf FORMAT, -delete,\n"
-           "  -exec COMMAND ARGS... ';'.\n"
+           "  -exec COMMAND ARGS... ';' or -exec COMMAND ARGS... '{}' '+'.\n"
            "  In -exec arguments every {} is replaced by the matched path; a\n"
            "  nonzero/signal command status or spawn failure makes find exit 1.\n"
+           "  Batch '+' appends all matched paths in traversal order and runs the\n"
+           "  command once at the end (only if at least one path matched).\n"
            "  -printf supports escapes \\n \\t \\r \\0 \\a \\b \\f \\v \\\\ \\c and\n"
            "  directives %%%% %%p %%f %%h %%H %%P %%s %%m %%n %%i %%u %%g %%d %%y %%Y %%l %%t %%a %%c\n"
            "  and %%T/%%A/%%C with @, + or a strftime code (e.g. %%TY-%%Tm-%%Td).\n"
            "Symlinks are not followed. -newer compares whole-second mtime strictly\n"
-           "against the reference file. Subset: no -exec ... +, -execdir/-ok,\n"
+           "against the reference file. Subset: -exec ... + requires the trailing\n"
+           "argument to be exactly '{}' immediately before '+'; no -execdir/-ok,\n"
            "  -user/-group/-perm/-empty/-depth or printf field widths; paths are\n"
            "  listed before the expression.\n");
 }
@@ -1492,6 +1546,9 @@ int pb_find(int argc, char **argv, const char *name)
         st.start_path = st.paths[k];
         find_walk(&st, root, st.paths[k], 0);
     }
+    for (int k = 0; k < st.n; k++)
+        if (st.nodes[k].kind == FN_EXEC && st.nodes[k].exec_plus)
+            find_exec_plus_flush(&st, &st.nodes[k]);
     int find_rc = st.had_error ? 1 : 0;
     find_free_state(&st);
     return find_rc;
