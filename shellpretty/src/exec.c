@@ -72,6 +72,38 @@ static unsigned char sp_ret_frame_armed[128];
 static unsigned char sp_frame_traced[128];
 static void sp_run_debug_entry(const char *name);
 static int sp_return_prev_status = 0;
+static char *sp_verbose_src = NULL;
+static size_t sp_verbose_len = 0, sp_verbose_off = 0;
+static int sp_verbose_next = 1, sp_verbose_total = 0, sp_exec_max_line = 1, sp_current_top_line = 1;
+static void sp_verbose_set_source(const char *src)
+{
+    free(sp_verbose_src); size_t vsl = src ? strlen(src) : 0; sp_verbose_src = (char *)malloc(vsl + 1); if (vsl) memcpy(sp_verbose_src, src, vsl); sp_verbose_src[vsl] = 0;
+    sp_verbose_len = vsl; sp_verbose_off = 0; sp_verbose_next = 1; sp_exec_max_line = 1;
+    int lines = 0; for (size_t i = 0; i < sp_verbose_len; i++) if (sp_verbose_src[i] == '\n') lines++;
+    if (sp_verbose_len && sp_verbose_src[sp_verbose_len - 1] != '\n') lines++;
+    sp_verbose_total = lines;
+}
+static void sp_verbose_seek_line(int line)
+{
+    if (line < 1) line = 1;
+    size_t off = 0; int cur = 1;
+    while (cur < line && off < sp_verbose_len) { if (sp_verbose_src[off] == '\n') cur++; off++; }
+    sp_verbose_off = off; sp_verbose_next = cur;
+}
+static void sp_verbose_print_upto(int line)
+{
+    if (!sp_verbose_src) return;
+    if (line > sp_verbose_total) line = sp_verbose_total;
+    while (sp_verbose_next <= line && sp_verbose_off < sp_verbose_len) {
+        const char *st = sp_verbose_src + sp_verbose_off;
+        const char *nl = memchr(st, '\n', sp_verbose_len - sp_verbose_off);
+        size_t ll = nl ? (size_t)(nl - st) : (sp_verbose_len - sp_verbose_off);
+        if (ll) fwrite(st, 1, ll, stderr);
+        fputc('\n', stderr);
+        if (nl) sp_verbose_off += ll + 1; else sp_verbose_off = sp_verbose_len;
+        sp_verbose_next++;
+    }
+}
 #ifndef __ANDOC_WINDOWS__
 static int sp_child_proc = 0;
 static void sp_enter_child(void) { if (!sp_child_proc) { setpgid(0, 0); } sp_child_proc = 1; }
@@ -198,6 +230,12 @@ static int sp_set_is_enabled(int i)
 }
 static void sp_set_enable(int i, int on)
 {
+    if (i == 24) {
+        int was = (int)((sh.opt_extra >> 24) & 1u);
+        if (on) sh.opt_extra |= (1u << i); else sh.opt_extra &= ~(1u << i);
+        if (on && !was) { int up = sp_current_top_line > 0 ? sp_current_top_line : sp_line; sp_verbose_seek_line(up + 1); }
+        return;
+    }
     switch (i) { case 0: sh.opt_a = on; break; case 3: sh.opt_e = on; break; case 13: sh.opt_C = on; break; case 15: sh.opt_f = on; break; case 18: sh.opt_u = on; break; case 21: sh.pipefail = on; break; case 26: sh.opt_x = on; break; default: if (on) sh.opt_extra |= (1u << i); else sh.opt_extra &= ~(1u << i); break; }
 }
 static int sp_noexec(void) { return (sh.opt_extra & (1u << 14)) != 0; }
@@ -3787,6 +3825,7 @@ static int is_shell_script(const char *path)
 static int run_script_child(const char *path, char **args, int nargs)
 {
     FILE *f = fopen(path, "rb"); if (!f) return 127; PcBuf b; memset(&b, 0, sizeof(b)); pc_buf_init(&b); char buf[4096]; size_t n; while ((n = fread(buf, 1, sizeof(buf), f)) > 0) pc_buf_append(&b, buf, n); fclose(f);
+    sp_verbose_set_source(b.s ? b.s : "");
     char err[512]; Cmd *root = NULL; if (parse_script(b.s ? b.s : "", &root, err, sizeof(err)) != 0) { sp_err(0, "%s", err); return 2; }
     sh.arg0 = dupstr(path); sh.args = args; sh.nargs = nargs; sh.status = 0;
     int rc = eval_cmd(root); if (sh.exit_req) rc = sh.exit_code; return rc;
@@ -3796,6 +3835,7 @@ int run_file(const char *path, int argc, char **argv)
 {
     FILE *f = fopen(path, "rb"); if (!f) { sp_err(0, "%s: %s", path, strerror(errno)); return 127; }
     PcBuf b; memset(&b, 0, sizeof(b)); pc_buf_init(&b); char buf[4096]; size_t n; while ((n = fread(buf, 1, sizeof(buf), f)) > 0) pc_buf_append(&b, buf, n); fclose(f);
+    sp_verbose_set_source(b.s ? b.s : "");
     char err[512]; Cmd *root = NULL; if (parse_script(b.s ? b.s : "", &root, err, sizeof(err)) != 0) { sp_err(0, "%s", err); return 2; }
     sh.arg0 = dupstr(path); sh.args = malloc(sizeof(char *) * (size_t)(argc > 0 ? argc : 1)); for (int i = 0; i < argc; i++) sh.args[i] = dupstr(argv[i]); sh.nargs = argc;
     sp_call_init_main(path); if (b.s && b.s[0] == '#') sp_call_bias = 1;
@@ -3830,6 +3870,7 @@ static void sp_trace_emit_line(const char *body)
 static int eval_simple(Cmd *c)
 {
     sp_line = c->line;
+    if (sh.func_depth == 0 && sp_source_depth == 0) sp_current_top_line = c->line;
     /* assignments before command */
     int first_cmd = -1;
     for (int i = 0; i < c->nw; i++) {
@@ -4781,6 +4822,8 @@ int eval_cmd(Cmd *c)
     if (!sp_in_sig_trap) sp_check_pending_traps();
     if (sp_noexec()) { sh.status = 0; return 0; }
     if (sh.exit_req) return sh.exit_code;
+    if (c->line > sp_exec_max_line) sp_exec_max_line = c->line;
+    if (sh.opt_extra & (1u << 24)) sp_verbose_print_upto(c->line);
     if (c->kind == C_SIMPLE && !sp_in_debug_trap) sp_run_debug_trap(c);
     if (sh.exit_req) return sh.exit_code;
     if (sp_eval_depth == 0) sp_err_trap_ran = 0;
@@ -4807,6 +4850,7 @@ int eval_cmd(Cmd *c)
     if (sh.opt_e && !sh.no_errexit && rc != 0 && c->kind != C_LIST && c->kind != C_AND && c->kind != C_OR && c->kind != C_IF && c->kind != C_WHILE) sh.exit_req = 1, sh.exit_code = rc;
     if (c->kind != C_PIPE) { int pv[1] = { rc }; sp_set_pipestatus(pv, 1); }
     sp_eval_depth--; if (sp_eval_depth == 0) sp_err_trap_ran = 0;
+    if (sp_eval_depth == 0 && (sh.opt_extra & (1u << 24))) sp_verbose_print_upto(sp_verbose_total);
     if (!sp_in_sig_trap) { sp_check_pending_traps(); if (sh.exit_req) return sh.exit_code; }
     return rc;
 }
@@ -4888,6 +4932,7 @@ int main(int argc, char **argv)
         sh.arg0 = argc > 3 ? dupstr(argv[3]) : dupstr("shellpretty");
         sh.nargs = argc > 4 ? argc - 4 : 0; sh.args = argc > 4 ? argv + 4 : NULL;
         char err[512]; Cmd *root = NULL;
+        sp_verbose_set_source(argv[2]);
         if (parse_script(argv[2], &root, err, sizeof(err)) != 0) { sp_err(0, "%s", err); return 2; }
         var_set("BASH_EXECUTION_STRING", argv[2], 0);
         sh.root = root; sp_call_init_main(NULL); int rc = eval_cmd(root);
@@ -4897,6 +4942,7 @@ int main(int argc, char **argv)
     if (!strcmp(argv[1], "-s")) {
         PcBuf b; memset(&b, 0, sizeof(b)); pc_buf_init(&b); char buf[4096]; size_t n;
         while ((n = fread(buf, 1, sizeof(buf), stdin)) > 0) pc_buf_append(&b, buf, n);
+        sp_verbose_set_source(b.s ? b.s : "");
         char err[512]; Cmd *root = NULL; if (parse_script(b.s ? b.s : "", &root, err, sizeof(err)) != 0) { sp_err(0, "%s", err); pc_buf_free(&b); return 2; }
         sh.arg0 = argc > 2 ? dupstr(argv[2]) : dupstr("shellpretty"); sh.nargs = argc > 3 ? argc - 3 : 0; sh.args = argc > 3 ? argv + 3 : NULL;
         sp_call_init_main(NULL); int rc = eval_cmd(root); if (sh.exit_req) rc = sh.exit_code; return finish_exit_trap(rc);
