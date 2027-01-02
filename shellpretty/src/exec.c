@@ -69,6 +69,7 @@ static int sp_exec_clear_env_flag = 0;
 static char *sp_trap_debug = NULL;
 static int sp_in_debug_trap = 0;
 static int sp_pipe_child_skip_debug = 0;
+static int sp_in_pipe_child = 0;
 static unsigned char sp_ret_frame_armed[128];
 static unsigned char sp_frame_traced[128];
 static void sp_run_debug_entry(const char *name);
@@ -4606,15 +4607,67 @@ static int sp_loop_step(void)
     return 0;
 }
 
+static void sp_debug_append_redirs(Cmd *c, PcBuf *b)
+{
+    if (!c) return;
+    for (Redir *r = c->redirs; r; r = r->next) {
+        char op[80]; op[0] = 0; const char *after = NULL; int spaced = 1;
+        const char *tg = (r->target && r->target->raw) ? r->target->raw : "";
+        switch (r->kind) {
+        case 1: if (r->fd > 0) snprintf(op, sizeof(op), "%d< ", r->fd); else snprintf(op, sizeof(op), "< "); after = tg; break;
+        case 2: if (r->fd == 1) snprintf(op, sizeof(op), "> "); else snprintf(op, sizeof(op), "%d> ", r->fd); after = tg; break;
+        case 18: if (r->fdvar) snprintf(op, sizeof(op), "{%s}>| ", r->fdvar); else if (r->fd == 1) snprintf(op, sizeof(op), ">| "); else snprintf(op, sizeof(op), "%d>| ", r->fd); after = tg; break;
+        case 3: if (r->fd == 1) snprintf(op, sizeof(op), ">> "); else snprintf(op, sizeof(op), "%d>> ", r->fd); after = tg; break;
+        case 4: snprintf(op, sizeof(op), "%d> ", r->fd); after = tg; break;
+        case 5: snprintf(op, sizeof(op), "%d>> ", r->fd); after = tg; break;
+        case 6: snprintf(op, sizeof(op), "%d>&1", r->fd); spaced = 0; break;
+        case 7: snprintf(op, sizeof(op), "%d>&2", r->fd); spaced = 0; break;
+        case 8: snprintf(op, sizeof(op), "&> "); after = tg; break;
+        case 9: if (r->fd > 0) snprintf(op, sizeof(op), "%d<<< ", r->fd); else snprintf(op, sizeof(op), "<<< "); after = tg; break;
+        case 10: case 11: if (r->fd > 0) snprintf(op, sizeof(op), "%d<<", r->fd); else snprintf(op, sizeof(op), "<<"); spaced = 0; after = tg; break;
+        case 12: if (r->fdvar) snprintf(op, sizeof(op), "{%s}> ", r->fdvar); else if (r->fd == 1) snprintf(op, sizeof(op), "> "); else snprintf(op, sizeof(op), "%d> ", r->fd); after = tg; break;
+        case 13: if (r->fdvar) snprintf(op, sizeof(op), "{%s}>> ", r->fdvar); else if (r->fd == 1) snprintf(op, sizeof(op), ">> "); else snprintf(op, sizeof(op), "%d>> ", r->fd); after = tg; break;
+        case 14: if (r->fdvar) snprintf(op, sizeof(op), "{%s}< ", r->fdvar); else if (r->fd == 0) snprintf(op, sizeof(op), "< "); else snprintf(op, sizeof(op), "%d< ", r->fd); after = tg; break;
+        case 15: if (r->fdvar) snprintf(op, sizeof(op), "{%s}>&", r->fdvar); else snprintf(op, sizeof(op), "%d>&", r->fd); spaced = 0; after = tg; break;
+        case 16: if (r->fdvar) snprintf(op, sizeof(op), "{%s}<&", r->fdvar); else snprintf(op, sizeof(op), "%d<&", r->fd); spaced = 0; after = tg; break;
+        case 17: if (r->fdvar) snprintf(op, sizeof(op), "{%s}>&-", r->fdvar); else snprintf(op, sizeof(op), "%d>&-", r->fd); spaced = 0; break;
+        default: break;
+        }
+        if (!op[0]) continue;
+        pc_buf_appendc(b, ' '); pc_buf_append(b, op, strlen(op)); if (after && *after) pc_buf_append(b, after, strlen(after));
+        (void)spaced;
+    }
+}
+static char *sp_cmd_debug_text(Cmd *c)
+{
+    PcBuf b; memset(&b, 0, sizeof(b)); pc_buf_init(&b);
+    if (!c) { pc_buf_appendc(&b, '\0'); return b.s; }
+    if (c->kind == C_SIMPLE || c->kind == C_TEST2) {
+        if (c->kind == C_TEST2) pc_buf_append(&b, "[[", 2);
+        for (int i = 0; i < c->nw; i++) { if (c->kind == C_TEST2 || i) pc_buf_appendc(&b, ' '); pc_buf_append(&b, c->words[i].raw, strlen(c->words[i].raw)); }
+        if (c->kind == C_TEST2) pc_buf_append(&b, " ]]", 3);
+        sp_debug_append_redirs(c, &b);
+    } else if (c->kind == C_ARITH_CMD) {
+        const char *araw = c->a1 ? c->a1 : "";
+        if (*araw) { pc_buf_append(&b, "((", 2); pc_buf_append(&b, araw, strlen(araw)); pc_buf_append(&b, "))", 2); }
+        else pc_buf_append(&b, "((1))", 5);
+    } else if (c->kind == C_SUBSHELL && c->left) {
+        char *inner = sp_cmd_debug_text(c->left); pc_buf_append(&b, "( ", 2); if (inner) pc_buf_append(&b, inner, strlen(inner)); pc_buf_append(&b, " )", 2); free(inner);
+    } else if (c->kind == C_GROUP && c->left) {
+        char *inner = sp_cmd_debug_text(c->left); pc_buf_append(&b, "{ ", 2); if (inner) pc_buf_append(&b, inner, strlen(inner)); pc_buf_append(&b, "; }", 3); free(inner);
+    } else if (c->kind == C_PIPE) {
+        char *a = c->left ? sp_cmd_debug_text(c->left) : NULL; char *d = c->right ? sp_cmd_debug_text(c->right) : NULL;
+        if (a) pc_buf_append(&b, a, strlen(a)); pc_buf_append(&b, " | ", 3); if (d) pc_buf_append(&b, d, strlen(d)); free(a); free(d);
+    }
+    pc_buf_appendc(&b, '\0'); return b.s;
+}
 static void sp_pipe_debug_prepare_stage(Cmd *st, unsigned char *emitted)
 {
     if (!st || st->kind != C_SIMPLE || st->nw <= 0) return;
-    if (!sp_debug_allowed_now()) return;
-    PcBuf b; memset(&b, 0, sizeof(b)); pc_buf_init(&b);
-    for (int i = 0; i < st->nw; i++) { if (i) pc_buf_appendc(&b, ' '); pc_buf_append(&b, st->words[i].raw, strlen(st->words[i].raw)); }
-    pc_buf_appendc(&b, '\0');
-    sp_run_debug_entry(b.s ? b.s : "");
-    pc_buf_free(&b); *emitted = 1;
+    char *txt = sp_cmd_debug_text(st); if (!txt) return;
+    var_set("BASH_COMMAND", txt, 0);
+    if (sp_debug_allowed_now()) { sp_run_debug_entry(txt); *emitted = 1; }
+    free(txt);
 }
 static int eval_inner(Cmd *c)
 {
@@ -4666,6 +4719,7 @@ static int eval_inner(Cmd *c)
                         dup2(lpp[li][1], 1);
                         for (int lj = 0; lj < lpmade; lj++) { close(lpp[lj][0]); close(lpp[lj][1]); }
                         if (pdbg[li]) sp_pipe_child_skip_debug = 1;
+                        sp_in_pipe_child = 1;
                         int rr = eval_cmd(pstages[li]); child_exit(sh.exit_req ? sh.exit_code : rr);
                     }
                     if (cp < 0) { lpfail = 1; break; }
@@ -4701,6 +4755,7 @@ static int eval_inner(Cmd *c)
                         if (pi < pns - 1) dup2(pfd[pi][1], 1);
                         for (int pj = 0; pj < pmade; pj++) { close(pfd[pj][0]); close(pfd[pj][1]); }
                         if (pdbg[pi]) sp_pipe_child_skip_debug = 1;
+                        sp_in_pipe_child = 1;
                         int rr = eval_cmd(pstages[pi]); child_exit(sh.exit_req ? sh.exit_code : rr);
                     }
                     if (cp < 0) { cfail = 1; break; }
@@ -4717,9 +4772,9 @@ static int eval_inner(Cmd *c)
         }
         int p[2]; if (pipe(p) != 0) return 1; fflush(stdout); fflush(stderr);
         pid_t l = fork();
-        if (l == 0) { sp_enter_child(); close(p[0]); dup2(p[1], 1); close(p[1]); int r = eval_cmd(c->left); child_exit(sh.exit_req ? sh.exit_code : r); }
+        if (l == 0) { sp_enter_child(); sp_in_pipe_child = 1; close(p[0]); dup2(p[1], 1); close(p[1]); int r = eval_cmd(c->left); child_exit(sh.exit_req ? sh.exit_code : r); }
         pid_t rpid = fork();
-        if (rpid == 0) { sp_enter_child(); close(p[1]); dup2(p[0], 0); close(p[0]); int r = eval_cmd(c->right); child_exit(sh.exit_req ? sh.exit_code : r); }
+        if (rpid == 0) { sp_enter_child(); sp_in_pipe_child = 1; close(p[1]); dup2(p[0], 0); close(p[0]); int r = eval_cmd(c->right); child_exit(sh.exit_req ? sh.exit_code : r); }
         sp_add_kid(l); sp_add_kid(rpid); close(p[0]); close(p[1]); int s1 = 0, s2 = 0; waitpid(l, &s1, 0); waitpid(rpid, &s2, 0); sp_del_kid(l); sp_del_kid(rpid);
         int r1 = WIFEXITED(s1) ? WEXITSTATUS(s1) : 128 + WTERMSIG(s1); int r2 = WIFEXITED(s2) ? WEXITSTATUS(s2) : 128 + WTERMSIG(s2);
         { int pv[2] = { r1, r2 }; sp_set_pipestatus(pv, 2); }
@@ -4883,15 +4938,13 @@ static void sp_run_debug_trap(Cmd *c)
     if (sp_pipe_child_skip_debug) { sp_pipe_child_skip_debug = 0; return; }
     if (!sp_debug_allowed_now()) return;
     if (!c || c->kind != C_SIMPLE) return;
-    PcBuf cb; memset(&cb, 0, sizeof(cb)); pc_buf_init(&cb);
-    for (int i = 0; i < c->nw; i++) { if (i) pc_buf_appendc(&cb, ' '); pc_buf_append(&cb, c->words[i].raw, strlen(c->words[i].raw)); }
-    pc_buf_appendc(&cb, '\0'); const char *ct = cb.s ? cb.s : "";
+    char *ct = sp_cmd_debug_text(c);
     sp_in_debug_trap = 1;
-    var_set("BASH_COMMAND", ct, 0);
+    var_set("BASH_COMMAND", ct ? ct : "", 0);
     char *act = dupstr(sp_trap_debug); int sv = sh.status; char e[256]; Cmd *tr = NULL;
     if (parse_script(act, &tr, e, sizeof(e)) == 0) eval_cmd(tr);
     sh.status = sv;
-    free(act); pc_buf_free(&cb); sp_in_debug_trap = 0;
+    free(act); free(ct); sp_in_debug_trap = 0;
 }
 static void sp_check_pending_traps(void)
 {
@@ -4919,6 +4972,9 @@ int eval_cmd(Cmd *c)
     if (sh.exit_req) return sh.exit_code;
     if (c->line > sp_exec_max_line) sp_exec_max_line = c->line;
     if (sh.opt_extra & (1u << 24)) sp_verbose_print_upto(c->line);
+    if (!(sp_in_debug_trap || sp_in_err_trap || sp_in_sig_trap || sp_in_ret_trap) && (c->kind == C_SIMPLE || c->kind == C_TEST2 || c->kind == C_ARITH_CMD || c->kind == C_SUBSHELL || c->kind == C_GROUP)) {
+        char *bct = sp_cmd_debug_text(c); if (bct) { var_set("BASH_COMMAND", bct, 0); free(bct); }
+    }
     if (c->kind == C_SIMPLE && !sp_in_debug_trap) sp_run_debug_trap(c);
     else if (c->kind == C_ARITH_CMD && !sp_in_debug_trap && sp_debug_allowed_now()) { char adb[256]; sp_arith_dbg_text(c->a1, adb, sizeof(adb)); sp_run_debug_entry(adb); }
     if (sh.exit_req) return sh.exit_code;
@@ -4937,7 +4993,7 @@ int eval_cmd(Cmd *c)
     if (sh.exit_req) { sp_eval_depth--; if (sp_eval_depth == 0) sp_err_trap_ran = 0; return sh.exit_code; }
     sh.status = rc;
     int sp_err_inherit = (sh.opt_extra & (1u << 4)) != 0 || (sp_subshell_depth == 0 && sp_nfunc_frames() == 0);
-    if (rc != 0 && sp_err_inherit && sh.trap_err && sh.trap_err[0] && !sp_in_err_trap && !sp_err_trap_ran && !sh.no_errexit && c->neg != 1 && c->kind != C_LIST && c->kind != C_AND && c->kind != C_OR && c->kind != C_IF && c->kind != C_WHILE) {
+    if (rc != 0 && sp_err_inherit && !sp_in_pipe_child && sh.trap_err && sh.trap_err[0] && !sp_in_err_trap && !sp_err_trap_ran && !sh.no_errexit && c->neg != 1 && c->kind != C_LIST && c->kind != C_AND && c->kind != C_OR && c->kind != C_IF && c->kind != C_WHILE) {
         sp_err_trap_ran = 1;
         char *tc = dupstr(sh.trap_err); sp_in_err_trap = 1; char e2[256]; Cmd *tr = NULL;
         if (parse_script(tc, &tr, e2, sizeof(e2)) == 0) { int sv = sh.status; sh.status = rc; eval_cmd(tr); sh.status = sv; }
