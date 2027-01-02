@@ -2142,16 +2142,27 @@ static int sp_do_umask(Cmd *node, char **v, int n)
         if (sf) { char buf[64]; sp_umask_symbolic(allowed, buf, sizeof(buf)); printf("%s\n", buf); }
         return 0;
     }
-    mode_t cur = umask(0); umask(cur); int allowed = (int)((~cur) & 0777);
+    mode_t cur = umask(0); umask(cur); int orig_allowed = (int)((~cur) & 0777); int allowed = orig_allowed;
     char *dup = dupstr(arg); char *save = NULL; char *tok = strtok_r(dup, ",", &save); int bad = 0, anytok = 0;
     while (tok && !bad) {
         anytok = 1; char *q = tok; int who = 0;
         while (*q && strchr("ugoa", *q)) { if (*q == 'u') who |= 0700; else if (*q == 'g') who |= 0070; else if (*q == 'o') who |= 0007; else who |= 0777; q++; }
         if (!who) who = 0777;
         char op = *q++; if (op != '+' && op != '-' && op != '=') { bad = 1; break; }
-        int perms = 0; for (; *q; q++) { if (*q == 'r') perms |= 0444; else if (*q == 'w') perms |= 0222; else if (*q == 'x' || *q == 'X') perms |= 0111; else { bad = 1; break; } }
+        int perms = 0, copies = 0;
+        for (; *q; q++) { if (*q == 'r') perms |= 0444; else if (*q == 'w') perms |= 0222; else if (*q == 'x' || *q == 'X') perms |= 0111; else if (*q == 'u' || *q == 'g' || *q == 'o') { copies |= (*q == 'u' ? 1 : *q == 'g' ? 2 : 4); } else if (*q == 's' || *q == 't') { /* special bits not represented in umask rwx mask */ } else { bad = 1; break; } }
         if (bad) break;
-        int add = perms & who; int wm = who & 0777;
+        int add = perms & who;
+        if (copies) {
+            for (int sc = 0; sc < 3; sc++) if (copies & (1 << sc)) {
+                int srcbits = orig_allowed & (sc == 0 ? 0700 : sc == 1 ? 0070 : 0007);
+                int p3 = sc == 0 ? ((srcbits >> 6) & 7) : sc == 1 ? ((srcbits >> 3) & 7) : (srcbits & 7);
+                if (who & 0700) add |= p3 << 6;
+                if (who & 0070) add |= p3 << 3;
+                if (who & 0007) add |= p3;
+            }
+        }
+        int wm = who & 0777;
         if (op == '+') allowed |= add; else if (op == '-') allowed &= ~add; else allowed = (allowed & ~wm) | add;
         tok = strtok_r(NULL, ",", &save);
     }
