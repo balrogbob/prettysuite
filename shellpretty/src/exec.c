@@ -2757,27 +2757,149 @@ static int sp_do_hash(Cmd *node, char **v, int n)
 static char *sp_ro_funcs[256]; static int sp_ro_func_count = 0;
 static int sp_is_ro_func(const char *name) { for (int i = 0; i < sp_ro_func_count; i++) if (!strcmp(sp_ro_funcs[i], name)) return 1; return 0; }
 static void sp_mark_ro_func(const char *name) { if (!sp_is_ro_func(name) && sp_ro_func_count < 256) sp_ro_funcs[sp_ro_func_count++] = dupstr(name); }
+static int sp_pretty_redirs_ok(Cmd *c)
+{
+    for (Redir *r = c->redirs; r; r = r->next) {
+        if (r->fdvar) return 0;
+        if (r->kind == 10 || r->kind == 11) return 0;
+        if (r->kind == 6 || r->kind == 7 || r->kind == 17) continue;
+        if (!r->target || r->kind < 1 || r->kind > 18) return 0;
+    }
+    return 1;
+}
+static int sp_pretty_inline_ok(Cmd *c)
+{
+    if (!c) return 0;
+    switch (c->kind) {
+        case C_SIMPLE: return c->nw > 0 && sp_pretty_redirs_ok(c);
+        case C_PIPE: return sp_pretty_inline_ok(c->left) && sp_pretty_inline_ok(c->right);
+        case C_AND: case C_OR: return sp_pretty_inline_ok(c->left) && sp_pretty_inline_ok(c->right);
+        case C_SUBSHELL: return !c->redirs && sp_pretty_inline_ok(c->left);
+        case C_TEST2: case C_ARITH_CMD: return 1;
+        default: return 0;
+    }
+}
+static void sp_pretty_redirs(Cmd *c)
+{
+    for (Redir *r = c->redirs; r; r = r->next) {
+        const char *raw = r->target ? r->target->raw : "";
+        switch (r->kind) {
+            case 1: printf(" < %s", raw); break;
+            case 2: printf(" > %s", raw); break;
+            case 3: printf(" >> %s", raw); break;
+            case 4: printf(" 2> %s", raw); break;
+            case 5: printf(" 2>> %s", raw); break;
+            case 6: printf(" 2>&1"); break;
+            case 7: printf(" 1>&2"); break;
+            case 8: printf(" &> %s", raw); break;
+            case 9: if (r->fd) printf(" %d<<< %s", r->fd, raw); else printf(" <<< %s", raw); break;
+            case 12: if (r->fd == 1) printf(" > %s", raw); else printf(" %d> %s", r->fd, raw); break;
+            case 13: if (r->fd == 1) printf(" >> %s", raw); else printf(" %d>> %s", r->fd, raw); break;
+            case 14: if (r->fd == 0) printf(" < %s", raw); else printf(" %d< %s", r->fd, raw); break;
+            case 15: printf(" %d>&%s", r->fd, raw); break;
+            case 16: printf(" %d<&%s", r->fd, raw); break;
+            case 17: printf(" %d>&-", r->fd); break;
+            case 18: if (r->fd == 1) printf(" >| %s", raw); else printf(" %d>| %s", r->fd, raw); break;
+            default: break;
+        }
+    }
+}
+static void sp_pretty_inline(Cmd *c)
+{
+    if (c->neg) printf("! ");
+    if (c->kind == C_SIMPLE) {
+        for (int j = 0; j < c->nw; j++) { if (j) putchar(' '); fputs(c->words[j].raw, stdout); }
+        sp_pretty_redirs(c);
+    } else if (c->kind == C_PIPE) {
+        sp_pretty_inline(c->left); printf(" | "); sp_pretty_inline(c->right);
+    } else if (c->kind == C_AND) {
+        sp_pretty_inline(c->left); printf(" && "); sp_pretty_inline(c->right);
+    } else if (c->kind == C_OR) {
+        sp_pretty_inline(c->left); printf(" || "); sp_pretty_inline(c->right);
+    } else if (c->kind == C_SUBSHELL) {
+        printf("( "); sp_pretty_inline(c->left); printf(" )");
+    } else if (c->kind == C_TEST2) {
+        printf("[[ "); for (int j = 0; j < c->nw; j++) { if (j) putchar(' '); fputs(c->words[j].raw, stdout); } printf(" ]]");
+    } else if (c->kind == C_ARITH_CMD) {
+        printf("((%s))", c->a1 ? c->a1 : "");
+    }
+}
 static int sp_pretty_supported(Cmd *c)
 {
     if (!c) return 0;
-    if (c->redirs) return 0;
-    if (c->kind == C_SIMPLE) return c->nw > 0;
-    if (c->kind == C_LIST) return sp_pretty_supported(c->left) && sp_pretty_supported(c->right);
-    return 0;
+    switch (c->kind) {
+        case C_SIMPLE: return c->nw > 0 && sp_pretty_redirs_ok(c);
+        case C_LIST: return sp_pretty_supported(c->left) && sp_pretty_supported(c->right);
+        case C_PIPE: case C_AND: case C_OR: return sp_pretty_inline_ok(c);
+        case C_GROUP: return !c->redirs && sp_pretty_supported(c->left);
+        case C_SUBSHELL: return sp_pretty_inline_ok(c);
+        case C_TEST2: case C_ARITH_CMD: return 1;
+        case C_IF: return sp_pretty_redirs_ok(c) && sp_pretty_inline_ok(c->left) && sp_pretty_supported(c->right) && (!c->third || sp_pretty_supported(c->third));
+        case C_FOR: return c->neg != 3 && sp_pretty_redirs_ok(c) && sp_pretty_supported(c->right);
+        case C_FOR_ARITH: return sp_pretty_redirs_ok(c) && sp_pretty_supported(c->right);
+        case C_WHILE: return sp_pretty_redirs_ok(c) && sp_pretty_inline_ok(c->left) && sp_pretty_supported(c->right);
+        case C_CASE: {
+            if (c->redirs || c->nw < 1) return 0;
+            for (CaseItem *ci = c->cases; ci; ci = ci->next) { if (ci->fallthrough) return 0; if (ci->body && !sp_pretty_supported(ci->body)) return 0; }
+            return 1;
+        }
+        default: return 0;
+    }
 }
+static void sp_pretty_indent(int depth) { for (int k = 0; k < depth; k++) printf("    "); }
 static void sp_pretty_stmt(Cmd *c, int depth, int semi)
 {
     if (c->kind == C_LIST) { sp_pretty_stmt(c->left, depth, 1); sp_pretty_stmt(c->right, depth, semi); return; }
-    for (int k = 0; k < depth; k++) printf("    ");
-    for (int j = 0; j < c->nw; j++) { if (j) putchar(' '); fputs(c->words[j].raw, stdout); }
-    if (c->kind == C_SIMPLE && c->neg) { /* printed leading ! as word normally */ }
-    if (semi) putchar(';');
-    putchar('\n');
+    if (c->kind == C_IF) {
+        sp_pretty_indent(depth); printf("if "); sp_pretty_inline(c->left); printf("; then\n");
+        sp_pretty_stmt(c->right, depth + 1, 1);
+        if (c->third) { sp_pretty_indent(depth); printf("else\n"); sp_pretty_stmt(c->third, depth + 1, 1); }
+        sp_pretty_indent(depth); printf("fi"); sp_pretty_redirs(c); if (semi) putchar(';'); putchar('\n'); return;
+    }
+    if (c->kind == C_FOR) {
+        sp_pretty_indent(depth); printf("for %s", c->name ? c->name : "");
+        if (!c->has_in) printf(" in \"$@\"");
+        else { printf(" in"); for (int wi = 0; wi < c->nw; wi++) { putchar(' '); fputs(c->words[wi].raw, stdout); } }
+        printf(";\n");
+        sp_pretty_indent(depth); printf("do\n"); sp_pretty_stmt(c->right, depth + 1, 1);
+        sp_pretty_indent(depth); printf("done"); sp_pretty_redirs(c); if (semi) putchar(';'); putchar('\n'); return;
+    }
+    if (c->kind == C_FOR_ARITH) {
+        sp_pretty_indent(depth); printf("for ((");
+        static const char *empty = "";
+        const char *a[3] = { c->a1 ? c->a1 : empty, c->a2 ? c->a2 : empty, c->a3 ? c->a3 : empty };
+        for (int ai = 0; ai < 3; ai++) { if (ai) printf("; "); const char *q = a[ai]; while (*q && isspace((unsigned char)*q)) q++; const char *e = q + strlen(q); while (e > q && isspace((unsigned char)e[-1])) e--; if (e == q) putchar('1'); else fwrite(q, 1, (size_t)(e - q), stdout); }
+        printf("))\n");
+        sp_pretty_indent(depth); printf("do\n"); sp_pretty_stmt(c->right, depth + 1, 1);
+        sp_pretty_indent(depth); printf("done"); sp_pretty_redirs(c); if (semi) putchar(';'); putchar('\n'); return;
+    }
+    if (c->kind == C_WHILE) {
+        sp_pretty_indent(depth); printf("%s ", c->neg == 2 ? "until" : "while"); sp_pretty_inline(c->left); printf("; do\n");
+        sp_pretty_stmt(c->right, depth + 1, 1);
+        sp_pretty_indent(depth); printf("done"); sp_pretty_redirs(c); if (semi) putchar(';'); putchar('\n'); return;
+    }
+    if (c->kind == C_CASE) {
+        sp_pretty_indent(depth); printf("case %s in \n", c->words[0].raw);
+        for (CaseItem *ci = c->cases; ci; ci = ci->next) {
+            sp_pretty_indent(depth + 1);
+            for (int pi = 0; pi < ci->np; pi++) { if (pi) printf(" | "); fputs(ci->pats[pi], stdout); }
+            printf(")\n");
+            if (ci->body) sp_pretty_stmt(ci->body, depth + 2, 0); else putchar('\n');
+            sp_pretty_indent(depth + 1); printf(";;\n");
+        }
+        sp_pretty_indent(depth); printf("esac"); sp_pretty_redirs(c); if (semi) putchar(';'); putchar('\n'); return;
+    }
+    if (c->kind == C_GROUP) {
+        sp_pretty_indent(depth); printf("{ \n");
+        sp_pretty_stmt(c->left, depth + 1, 0);
+        sp_pretty_indent(depth); printf("}"); sp_pretty_redirs(c); if (semi) putchar(';'); putchar('\n'); return;
+    }
+    sp_pretty_indent(depth); sp_pretty_inline(c); if (semi) putchar(';'); putchar('\n');
 }
 static void sp_print_func_def(Func *f)
 {
     Cmd *b = f->body;
-    while (b && !b->redirs && (b->kind == C_GROUP || b->kind == C_SUBSHELL)) b = b->left;
+    if (b && b->kind == C_GROUP && !b->redirs) b = b->left;
     printf("%s () \n{ \n", f->name);
     if (b && sp_pretty_supported(b)) sp_pretty_stmt(b, 1, 0);
     printf("}\n");
