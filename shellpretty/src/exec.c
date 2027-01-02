@@ -2298,6 +2298,9 @@ static int sp_do_hash(Cmd *node, char **v, int n)
     }
     return rc;
 }
+static char *sp_ro_funcs[256]; static int sp_ro_func_count = 0;
+static int sp_is_ro_func(const char *name) { for (int i = 0; i < sp_ro_func_count; i++) if (!strcmp(sp_ro_funcs[i], name)) return 1; return 0; }
+static void sp_mark_ro_func(const char *name) { if (!sp_is_ro_func(name) && sp_ro_func_count < 256) sp_ro_funcs[sp_ro_func_count++] = dupstr(name); }
 static int sp_do_decl(Cmd *node, char **v, int n, int readonly_mode)
 {
     const char *kw = readonly_mode ? "readonly" : ((!strcmp(v[0], "typeset")) ? "typeset" : "declare");
@@ -2321,7 +2324,22 @@ static int sp_do_decl(Cmd *node, char **v, int n, int readonly_mode)
             }
             i++;
         }
-    } else if (i < n && !strcmp(v[i], "-p")) { pf = 1; i++; }
+    } else {
+        int rfunc = 0;
+        while (i < n && v[i][0] == '-' && v[i][1]) {
+            if (!strcmp(v[i], "--")) { i++; break; }
+            for (const char *q = v[i] + 1; *q; q++) {
+                if (*q == 'p') pf = 1; else if (*q == 'f') rfunc = 1;
+                else { sp_err(node->line, "readonly: -%c: invalid option", *q); return 2; }
+            }
+            i++;
+        }
+        if (rfunc) {
+            if (i >= n) return 0;
+            int frc = 0; for (; i < n; i++) { if (!sp_find_func(v[i])) { sp_err(node->line, "readonly: %s: not a function", v[i]); frc = 1; } else sp_mark_ro_func(v[i]); }
+            return frc;
+        }
+    }
     if (uf && lf) { uf = 0; lf = 0; }
     if (Fflag) {
         if (i >= n) {
@@ -2796,8 +2814,20 @@ static int builtin(char **v, int n, Cmd *node)
     if (!strcmp(c, "times")) return sp_do_times(node, v, n);
     if (!strcmp(c, "kill")) return sp_do_kill(node, v, n);
     if (!strcmp(c, "enable")) {
-        int allflag = 0, nflag = 0, i = 1;
-        while (i < n && v[i][0] == '-' && v[i][1]) { if (!strcmp(v[i], "--")) { i++; break; } for (const char *q = v[i] + 1; *q; q++) { if (*q == 'a') allflag = 1; else if (*q == 'n') nflag = 1; else { sp_err(node->line, "enable: -%c: invalid option", *q); return 2; } } i++; }
+        int allflag = 0, nflag = 0, pflag = 0, sflag = 0, i = 1;
+        while (i < n && v[i][0] == '-' && v[i][1]) { if (!strcmp(v[i], "--")) { i++; break; } for (const char *q = v[i] + 1; *q; q++) { if (*q == 'a') allflag = 1; else if (*q == 'n') nflag = 1; else if (*q == 'p') pflag = 1; else if (*q == 's') sflag = 1; else { sp_err(node->line, "enable: -%c: invalid option", *q); return 2; } } i++; }
+        if (pflag || sflag) {
+            static const char *special[] = { ":", ".", "break", "continue", "eval", "exec", "exit", "export", "readonly", "return", "set", "shift", "source", "times", "trap", "unset", NULL };
+            const char *ens[128]; int en = 0;
+            for (int k = 0; sp_helps[k].name && en < 128; k++) {
+                const char *bn = sp_helps[k].name; if (sp_builtin_is_disabled(bn)) continue;
+                if (sflag) { int iss = 0; for (int sj = 0; special[sj]; sj++) if (!strcmp(bn, special[sj])) { iss = 1; break; } if (!iss) continue; }
+                ens[en++] = bn;
+            }
+            qsort(ens, (size_t)en, sizeof(ens[0]), sp_alias_cmp);
+            for (int ei = 0; ei < en; ei++) printf("enable %s\n", ens[ei]);
+            return 0;
+        }
         if (allflag || i >= n) {
             for (int k = 0; sp_helps[k].name; k++) {
                 const char *bn = sp_helps[k].name; int dis = sp_builtin_is_disabled(bn);
@@ -2980,7 +3010,7 @@ static int builtin(char **v, int n, Cmd *node)
         while (i < n && v[i][0] == '-' && v[i][1]) { if (!strcmp(v[i], "-f")) funcs = 1; else if (!strcmp(v[i], "-n")) ref_only = 1; else if (strcmp(v[i], "-v")) { sp_err(node->line, "unset: unsupported option %s", v[i]); return 2; } i++; }
         int rc = 0;
         for (; i < n; i++) {
-            if (funcs) { Func **fp = &sh.funcs; while (*fp) { Func *ff = *fp; if (!strcmp(ff->name, v[i])) { *fp = ff->next; free(ff->name); free(ff); } else fp = &ff->next; } continue; }
+            if (funcs) { if (sp_is_ro_func(v[i])) { sp_err(node->line, "unset: %s: cannot unset: readonly function", v[i]); rc = 1; continue; } Func **fp = &sh.funcs; while (*fp) { Func *ff = *fp; if (!strcmp(ff->name, v[i])) { *fp = ff->next; free(ff->name); free(ff); } else fp = &ff->next; } continue; }
             if (ref_only) { var_unset(v[i]); sp_unmark_ref(v[i]); sp_unmark_integer(v[i]); sp_unmark_upper(v[i]); sp_unmark_lower(v[i]); continue; }
             const char *tgt = sp_is_ref(v[i]) ? sp_ref_resolve(v[i]) : v[i];
             if (sp_is_readonly(tgt)) { sp_err(node->line, "unset: %s: cannot unset: readonly variable", tgt); rc = 1; continue; }
@@ -4293,7 +4323,7 @@ static int eval_inner(Cmd *c)
         }
         free(w); return rc;
     }
-    case C_FUNC: { Func *f = calloc(1, sizeof(Func)); f->name = dupstr(c->name); f->body = c->left; f->next = sh.funcs; sh.funcs = f; return 0; }
+    case C_FUNC: { if (sp_is_ro_func(c->name)) { sp_err(c->line, "%s: readonly function", c->name); return 1; } Func *f = calloc(1, sizeof(Func)); f->name = dupstr(c->name); f->body = c->left; f->next = sh.funcs; sh.funcs = f; return 0; }
     case C_TEST2: {
         int n = c->nw; char **v = (char **)calloc((size_t)(n > 0 ? n : 1), sizeof(char *));
         int want_pat = 0;
