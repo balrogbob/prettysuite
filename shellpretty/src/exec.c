@@ -550,6 +550,41 @@ static long long sp_ar_numvalue(const char *s, int *badout)
     if (b && badout) *badout = 1;
     return v;
 }
+static void sp_ar_syn_error(const char *kind, const char *src, const char *tok, const char *end)
+{
+    if (!src) src = "";
+    const char *disp = src; while (*disp && isspace((unsigned char)*disp)) disp++;
+    if (!tok) tok = end ? end : disp;
+    int tl = (end && end >= tok) ? (int)(end - tok) : 0;
+    if (tl < 0) tl = 0; if (tl > 200) tl = 200;
+    snprintf(sp_ar_detail, sizeof(sp_ar_detail), "%s: %s (error token is \"%.*s\")", disp, kind, tl, tok);
+}
+static const char *sp_ar_op_suffix(const char *start, const char *e)
+{
+    static const char *ops[] = { "<<=", ">>=", "&&", "||", "==", "!=", "<=", ">=", "<<", ">>", "**", "+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=", "=", "+", "-", "*", "/", "%", "!", "~", "<", ">", "&", "|", "^", "?", ":", ",", NULL };
+    for (int i = 0; ops[i]; i++) { size_t l = strlen(ops[i]); if ((size_t)(e - start) >= l && !memcmp(e - l, ops[i], l)) return e - l; }
+    return NULL;
+}
+static void sp_ar_missing_operand(Ar *a)
+{
+    if (sp_ar_detail[0]) return;
+    const char *p = a->p;
+    if (*p == '\0') {
+        const char *eorig = p; while (eorig > a->src && (eorig[-1] == '\n' || eorig[-1] == '\r')) eorig--;
+        const char *e = eorig; while (e > a->src && isspace((unsigned char)e[-1])) e--;
+        const char *op = sp_ar_op_suffix(a->src, e);
+        if (op) sp_ar_syn_error("arithmetic syntax error: operand expected", a->src, op, eorig);
+        else {
+            const char *end = a->src + strlen(a->src); while (end > a->src && (end[-1] == '\n' || end[-1] == '\r')) end--;
+            sp_ar_syn_error("arithmetic syntax error: operand expected", a->src, end, end);
+        }
+    } else if (*p == ')') {
+        sp_ar_syn_error("arithmetic syntax error: operand expected", a->src, p, p + 1);
+    } else {
+        const char *end = a->src + strlen(a->src); while (end > p && (end[-1] == '\n' || end[-1] == '\r')) end--;
+        sp_ar_syn_error("arithmetic syntax error: operand expected", a->src, p, end);
+    }
+}
 static long long ar_prim(Ar *a)
 {
     ar_ws(a);
@@ -619,7 +654,7 @@ static long long ar_prim(Ar *a)
         char *e = NULL; unsigned long long uv = strtoull(lit, &e, 10); a->p = e; return (long long)uv;
     }
     if (isalpha((unsigned char)*a->p) || *a->p == '_') { const char *s = a->p; while (isalnum((unsigned char)*a->p) || *a->p == '_') a->p++; char nm[128]; size_t n = (size_t)(a->p - s); if (n >= sizeof(nm)) n = sizeof(nm) - 1; memcpy(nm, s, n); nm[n] = 0; char *v = var_get(nm); if (!v && sh.opt_u && !a->noeval) { sp_err(sp_line, "%s: unbound variable", nm); sh.exit_req = 1; sh.exit_code = 127; a->bad = 1; return 0; } int vb = 0; long long val = v ? sp_ar_numvalue(v, &vb) : 0; if (vb) a->bad = 1; if ((a->p[0] == '+' || a->p[0] == '-') && a->p[1] == a->p[0]) { char op = a->p[0]; ar_store(a, nm, val + (op == '+' ? 1 : -1)); a->p += 2; return val; } return val; }
-    a->bad = 1; return 0;
+    a->bad = 1; sp_ar_missing_operand(a); return 0;
 }
 static long long ar_pow(Ar *a)
 {
@@ -658,11 +693,25 @@ static long long ar_cond(Ar *a)
 {
     long long c = ar_lor(a); ar_ws(a);
     if (*a->p == '?') {
-        a->p++; int save = a->noeval;
+        const char *qmark = a->p; a->p++; ar_ws(a); int save = a->noeval;
+        if (*a->p == '\0') { a->bad = 1; if (!sp_ar_detail[0]) sp_ar_syn_error("expression expected", a->src, qmark, qmark + 1); }
         if (!c) a->noeval = 1;
+        const char *tstart = a->p;
+        if (*a->p == ':') {
+            a->bad = 1; const char *ee = a->src + strlen(a->src); while (ee > a->p && (ee[-1] == '\n' || ee[-1] == '\r')) ee--;
+            if (!sp_ar_detail[0]) sp_ar_syn_error("expression expected", a->src, a->p, ee);
+        }
         long long t = ar_expr(a); ar_ws(a);
         a->noeval = save;
-        if (*a->p == ':') a->p++; else a->bad = 1;
+        if (*a->p == ':') {
+            const char *colon = a->p; a->p++; ar_ws(a);
+            if (*a->p == '\0' || *a->p == ')' || *a->p == '?' || *a->p == ':' || *a->p == ',' || *a->p == '=') {
+                a->bad = 1; if (!sp_ar_detail[0]) { const char *ee = a->src + strlen(a->src); while (ee > colon && (ee[-1] == '\n' || ee[-1] == '\r')) ee--; sp_ar_syn_error("expression expected", a->src, colon, ee); }
+            }
+        } else {
+            a->bad = 1;
+            if (!sp_ar_detail[0]) { const char *end = a->src + strlen(a->src); while (end > tstart && isspace((unsigned char)end[-1])) end--; sp_ar_syn_error("`:' expected for conditional expression", a->src, tstart, end); }
+        }
         if (c) a->noeval = 1;
         long long f = ar_assign(a);
         a->noeval = save;
@@ -699,7 +748,7 @@ static long long ar_assign(Ar *a)
 }
 static long long ar_comma(Ar *a) { long long v = ar_assign(a); for (;;) { ar_ws(a); if (*a->p == ',') { a->p++; v = ar_assign(a); } else return v; } }
 static long long ar_expr(Ar *a) { return ar_comma(a); }
-static long long arith(const char *s, int *bad) { int top = sp_ar_depth == 0; if (top) sp_ar_detail[0] = 0; sp_ar_depth++; Ar a = { s, 0, 0, s }; long long v = ar_expr(&a); ar_ws(&a); if (*a.p) a.bad = 1; sp_ar_depth--; if (bad) *bad = a.bad; return v; }
+static long long arith(const char *s, int *bad) { int top = sp_ar_depth == 0; if (top) sp_ar_detail[0] = 0; sp_ar_depth++; Ar a = { s, 0, 0, s }; long long v = ar_expr(&a); ar_ws(&a); if (*a.p) { a.bad = 1; if (!sp_ar_detail[0]) { const char *end = s + strlen(s); while (end > a.p && (end[-1] == '\n' || end[-1] == '\r')) end--; static const char *assignops[] = { "<<=", ">>=", "+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=", NULL }; int isassign = (*a.p == '=' && a.p[1] != '='); for (int ai = 0; !isassign && assignops[ai]; ai++) if (!strncmp(a.p, assignops[ai], strlen(assignops[ai]))) isassign = 1; if (isassign) sp_ar_syn_error("attempted assignment to non-variable", s, a.p, end); else sp_ar_syn_error("arithmetic syntax error in expression", s, a.p, end); } } sp_ar_depth--; if (bad) *bad = a.bad; return v; }
 
 /* ----------------------------- expansion ----------------------------- */
 typedef struct { char **v; int n, cap; } SV;
