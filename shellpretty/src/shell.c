@@ -104,7 +104,14 @@ static int lex_all(const char *src, char *err, size_t ec)
             i += 2; int strip = 0; if (src[i] == '-') { strip = 1; i++; }
             while (src[i] == ' ' || src[i] == '\t') i++;
             size_t ds = (size_t)i; int quoted = 0;
-            while (i < n && !isspace((unsigned char)src[i]) && !opc((unsigned char)src[i])) { if (src[i] == '\'' || src[i] == '"' || src[i] == '\\') quoted = 1; i++; }
+            while (i < n) {
+                unsigned char dc = (unsigned char)src[i];
+                if (dc == '\'') { quoted = 1; i++; while (i < n && src[i] != '\'') i++; if (i < n) i++; continue; }
+                if (dc == '"') { quoted = 1; i++; while (i < n && src[i] != '"') { if (src[i] == '\\' && i + 1 < n) i += 2; else i++; } if (i < n) i++; continue; }
+                if (dc == '\\' && i + 1 < n) { quoted = 1; i += 2; continue; }
+                if (isspace(dc) || opc(dc)) break;
+                i++;
+            }
             PcBuf d; memset(&d, 0, sizeof(d)); pc_buf_init(&d);
             for (size_t z = ds; z < (size_t)i; z++) if (src[z] != '\'' && src[z] != '"' && src[z] != '\\') pc_buf_appendc(&d, src[z]);
             if (!d.len) { snprintf(err, ec, "line %d: missing here-document delimiter", sl); return -1; }
